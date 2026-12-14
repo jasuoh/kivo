@@ -11,7 +11,10 @@ fn default_search_engine_is_duckduckgo() {
 
 #[test]
 fn valid_http_and_https_urls_stay() {
-    assert_eq!(resolve_input("https://example.org/"), "https://example.org/");
+    assert_eq!(
+        resolve_input("https://example.org/"),
+        "https://example.org/"
+    );
     assert_eq!(
         resolve_input("http://example.org/a?b=c#d"),
         "http://example.org/a?b=c#d"
@@ -24,7 +27,10 @@ fn valid_http_and_https_urls_stay() {
 
 #[test]
 fn scheme_is_case_insensitive_and_normalized() {
-    assert_eq!(resolve_input("HTTPS://example.org/"), "https://example.org/");
+    assert_eq!(
+        resolve_input("HTTPS://example.org/"),
+        "https://example.org/"
+    );
 }
 
 #[test]
@@ -45,7 +51,10 @@ fn bare_domain_gets_https() {
         resolve_input("docs.rs/serde/latest?x=1"),
         "https://docs.rs/serde/latest?x=1"
     );
-    assert_eq!(resolve_input("example.org:8443"), "https://example.org:8443");
+    assert_eq!(
+        resolve_input("example.org:8443"),
+        "https://example.org:8443"
+    );
 }
 
 #[test]
@@ -57,7 +66,10 @@ fn localhost_and_ipv4_get_http() {
 #[test]
 fn plain_words_become_a_search() {
     assert_eq!(resolve_input("rust"), search("rust"));
-    assert_eq!(resolve_input("rust borrow checker"), search("rust+borrow+checker"));
+    assert_eq!(
+        resolve_input("rust borrow checker"),
+        search("rust+borrow+checker")
+    );
     assert_eq!(resolve_input("3.14"), search("3.14"));
     assert_eq!(resolve_input("a&b=c ü"), search("a%26b%3Dc+%C3%BC"));
 }
@@ -66,7 +78,10 @@ fn plain_words_become_a_search() {
 fn http_url_without_host_or_with_whitespace_becomes_a_search() {
     assert_eq!(resolve_input("https://"), search("https%3A%2F%2F"));
     assert_eq!(resolve_input("https:///x"), search("https%3A%2F%2F%2Fx"));
-    assert_eq!(resolve_input("https://a b.org"), search("https%3A%2F%2Fa+b.org"));
+    assert_eq!(
+        resolve_input("https://a b.org"),
+        search("https%3A%2F%2Fa+b.org")
+    );
 }
 
 #[test]
@@ -78,13 +93,22 @@ fn email_like_input_becomes_a_search() {
 
 #[test]
 fn file_scheme_becomes_a_search() {
-    assert_eq!(resolve_input("file:///etc/passwd"), search("file%3A%2F%2F%2Fetc%2Fpasswd"));
+    assert_eq!(
+        resolve_input("file:///etc/passwd"),
+        search("file%3A%2F%2F%2Fetc%2Fpasswd")
+    );
 }
 
 #[test]
 fn javascript_scheme_becomes_a_search() {
-    assert_eq!(resolve_input("javascript:alert(1)"), search("javascript%3Aalert%281%29"));
-    assert_eq!(resolve_input("JavaScript:alert(1)"), search("JavaScript%3Aalert%281%29"));
+    assert_eq!(
+        resolve_input("javascript:alert(1)"),
+        search("javascript%3Aalert%281%29")
+    );
+    assert_eq!(
+        resolve_input("JavaScript:alert(1)"),
+        search("JavaScript%3Aalert%281%29")
+    );
 }
 
 #[test]
@@ -97,7 +121,10 @@ fn data_scheme_becomes_a_search() {
 
 #[test]
 fn chrome_scheme_becomes_a_search() {
-    assert_eq!(resolve_input("chrome://settings"), search("chrome%3A%2F%2Fsettings"));
+    assert_eq!(
+        resolve_input("chrome://settings"),
+        search("chrome%3A%2F%2Fsettings")
+    );
 }
 
 #[test]
@@ -110,7 +137,10 @@ fn devtools_scheme_becomes_a_search() {
 
 #[test]
 fn browser_scheme_becomes_a_search() {
-    assert_eq!(resolve_input("browser://chrome"), search("browser%3A%2F%2Fchrome"));
+    assert_eq!(
+        resolve_input("browser://chrome"),
+        search("browser%3A%2F%2Fchrome")
+    );
 }
 
 #[test]
@@ -129,9 +159,21 @@ fn other_about_pages_become_a_search() {
 #[test]
 fn output_is_always_http_https_or_about_blank() {
     let inputs = [
-        "file:///x", "javascript:x", "data:,x", "chrome://x", "devtools://x", "browser://x",
-        "view-source:x", "ftp://x.org", "blob:https://x.org/1", "example.org", "x", "",
-        "https://\u{0}x.org", "http://x.org\njavascript:x", "\\\\evil.org\\share",
+        "file:///x",
+        "javascript:x",
+        "data:,x",
+        "chrome://x",
+        "devtools://x",
+        "browser://x",
+        "view-source:x",
+        "ftp://x.org",
+        "blob:https://x.org/1",
+        "example.org",
+        "x",
+        "",
+        "https://\u{0}x.org",
+        "http://x.org\njavascript:x",
+        "\\\\evil.org\\share",
     ];
     for input in inputs {
         let out = resolve_input(input);
@@ -139,6 +181,9 @@ fn output_is_always_http_https_or_about_blank() {
             out.starts_with("https://") || out.starts_with("http://") || out == "about:blank",
             "{input:?} -> {out:?}"
         );
-        assert!(!out.chars().any(|c| c.is_whitespace() || c.is_control()), "{input:?} -> {out:?}");
+        assert!(
+            !out.chars().any(|c| c.is_whitespace() || c.is_control()),
+            "{input:?} -> {out:?}"
+        );
     }
 }

@@ -73,14 +73,22 @@ pub enum Icon {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AppMessage {
-    State { state: State },
+    State {
+        state: State,
+    },
     /// Shown as a toast.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 /// Commands from the UI to the app.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Command {
     Ready,
     Navigate {

@@ -107,7 +107,9 @@ fn ready() {
 fn navigate() {
     assert_eq!(
         cmd(json!({ "type": "navigate", "input": "rust" })),
-        Command::Navigate { input: "rust".into() }
+        Command::Navigate {
+            input: "rust".into()
+        }
     );
 }
 
@@ -115,16 +117,23 @@ fn navigate() {
 fn new_tab_with_and_without_input() {
     assert_eq!(
         cmd(json!({ "type": "newTab", "input": "example.org" })),
-        Command::NewTab { input: Some("example.org".into()) }
+        Command::NewTab {
+            input: Some("example.org".into())
+        }
     );
-    assert_eq!(cmd(json!({ "type": "newTab" })), Command::NewTab { input: None });
+    assert_eq!(
+        cmd(json!({ "type": "newTab" })),
+        Command::NewTab { input: None }
+    );
 }
 
 #[test]
 fn activate_tab() {
     assert_eq!(
         cmd(json!({ "type": "activateTab", "tabId": "t1" })),
-        Command::ActivateTab { tab_id: "t1".into() }
+        Command::ActivateTab {
+            tab_id: "t1".into()
+        }
     );
 }
 
@@ -132,14 +141,18 @@ fn activate_tab() {
 fn close_tab() {
     assert_eq!(
         cmd(json!({ "type": "closeTab", "tabId": "t1" })),
-        Command::CloseTab { tab_id: "t1".into() }
+        Command::CloseTab {
+            tab_id: "t1".into()
+        }
     );
 }
 
 #[test]
 fn move_tab() {
     assert_eq!(
-        cmd(json!({ "type": "moveTab", "tabId": "t1", "toSpaceId": "s2", "index": 3, "pinned": true })),
+        cmd(
+            json!({ "type": "moveTab", "tabId": "t1", "toSpaceId": "s2", "index": 3, "pinned": true })
+        ),
         Command::MoveTab {
             tab_id: "t1".into(),
             to_space_id: "s2".into(),
@@ -171,7 +184,9 @@ fn new_space_rejects_unknown_icon() {
 
 #[test]
 fn all_icons_deserialize() {
-    for name in ["home", "work", "code", "star", "heart", "book", "music", "globe"] {
+    for name in [
+        "home", "work", "code", "star", "heart", "book", "music", "globe",
+    ] {
         let icon: Icon = serde_json::from_value(json!(name)).unwrap();
         assert_eq!(serde_json::to_value(icon).unwrap(), json!(name));
     }
@@ -181,14 +196,18 @@ fn all_icons_deserialize() {
 fn activate_space() {
     assert_eq!(
         cmd(json!({ "type": "activateSpace", "spaceId": "s1" })),
-        Command::ActivateSpace { space_id: "s1".into() }
+        Command::ActivateSpace {
+            space_id: "s1".into()
+        }
     );
 }
 
 #[test]
 fn update_space_with_all_or_no_optional_fields() {
     assert_eq!(
-        cmd(json!({ "type": "updateSpace", "spaceId": "s1", "name": "N", "color": "#000000", "icon": "star" })),
+        cmd(
+            json!({ "type": "updateSpace", "spaceId": "s1", "name": "N", "color": "#000000", "icon": "star" })
+        ),
         Command::UpdateSpace {
             space_id: "s1".into(),
             name: Some("N".into()),
@@ -211,7 +230,9 @@ fn update_space_with_all_or_no_optional_fields() {
 fn delete_space() {
     assert_eq!(
         cmd(json!({ "type": "deleteSpace", "spaceId": "s1" })),
-        Command::DeleteSpace { space_id: "s1".into() }
+        Command::DeleteSpace {
+            space_id: "s1".into()
+        }
     );
 }
 
@@ -258,7 +279,10 @@ fn reload() {
 
 #[test]
 fn open_dev_tools() {
-    assert_eq!(cmd(json!({ "type": "openDevTools" })), Command::OpenDevTools);
+    assert_eq!(
+        cmd(json!({ "type": "openDevTools" })),
+        Command::OpenDevTools
+    );
 }
 
 #[test]
