@@ -1,0 +1,582 @@
+use browser_model::{Command, Effect, Icon, ModelError, Split, State, resolve_input};
+
+fn new_tab(state: &mut State, input: &str) -> String {
+    match state
+        .apply(Command::NewTab {
+            input: Some(input.into()),
+        })
+        .unwrap()
+    {
+        Effect::Load { tab_id, .. } => tab_id,
+        other => panic!("unexpected effect {other:?}"),
+    }
+}
+
+fn new_space(state: &mut State, name: &str) -> String {
+    state
+        .apply(Command::NewSpace {
+            name: name.into(),
+            color: "#112233".into(),
+            icon: Icon::Work,
+        })
+        .unwrap();
+    state.active_space_id.clone()
+}
+
+fn move_tab(state: &mut State, tab: &str, space: &str, index: usize, pinned: bool) {
+    state
+        .apply(Command::MoveTab {
+            tab_id: tab.into(),
+            to_space_id: space.into(),
+            index,
+            pinned,
+        })
+        .unwrap();
+}
+
+fn space<'a>(state: &'a State, id: &str) -> &'a browser_model::Space {
+    state.spaces.iter().find(|s| s.id == id).unwrap()
+}
+
+fn active(state: &State) -> &browser_model::Space {
+    space(state, &state.active_space_id)
+}
+
+fn ids(tabs: &[browser_model::Tab]) -> Vec<&str> {
+    tabs.iter().map(|t| t.id.as_str()).collect()
+}
+
+fn split(left: &str, right: &str, ratio: f64) -> Command {
+    Command::Split {
+        split: Some(Split {
+            left: left.into(),
+            right: right.into(),
+            ratio,
+        }),
+    }
+}
+
+#[test]
+fn default_state_is_one_empty_personal_space() {
+    let state = State::default();
+    assert_eq!(state.spaces.len(), 1);
+    let s = &state.spaces[0];
+    assert_eq!(s.name, "Personal");
+    assert_eq!(state.active_space_id, s.id);
+    assert!(s.tabs.is_empty() && s.pinned.is_empty());
+    assert_eq!(s.active_tab_id, None);
+    assert_eq!(s.split, None);
+    assert!(!state.compact);
+    assert!(state.shield.enabled);
+}
+
+#[test]
+fn ready_sends_state_without_changes() {
+    let mut state = State::default();
+    let before = state.clone();
+    assert_eq!(state.apply(Command::Ready), Ok(Effect::SendState));
+    assert_eq!(state, before);
+}
+
+#[test]
+fn new_tab_without_input_opens_about_blank_and_activates_it() {
+    let mut state = State::default();
+    let effect = state.apply(Command::NewTab { input: None }).unwrap();
+    let s = active(&state);
+    assert_eq!(s.tabs.len(), 1);
+    let tab = &s.tabs[0];
+    assert_eq!(tab.url, "about:blank");
+    assert_eq!(s.active_tab_id.as_deref(), Some(tab.id.as_str()));
+    assert_eq!(
+        effect,
+        Effect::Load {
+            tab_id: tab.id.clone(),
+            url: "about:blank".into()
+        }
+    );
+}
+
+#[test]
+fn new_tab_resolves_input_and_appends() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "example.org");
+    let b = new_tab(&mut state, "javascript:alert(1)");
+    let s = active(&state);
+    assert_eq!(ids(&s.tabs), [a.as_str(), b.as_str()]);
+    assert_eq!(s.tabs[0].url, "https://example.org");
+    assert_eq!(s.tabs[1].url, resolve_input("javascript:alert(1)"));
+    assert!(s.tabs[1].url.starts_with("https://duckduckgo.com/"));
+    assert_eq!(s.active_tab_id.as_deref(), Some(b.as_str()));
+    assert_ne!(a, b);
+}
+
+#[test]
+fn navigate_loads_in_the_active_tab() {
+    let mut state = State::default();
+    let t = new_tab(&mut state, "example.org");
+    let effect = state
+        .apply(Command::Navigate {
+            input: "rust-lang.org".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        effect,
+        Effect::Load {
+            tab_id: t.clone(),
+            url: "https://rust-lang.org".into()
+        }
+    );
+    assert_eq!(active(&state).tabs.len(), 1);
+    assert_eq!(active(&state).tabs[0].url, "https://rust-lang.org");
+}
+
+#[test]
+fn navigate_without_active_tab_opens_a_new_tab() {
+    let mut state = State::default();
+    let effect = state
+        .apply(Command::Navigate {
+            input: "file:///etc/passwd".into(),
+        })
+        .unwrap();
+    let s = active(&state);
+    assert_eq!(s.tabs.len(), 1);
+    assert_eq!(s.tabs[0].url, resolve_input("file:///etc/passwd"));
+    assert_eq!(
+        effect,
+        Effect::Load {
+            tab_id: s.tabs[0].id.clone(),
+            url: s.tabs[0].url.clone()
+        }
+    );
+}
+
+#[test]
+fn activate_tab_sets_active_tab() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    new_tab(&mut state, "b.org");
+    assert_eq!(
+        state.apply(Command::ActivateTab { tab_id: a.clone() }),
+        Ok(Effect::SendState)
+    );
+    assert_eq!(active(&state).active_tab_id, Some(a));
+}
+
+#[test]
+fn activate_tab_in_another_space_activates_that_space() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    new_space(&mut state, "Work");
+    state
+        .apply(Command::ActivateTab { tab_id: a.clone() })
+        .unwrap();
+    assert_eq!(state.active_space_id, personal);
+    assert_eq!(active(&state).active_tab_id, Some(a));
+}
+
+#[test]
+fn unknown_tab_is_an_error() {
+    let mut state = State::default();
+    let err = Err(ModelError::UnknownTab("nope".into()));
+    assert_eq!(
+        state.apply(Command::ActivateTab {
+            tab_id: "nope".into()
+        }),
+        err
+    );
+    assert_eq!(
+        state.apply(Command::CloseTab {
+            tab_id: "nope".into()
+        }),
+        err
+    );
+}
+
+#[test]
+fn closing_the_active_tab_activates_the_next_neighbour() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    let c = new_tab(&mut state, "c.org");
+    state
+        .apply(Command::ActivateTab { tab_id: b.clone() })
+        .unwrap();
+    assert_eq!(
+        state.apply(Command::CloseTab { tab_id: b.clone() }),
+        Ok(Effect::Closed { tab_ids: vec![b] })
+    );
+    assert_eq!(ids(&active(&state).tabs), [a.as_str(), c.as_str()]);
+    assert_eq!(active(&state).active_tab_id, Some(c));
+}
+
+#[test]
+fn closing_the_last_active_tab_activates_the_previous_one() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    state.apply(Command::CloseTab { tab_id: b }).unwrap();
+    assert_eq!(active(&state).active_tab_id, Some(a.clone()));
+    state.apply(Command::CloseTab { tab_id: a }).unwrap();
+    assert_eq!(active(&state).active_tab_id, None);
+}
+
+#[test]
+fn closing_the_last_active_pinned_tab_activates_the_first_tab() {
+    let mut state = State::default();
+    let sid = state.active_space_id.clone();
+    let p = new_tab(&mut state, "p.org");
+    let t = new_tab(&mut state, "t.org");
+    move_tab(&mut state, &p, &sid, 0, true);
+    state
+        .apply(Command::ActivateTab { tab_id: p.clone() })
+        .unwrap();
+    state.apply(Command::CloseTab { tab_id: p }).unwrap();
+    assert_eq!(active(&state).active_tab_id, Some(t));
+}
+
+#[test]
+fn closing_an_inactive_tab_keeps_the_active_one() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    state.apply(Command::CloseTab { tab_id: a }).unwrap();
+    assert_eq!(active(&state).active_tab_id, Some(b));
+}
+
+#[test]
+fn closing_a_split_tab_clears_split_view() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    let c = new_tab(&mut state, "c.org");
+    state.apply(split(&a, &b, 0.5)).unwrap();
+    state.apply(Command::CloseTab { tab_id: c }).unwrap();
+    assert!(active(&state).split.is_some());
+    state.apply(Command::CloseTab { tab_id: b }).unwrap();
+    assert_eq!(active(&state).split, None);
+}
+
+#[test]
+fn move_tab_reorders_within_tabs() {
+    let mut state = State::default();
+    let sid = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    let c = new_tab(&mut state, "c.org");
+    move_tab(&mut state, &c, &sid, 0, false);
+    assert_eq!(
+        ids(&active(&state).tabs),
+        [c.as_str(), a.as_str(), b.as_str()]
+    );
+    move_tab(&mut state, &c, &sid, 99, false);
+    assert_eq!(
+        ids(&active(&state).tabs),
+        [a.as_str(), b.as_str(), c.as_str()]
+    );
+}
+
+#[test]
+fn move_tab_pins_and_keeps_pinned_until_unpinned() {
+    let mut state = State::default();
+    let sid = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    move_tab(&mut state, &a, &sid, 0, true);
+    move_tab(&mut state, &b, &sid, 0, true);
+    assert_eq!(ids(&active(&state).pinned), [b.as_str(), a.as_str()]);
+    assert!(active(&state).tabs.is_empty());
+    // Reordering a pinned tab keeps it pinned.
+    move_tab(&mut state, &b, &sid, 1, true);
+    assert_eq!(ids(&active(&state).pinned), [a.as_str(), b.as_str()]);
+    // pinned=false unpins.
+    move_tab(&mut state, &a, &sid, 0, false);
+    assert_eq!(ids(&active(&state).pinned), [b.as_str()]);
+    assert_eq!(ids(&active(&state).tabs), [a.as_str()]);
+}
+
+#[test]
+fn move_tab_to_another_space() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    state.apply(split(&a, &b, 0.5)).unwrap();
+    let work = new_space(&mut state, "Work");
+    move_tab(&mut state, &b, &work, 0, false);
+    let p = space(&state, &personal);
+    assert_eq!(ids(&p.tabs), [a.as_str()]);
+    assert_eq!(
+        p.active_tab_id,
+        Some(a.clone()),
+        "source activates the neighbour"
+    );
+    assert_eq!(
+        p.split, None,
+        "split is cleared when one of its tabs leaves"
+    );
+    assert_eq!(ids(&space(&state, &work).tabs), [b.as_str()]);
+}
+
+#[test]
+fn move_tab_to_unknown_space_is_an_error() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    assert_eq!(
+        state.apply(Command::MoveTab {
+            tab_id: a,
+            to_space_id: "nope".into(),
+            index: 0,
+            pinned: false
+        }),
+        Err(ModelError::UnknownSpace("nope".into()))
+    );
+    assert_eq!(active(&state).tabs.len(), 1, "failed move changes nothing");
+}
+
+#[test]
+fn new_space_is_created_and_activated() {
+    let mut state = State::default();
+    let id = new_space(&mut state, "Work");
+    assert_eq!(state.spaces.len(), 2);
+    let s = space(&state, &id);
+    assert_eq!(
+        (s.name.as_str(), s.color.as_str(), s.icon),
+        ("Work", "#112233", Icon::Work)
+    );
+    assert!(s.tabs.is_empty() && s.active_tab_id.is_none());
+}
+
+#[test]
+fn invalid_color_is_an_error() {
+    let mut state = State::default();
+    for color in ["red", "#12345", "#1234567", "#12345g", "112233"] {
+        assert_eq!(
+            state.apply(Command::NewSpace {
+                name: "W".into(),
+                color: color.into(),
+                icon: Icon::Work
+            }),
+            Err(ModelError::InvalidColor(color.into()))
+        );
+    }
+    assert_eq!(state.spaces.len(), 1);
+}
+
+#[test]
+fn activate_space() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    new_space(&mut state, "Work");
+    assert_eq!(
+        state.apply(Command::ActivateSpace {
+            space_id: personal.clone()
+        }),
+        Ok(Effect::SendState)
+    );
+    assert_eq!(state.active_space_id, personal);
+    assert_eq!(
+        state.apply(Command::ActivateSpace {
+            space_id: "nope".into()
+        }),
+        Err(ModelError::UnknownSpace("nope".into()))
+    );
+}
+
+#[test]
+fn update_space_changes_only_given_fields() {
+    let mut state = State::default();
+    let id = state.active_space_id.clone();
+    state
+        .apply(Command::UpdateSpace {
+            space_id: id.clone(),
+            name: Some("Home".into()),
+            color: None,
+            icon: Some(Icon::Heart),
+        })
+        .unwrap();
+    let s = space(&state, &id);
+    assert_eq!(
+        (s.name.as_str(), s.color.as_str(), s.icon),
+        ("Home", "#7c6cf2", Icon::Heart)
+    );
+    assert_eq!(
+        state.apply(Command::UpdateSpace {
+            space_id: id,
+            name: None,
+            color: Some("blue".into()),
+            icon: None
+        }),
+        Err(ModelError::InvalidColor("blue".into()))
+    );
+}
+
+#[test]
+fn deleting_the_last_space_is_an_error() {
+    let mut state = State::default();
+    let id = state.active_space_id.clone();
+    assert_eq!(
+        state.apply(Command::DeleteSpace { space_id: id }),
+        Err(ModelError::LastSpace)
+    );
+    assert_eq!(state.spaces.len(), 1);
+}
+
+#[test]
+fn deleting_the_active_space_closes_its_tabs_and_activates_a_neighbour() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    let work = new_space(&mut state, "Work");
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    move_tab(&mut state, &a, &work, 0, true);
+    assert_eq!(
+        state.apply(Command::DeleteSpace { space_id: work }),
+        Ok(Effect::Closed {
+            tab_ids: vec![a, b]
+        })
+    );
+    assert_eq!(state.spaces.len(), 1);
+    assert_eq!(state.active_space_id, personal);
+}
+
+#[test]
+fn set_compact_and_shield() {
+    let mut state = State::default();
+    assert_eq!(
+        state.apply(Command::SetCompact { compact: true }),
+        Ok(Effect::SendState)
+    );
+    assert!(state.compact);
+    assert_eq!(
+        state.apply(Command::SetShield { enabled: false }),
+        Ok(Effect::SendState)
+    );
+    assert!(!state.shield.enabled);
+}
+
+#[test]
+fn split_view_set_change_and_clear() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    assert_eq!(state.apply(split(&a, &b, 0.5)), Ok(Effect::SendState));
+    state.apply(split(&a, &b, 0.95)).unwrap();
+    assert_eq!(
+        active(&state).split.as_ref().unwrap().ratio,
+        0.8,
+        "ratio is clamped"
+    );
+    state.apply(split(&a, &b, 0.0)).unwrap();
+    assert_eq!(
+        active(&state).split.as_ref().unwrap().ratio,
+        0.2,
+        "ratio is clamped"
+    );
+    state.apply(Command::Split { split: None }).unwrap();
+    assert_eq!(active(&state).split, None);
+}
+
+#[test]
+fn invalid_split_is_an_error() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    assert!(matches!(
+        state.apply(split(&a, &a, 0.5)),
+        Err(ModelError::InvalidSplit(_))
+    ));
+    assert!(matches!(
+        state.apply(split(&a, &b, f64::NAN)),
+        Err(ModelError::InvalidSplit(_))
+    ));
+    assert_eq!(
+        state.apply(split(&a, "nope", 0.5)),
+        Err(ModelError::UnknownTab("nope".into()))
+    );
+    // Tabs must be in the active space.
+    new_space(&mut state, "Work");
+    let c = new_tab(&mut state, "c.org");
+    assert_eq!(
+        state.apply(split(&c, &a, 0.5)),
+        Err(ModelError::UnknownTab(a))
+    );
+    assert_eq!(active(&state).split, None);
+}
+
+#[test]
+fn engine_commands_target_the_active_tab() {
+    let mut state = State::default();
+    let t = new_tab(&mut state, "a.org");
+    let before = state.clone();
+    assert_eq!(
+        state.apply(Command::GoBack),
+        Ok(Effect::GoBack { tab_id: t.clone() })
+    );
+    assert_eq!(
+        state.apply(Command::GoForward),
+        Ok(Effect::GoForward { tab_id: t.clone() })
+    );
+    assert_eq!(
+        state.apply(Command::Reload),
+        Ok(Effect::Reload { tab_id: t.clone() })
+    );
+    assert_eq!(
+        state.apply(Command::OpenDevTools),
+        Ok(Effect::OpenDevTools { tab_id: t })
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
+fn engine_commands_without_active_tab_are_an_error() {
+    let mut state = State::default();
+    for c in [
+        Command::GoBack,
+        Command::GoForward,
+        Command::Reload,
+        Command::OpenDevTools,
+    ] {
+        assert_eq!(state.apply(c), Err(ModelError::NoActiveTab));
+    }
+}
+
+#[test]
+fn content_bounds_are_passed_to_the_app() {
+    let mut state = State::default();
+    assert_eq!(
+        state.apply(Command::ContentBounds {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0
+        }),
+        Ok(Effect::ContentBounds {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0
+        })
+    );
+}
+
+#[test]
+fn errors_have_a_human_readable_message() {
+    assert_eq!(
+        ModelError::LastSpace.to_string(),
+        "The last space cannot be deleted."
+    );
+    assert!(!ModelError::UnknownTab("t".into()).to_string().is_empty());
+}
+
+#[test]
+fn tab_mut_finds_tabs_in_any_space_for_engine_updates() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    new_space(&mut state, "Work");
+    let tab = state.tab_mut(&a).unwrap();
+    tab.title = "A".into();
+    tab.loading = true;
+    assert_eq!(state.spaces[0].tabs[0].title, "A");
+    assert!(state.tab_mut("nope").is_none());
+}

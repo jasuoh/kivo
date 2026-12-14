@@ -1,0 +1,388 @@
+//! Applying bridge commands to the state.
+
+use std::fmt;
+
+use crate::input::resolve_input;
+use crate::types::{Command, Icon, ShieldState, Space, Split, State, Tab};
+
+/// What the app has to do after [`State::apply`] succeeded.
+///
+/// Every effect except the engine-only ones (`GoBack`, `GoForward`, `Reload`, `OpenDevTools`,
+/// `ContentBounds`) means: send the current state to the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Send the current state to the UI.
+    SendState,
+    /// Load `url` in the tab (create its view if it has none), then send the state.
+    Load {
+        tab_id: String,
+        url: String,
+    },
+    /// These tabs were removed: destroy their views, then send the state.
+    Closed {
+        tab_ids: Vec<String>,
+    },
+    GoBack {
+        tab_id: String,
+    },
+    GoForward {
+        tab_id: String,
+    },
+    Reload {
+        tab_id: String,
+    },
+    OpenDevTools {
+        tab_id: String,
+    },
+    /// Lay the content views out in this rectangle (CSS px, relative to the window).
+    ContentBounds {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    },
+}
+
+/// A command that cannot be applied; the state is unchanged. `Display` is the toast text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelError {
+    UnknownTab(String),
+    UnknownSpace(String),
+    LastSpace,
+    NoActiveTab,
+    InvalidColor(String),
+    InvalidSplit(String),
+}
+
+impl fmt::Display for ModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownTab(id) => write!(f, "Tab {id} does not exist."),
+            Self::UnknownSpace(id) => write!(f, "Space {id} does not exist."),
+            Self::LastSpace => write!(f, "The last space cannot be deleted."),
+            Self::NoActiveTab => write!(f, "There is no active tab."),
+            Self::InvalidColor(c) => write!(f, "{c:?} is not a #rrggbb colour."),
+            Self::InvalidSplit(why) => write!(f, "Invalid split view: {why}."),
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+impl Default for State {
+    /// One space "Personal" with no tabs.
+    fn default() -> Self {
+        let space = Space {
+            id: new_id(),
+            name: "Personal".into(),
+            color: "#7c6cf2".into(),
+            icon: Icon::Home,
+            pinned: Vec::new(),
+            tabs: Vec::new(),
+            active_tab_id: None,
+            split: None,
+        };
+        Self {
+            active_space_id: space.id.clone(),
+            compact: false,
+            spaces: vec![space],
+            shield: ShieldState {
+                enabled: true,
+                blocked_on_active_tab: 0,
+            },
+        }
+    }
+}
+
+impl State {
+    /// Applies one UI command. On error the state is unchanged.
+    pub fn apply(&mut self, command: Command) -> Result<Effect, ModelError> {
+        match command {
+            Command::Ready => Ok(Effect::SendState),
+            Command::NewTab { input } => {
+                Ok(self.open_tab(&resolve_input(input.as_deref().unwrap_or(""))))
+            }
+            Command::Navigate { input } => {
+                let url = resolve_input(&input);
+                let space = self.active_space_mut();
+                let Some(tab_id) = space.active_tab_id.clone() else {
+                    return Ok(self.open_tab(&url));
+                };
+                if let Some(tab) = space
+                    .pinned
+                    .iter_mut()
+                    .chain(&mut space.tabs)
+                    .find(|t| t.id == tab_id)
+                {
+                    tab.url = url.clone();
+                }
+                Ok(Effect::Load { tab_id, url })
+            }
+            Command::ActivateTab { tab_id } => {
+                let si = self.space_of_tab(&tab_id)?;
+                self.active_space_id = self.spaces[si].id.clone();
+                self.spaces[si].active_tab_id = Some(tab_id);
+                Ok(Effect::SendState)
+            }
+            Command::CloseTab { tab_id } => {
+                let si = self.space_of_tab(&tab_id)?;
+                let space = &mut self.spaces[si];
+                let pos = take_tab(space, &tab_id)
+                    .map(|(_, pos)| pos)
+                    .unwrap_or_default();
+                after_removal(space, &tab_id, pos);
+                Ok(Effect::Closed {
+                    tab_ids: vec![tab_id],
+                })
+            }
+            Command::MoveTab {
+                tab_id,
+                to_space_id,
+                index,
+                pinned,
+            } => {
+                let from = self.space_of_tab(&tab_id)?;
+                let to = self.space_index(&to_space_id)?;
+                let was_active =
+                    self.spaces[from].active_tab_id.as_deref() == Some(tab_id.as_str());
+                let (tab, pos) = take_tab(&mut self.spaces[from], &tab_id)
+                    .ok_or_else(|| ModelError::UnknownTab(tab_id.clone()))?;
+                if from != to {
+                    after_removal(&mut self.spaces[from], &tab_id, pos);
+                }
+                let target = &mut self.spaces[to];
+                let list = if pinned {
+                    &mut target.pinned
+                } else {
+                    &mut target.tabs
+                };
+                list.insert(index.min(list.len()), tab);
+                if from == to && was_active {
+                    target.active_tab_id = Some(tab_id);
+                }
+                Ok(Effect::SendState)
+            }
+            Command::NewSpace { name, color, icon } => {
+                check_color(&color)?;
+                let space = Space {
+                    id: new_id(),
+                    name,
+                    color,
+                    icon,
+                    pinned: Vec::new(),
+                    tabs: Vec::new(),
+                    active_tab_id: None,
+                    split: None,
+                };
+                self.active_space_id = space.id.clone();
+                self.spaces.push(space);
+                Ok(Effect::SendState)
+            }
+            Command::ActivateSpace { space_id } => {
+                self.space_index(&space_id)?;
+                self.active_space_id = space_id;
+                Ok(Effect::SendState)
+            }
+            Command::UpdateSpace {
+                space_id,
+                name,
+                color,
+                icon,
+            } => {
+                let si = self.space_index(&space_id)?;
+                if let Some(color) = &color {
+                    check_color(color)?;
+                }
+                let space = &mut self.spaces[si];
+                if let Some(name) = name {
+                    space.name = name;
+                }
+                if let Some(color) = color {
+                    space.color = color;
+                }
+                if let Some(icon) = icon {
+                    space.icon = icon;
+                }
+                Ok(Effect::SendState)
+            }
+            Command::DeleteSpace { space_id } => {
+                let si = self.space_index(&space_id)?;
+                if self.spaces.len() == 1 {
+                    return Err(ModelError::LastSpace);
+                }
+                let space = self.spaces.remove(si);
+                if self.active_space_id == space_id {
+                    self.active_space_id = self.spaces[si.min(self.spaces.len() - 1)].id.clone();
+                }
+                let tab_ids = space
+                    .pinned
+                    .into_iter()
+                    .chain(space.tabs)
+                    .map(|t| t.id)
+                    .collect();
+                Ok(Effect::Closed { tab_ids })
+            }
+            Command::SetCompact { compact } => {
+                self.compact = compact;
+                Ok(Effect::SendState)
+            }
+            Command::Split { split } => {
+                let split = match split {
+                    None => None,
+                    Some(Split { left, right, ratio }) => {
+                        let space = self.active_space_mut();
+                        for id in [&left, &right] {
+                            if !space.pinned.iter().chain(&space.tabs).any(|t| &t.id == id) {
+                                return Err(ModelError::UnknownTab(id.clone()));
+                            }
+                        }
+                        if left == right {
+                            return Err(ModelError::InvalidSplit(
+                                "both sides show the same tab".into(),
+                            ));
+                        }
+                        if !ratio.is_finite() {
+                            return Err(ModelError::InvalidSplit("ratio is not a number".into()));
+                        }
+                        Some(Split {
+                            left,
+                            right,
+                            ratio: ratio.clamp(0.2, 0.8),
+                        })
+                    }
+                };
+                self.active_space_mut().split = split;
+                Ok(Effect::SendState)
+            }
+            Command::SetShield { enabled } => {
+                self.shield.enabled = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::GoBack => Ok(Effect::GoBack {
+                tab_id: self.active_tab_id()?,
+            }),
+            Command::GoForward => Ok(Effect::GoForward {
+                tab_id: self.active_tab_id()?,
+            }),
+            Command::Reload => Ok(Effect::Reload {
+                tab_id: self.active_tab_id()?,
+            }),
+            Command::OpenDevTools => Ok(Effect::OpenDevTools {
+                tab_id: self.active_tab_id()?,
+            }),
+            Command::ContentBounds {
+                x,
+                y,
+                width,
+                height,
+            } => Ok(Effect::ContentBounds {
+                x,
+                y,
+                width,
+                height,
+            }),
+        }
+    }
+
+    /// The tab with this id in any space, for updates from the engine (url, title, favicon,
+    /// loading).
+    pub fn tab_mut(&mut self, tab_id: &str) -> Option<&mut Tab> {
+        self.spaces
+            .iter_mut()
+            .flat_map(|s| s.pinned.iter_mut().chain(&mut s.tabs))
+            .find(|t| t.id == tab_id)
+    }
+
+    fn open_tab(&mut self, url: &str) -> Effect {
+        let tab = Tab {
+            id: new_id(),
+            url: url.to_owned(),
+            title: url.to_owned(),
+            favicon: None,
+            loading: false,
+        };
+        let tab_id = tab.id.clone();
+        let space = self.active_space_mut();
+        space.tabs.push(tab);
+        space.active_tab_id = Some(tab_id.clone());
+        Effect::Load {
+            tab_id,
+            url: url.to_owned(),
+        }
+    }
+
+    fn active_space_mut(&mut self) -> &mut Space {
+        let id = &self.active_space_id;
+        let i = self
+            .spaces
+            .iter()
+            .position(|s| &s.id == id)
+            .unwrap_or_default();
+        &mut self.spaces[i]
+    }
+
+    fn active_tab_id(&mut self) -> Result<String, ModelError> {
+        self.active_space_mut()
+            .active_tab_id
+            .clone()
+            .ok_or(ModelError::NoActiveTab)
+    }
+
+    fn space_index(&self, space_id: &str) -> Result<usize, ModelError> {
+        self.spaces
+            .iter()
+            .position(|s| s.id == space_id)
+            .ok_or_else(|| ModelError::UnknownSpace(space_id.to_owned()))
+    }
+
+    /// Index of the space that holds the tab.
+    fn space_of_tab(&self, tab_id: &str) -> Result<usize, ModelError> {
+        self.spaces
+            .iter()
+            .position(|s| s.pinned.iter().chain(&s.tabs).any(|t| t.id == tab_id))
+            .ok_or_else(|| ModelError::UnknownTab(tab_id.to_owned()))
+    }
+}
+
+/// Removes the tab from the space; returns it and its position in `pinned ++ tabs`.
+fn take_tab(space: &mut Space, tab_id: &str) -> Option<(Tab, usize)> {
+    if let Some(i) = space.pinned.iter().position(|t| t.id == tab_id) {
+        return Some((space.pinned.remove(i), i));
+    }
+    let i = space.tabs.iter().position(|t| t.id == tab_id)?;
+    Some((space.tabs.remove(i), space.pinned.len() + i))
+}
+
+/// After a tab left the space: activate its neighbour if it was active, leave split view if it
+/// was part of it.
+fn after_removal(space: &mut Space, tab_id: &str, pos: usize) {
+    if space.active_tab_id.as_deref() == Some(tab_id) {
+        let order: Vec<&Tab> = space.pinned.iter().chain(&space.tabs).collect();
+        let neighbour = order
+            .get(pos)
+            .or_else(|| pos.checked_sub(1).and_then(|p| order.get(p)));
+        space.active_tab_id = neighbour.map(|t| t.id.clone());
+    }
+    if space
+        .split
+        .as_ref()
+        .is_some_and(|s| s.left == tab_id || s.right == tab_id)
+    {
+        space.split = None;
+    }
+}
+
+fn check_color(color: &str) -> Result<(), ModelError> {
+    let ok = color.len() == 7
+        && color.starts_with('#')
+        && color[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    if ok {
+        Ok(())
+    } else {
+        Err(ModelError::InvalidColor(color.to_owned()))
+    }
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
