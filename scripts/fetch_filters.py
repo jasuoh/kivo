@@ -10,6 +10,7 @@ Sources and licenses: data/README.md.
 
 import argparse
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -28,6 +29,8 @@ LISTS = {
 }
 
 ROOT = Path(__file__).resolve().parent.parent
+MAX_BYTES = 20 * 1024 * 1024  # per downloaded file; the largest list is about 2.5 MB
+INCLUDE_NAME = re.compile(r"[A-Za-z0-9._-]+\.txt")
 
 
 def target_dir() -> Path:
@@ -39,7 +42,10 @@ def target_dir() -> Path:
 def get(url: str) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": "browser-fetch-filters"})
     with urllib.request.urlopen(request, timeout=60) as response:
-        return response.read().decode("utf-8")
+        body = response.read(MAX_BYTES + 1)
+    if len(body) > MAX_BYTES:
+        raise ValueError(f"{url} is larger than {MAX_BYTES} bytes")
+    return body.decode("utf-8")
 
 
 def with_includes(url: str, depth: int = 0) -> str:
@@ -49,7 +55,7 @@ def with_includes(url: str, depth: int = 0) -> str:
         name = line[len("!#include ") :].strip() if line.startswith("!#include ") else None
         if name is None:
             lines.append(line)
-        elif depth < 3 and "/" not in name and ".." not in name:
+        elif depth < 3 and INCLUDE_NAME.fullmatch(name):
             lines.append(f"! --- begin include {name} ---")
             lines.append(with_includes(url.rsplit("/", 1)[0] + "/" + name, depth + 1))
             lines.append(f"! --- end include {name} ---")
@@ -81,7 +87,7 @@ def main() -> int:
             continue
         try:
             size = download(url, dest)
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, UnicodeDecodeError) as err:
             print(f"FAIL  {name}: {url}: {err}", file=sys.stderr)
             failed += 1
             continue
