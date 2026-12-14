@@ -3,6 +3,7 @@
 
 mod apply;
 mod input;
+mod session;
 mod types;
 
 pub use apply::{Effect, ModelError};
