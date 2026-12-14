@@ -113,7 +113,7 @@ fn disabled_shield_allows_everything_and_hides_nothing() {
 fn serialize_then_deserialize_gives_same_decisions() {
     let original = sample_shield();
     let bytes = original.serialize();
-    let restored = Shield::deserialize(&bytes).expect("round trip");
+    let restored = Shield::deserialize_trusted_cache(&bytes).expect("round trip");
 
     let cases = [
         ("https://ads.example-adnet.test/serve.js", "script"),
@@ -138,7 +138,7 @@ fn serialize_then_deserialize_gives_same_decisions() {
 
 #[test]
 fn deserialize_rejects_garbage() {
-    assert!(Shield::deserialize(b"not an engine").is_err());
+    assert!(Shield::deserialize_trusted_cache(b"not an engine").is_err());
 }
 
 #[test]
@@ -154,4 +154,27 @@ fn preprocessor_keeps_only_rules_for_chromium() {
     assert_eq!(check("firefox-only.example-adnet.test"), Decision::Allow);
     assert_eq!(check("not-firefox.example-adnet.test"), Decision::Block);
     assert_eq!(check("not-chromium.example-adnet.test"), Decision::Allow);
+}
+
+#[test]
+fn procedural_or_invalid_selectors_do_not_reach_the_css() {
+    let shield = sample_shield();
+    let css = shield.cosmetic_css("https://www.example.org/");
+    assert!(css.contains(".promo-box"), "css: {css}");
+    assert!(!css.contains(":has-text"), "css: {css}");
+    assert!(!css.contains("body"), "css: {css}");
+    // Every `{` opens exactly one rule we wrote ourselves.
+    let rules = css.lines().filter(|line| !line.is_empty()).count();
+    assert_eq!(css.matches('{').count(), rules, "css: {css}");
+    assert_eq!(css.matches('}').count(), rules, "css: {css}");
+}
+
+#[test]
+fn main_frame_navigation_passes_its_own_url_as_source() {
+    let shield = sample_shield();
+    let url = "https://ads.example-adnet.test/landing";
+    // Navigations to the ad host itself are first-party, so the `$third-party` rule does not apply.
+    assert_eq!(shield.check(url, url, "document"), Decision::Allow);
+    // An empty source counts as third-party (documented on `check`).
+    assert_eq!(shield.check(url, "", "script"), Decision::Block);
 }

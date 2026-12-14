@@ -80,7 +80,7 @@ fn check_10k_urls_against_full_lists() {
 
     let started = Instant::now();
     let bytes = shield.serialize();
-    let restored = Shield::deserialize(&bytes).expect("round trip");
+    let restored = Shield::deserialize_trusted_cache(&bytes).expect("round trip");
     let reload = started.elapsed();
 
     let requests = sample_requests(&lists);
@@ -105,6 +105,18 @@ fn check_10k_urls_against_full_lists() {
         "checks: {}; blocked: {blocked}; total: {checking:?}; {per_check_us:.2} µs per check",
         requests.len()
     );
+    let css = restored.cosmetic_css("https://www.youtube.com/");
+    let rules = css.lines().count();
+    let generic = restored
+        .cosmetic_css("https://www.example.org/")
+        .lines()
+        .count();
+    println!("cosmetic rules: youtube.com {rules}, example.org {generic}");
+    assert!(
+        !css.contains(":has-text("),
+        "procedural filters must not reach the CSS"
+    );
+    assert_eq!(css.matches('{').count(), rules);
     assert!(blocked > 0, "full lists should block some listed hosts");
     assert!(blocked < requests.len(), "first-party requests should pass");
 }

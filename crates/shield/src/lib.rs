@@ -2,7 +2,7 @@
 //!
 //! Filter lists are plain text in EasyList / uBlock Origin syntax; `scripts/fetch_filters.py`
 //! downloads them. The compiled engine can be cached with [`Shield::serialize`] and reloaded
-//! with [`Shield::deserialize`] for fast startup.
+//! with [`Shield::deserialize_trusted_cache`] for fast startup.
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
@@ -40,6 +40,9 @@ impl Shield {
 
     /// Decides a request. `request_type` is a resource type such as `"document"`,
     /// `"script"`, `"image"` or `"xmlhttprequest"`; `source_url` is the page that makes it.
+    /// For a main-frame navigation pass the request URL itself as `source_url`: an empty or
+    /// unparseable `source_url` makes every request third-party.
+    /// Every request is checked as `GET`, so `$method=` rules for other methods never match.
     pub fn check(&self, url: &str, source_url: &str, request_type: &str) -> Decision {
         if !self.enabled {
             return Decision::Allow;
@@ -60,18 +63,28 @@ impl Shield {
     }
 
     /// CSS that hides the elements the lists want hidden on `url`: site-specific rules plus
-    /// generic rules that are not plain `.class` / `#id` selectors. Empty when disabled.
+    /// generic rules that are not plain `.class` / `#id` selectors, one rule per line.
+    /// Procedural uBO filters (`:has-text()`, `:upward()`, ...) are not included. Empty when
+    /// disabled.
     pub fn cosmetic_css(&self, url: &str) -> String {
         if !self.enabled {
             return String::new();
         }
         let resources = self.engine.url_cosmetic_resources(url);
-        let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
-        if selectors.is_empty() {
-            return String::new();
-        }
+        let mut selectors: Vec<String> = resources
+            .hide_selectors
+            .into_iter()
+            // `adblock`'s css-validation already rejects these; keep the guard so a selector can
+            // never close our rule and start its own.
+            .filter(|selector| !selector.contains(['{', '}']))
+            .collect();
         selectors.sort();
-        format!("{} {{ display: none !important; }}", selectors.join(",\n"))
+        // One rule per selector: a selector the browser does not understand only drops its own
+        // rule, not the whole list.
+        selectors
+            .iter()
+            .map(|selector| format!("{selector} {{ display: none !important; }}\n"))
+            .collect()
     }
 
     pub fn enabled(&self) -> bool {
@@ -89,7 +102,13 @@ impl Shield {
     }
 
     /// Rebuilds a shield from [`Shield::serialize`] output. The result is enabled.
-    pub fn deserialize(bytes: &[u8]) -> Result<Shield, DeserializationError> {
+    ///
+    /// **Trusted input only.** `adblock` checks only a checksum and skips structural
+    /// verification for its own format version, so crafted bytes can cause undefined behaviour.
+    /// Pass only bytes this app wrote itself with [`Shield::serialize`] to its own cache in the
+    /// profile directory, stored readable by the user only (mode 0600). Never pass downloaded,
+    /// imported or user-supplied data; rebuild with [`Shield::from_lists`] instead.
+    pub fn deserialize_trusted_cache(bytes: &[u8]) -> Result<Shield, DeserializationError> {
         let mut engine = Engine::default();
         engine.deserialize(bytes)?;
         Ok(Shield {
@@ -101,7 +120,9 @@ impl Shield {
 
 /// Evaluates uBlock Origin's `!#if <token>` / `!#if !<token>` / `!#else` / `!#endif` blocks,
 /// which `adblock` would otherwise read as comments (loading every branch). Only
-/// `env_chromium` is true for this browser; every other token is false.
+/// `env_chromium` is true for this browser; every other token is false. Compound conditions
+/// (`&&`, `||`, parentheses) are not evaluated and count as false. An unterminated `!#if`
+/// applies to the end of the list.
 fn preprocess(list: &str) -> String {
     // One entry per open `!#if`: is this branch active?
     let mut stack: Vec<bool> = Vec::new();
@@ -109,12 +130,7 @@ fn preprocess(list: &str) -> String {
     for line in list.lines() {
         let active = stack.last().copied().unwrap_or(true);
         if let Some(condition) = line.strip_prefix("!#if ") {
-            let condition = condition.trim();
-            let (negated, token) = match condition.strip_prefix('!') {
-                Some(token) => (true, token),
-                None => (false, condition),
-            };
-            stack.push(active && ((token == "env_chromium") != negated));
+            stack.push(active && condition_is_true(condition.trim()));
         } else if line.starts_with("!#else") {
             let outer = stack.len() < 2 || stack[stack.len() - 2];
             if let Some(top) = stack.last_mut() {
@@ -128,6 +144,16 @@ fn preprocess(list: &str) -> String {
         }
     }
     out
+}
+
+fn condition_is_true(condition: &str) -> bool {
+    if condition.contains(['&', '|', '(', ')']) {
+        return false;
+    }
+    match condition.strip_prefix('!') {
+        Some(token) => token.trim() != "env_chromium",
+        None => condition == "env_chromium",
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +183,36 @@ mod tests {
         let list =
             "!#if env_mobile\n!#if env_chromium\nno\n!#else\nno2\n!#endif\nno3\n!#endif\nend\n";
         assert_eq!(preprocess(list), "end\n");
+    }
+
+    #[test]
+    fn compound_conditions_are_false() {
+        assert_eq!(
+            preprocess("!#if env_chromium && !env_mobile\nno\n!#endif\nend\n"),
+            "end\n"
+        );
+        assert_eq!(
+            preprocess("!#if env_firefox || env_chromium\nno\n!#endif\n"),
+            ""
+        );
+        assert_eq!(preprocess("!#if (env_chromium)\nno\n!#endif\n"), "");
+        assert_eq!(
+            preprocess("!#if !env_firefox && env_safari\nno\n!#endif\n"),
+            ""
+        );
+    }
+
+    #[test]
+    fn else_inside_a_true_outer_block() {
+        let list =
+            "!#if env_chromium\n!#if env_firefox\nno\n!#else\nyes\n!#endif\nouter\n!#endif\n";
+        assert_eq!(preprocess(list), "yes\nouter\n");
+    }
+
+    #[test]
+    fn unterminated_if_drops_the_rest_when_false() {
+        assert_eq!(preprocess("a\n!#if env_firefox\nno\n"), "a\n");
+        assert_eq!(preprocess("a\n!#if env_chromium\nyes\n"), "a\nyes\n");
     }
 
     #[test]

@@ -31,3 +31,7 @@ quiet.example.org#@#div[id^="sponsored-"]
 !#if !env_chromium
 ||not-chromium.example-adnet.test^
 !#endif
+!
+! --- cosmetic: procedural / invalid selectors must not break the CSS ---
+example.org##.x:has-text(foo)
+example.org##.y } body { display: none
