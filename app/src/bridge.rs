@@ -7,6 +7,27 @@ pub const CHROME_ORIGIN: &str = "browser://chrome";
 /// Hard-coded state for the spike; the real state comes from `crates/model` later.
 const SPIKE_STATE: &str = r##"{"type":"state","state":{"activeSpaceId":"s1","compact":false,"spaces":[{"id":"s1","name":"Personal","color":"#7c6cf2","icon":"home","pinned":[],"tabs":[{"id":"t1","url":"about:blank","title":"New Tab","favicon":null,"loading":false}],"activeTabId":"t1","split":null}],"shield":{"enabled":true,"blockedOnActiveTab":0}}}"##;
 
+/// Spike only: the chrome UI does not send `ready` yet (follow-up UI issue), so the app
+/// injects this into the chrome view after it loaded. It sends `ready` over `cefQuery`
+/// and shows the `state` reply in the page.
+pub const SPIKE_BOOTSTRAP_JS: &str = r#"(() => {
+  if (typeof window.cefQuery !== 'function') { console.error('bridge: cefQuery missing'); return; }
+  window.cefQuery({
+    request: JSON.stringify({ type: 'ready' }),
+    onSuccess: (reply) => {
+      const msg = JSON.parse(reply);
+      const out = document.createElement('pre');
+      out.id = 'bridge-spike';
+      out.style.cssText = 'white-space:pre-wrap;width:230px;font:12px monospace;color:#1a7f37';
+      out.textContent = 'bridge: sent ready, got ' + msg.type + '\nactiveSpaceId: ' +
+        msg.state.activeSpaceId + '\nspaces: ' + msg.state.spaces.length;
+      document.body.appendChild(out);
+      window.dispatchEvent(new CustomEvent('browser-bridge', { detail: msg }));
+    },
+    onFailure: (code, message) => console.error('bridge: failure', code, message),
+  });
+})();"#;
+
 /// Handles one message from the chrome view and returns the JSON reply.
 pub fn handle(request: &str) -> Result<String, String> {
     let message: serde_json::Value =
