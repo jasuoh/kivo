@@ -13,11 +13,11 @@ include with the included file from the same directory. `!#if` blocks stay and a
 
 | File | Source URL | License | Attribution | Fetched | Size |
 |---|---|---|---|---|---|
-| `easylist.txt` | https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt | GPLv3 or CC BY-SA 3.0, dual ([licence](https://easylist.to/pages/licence.html)) | The EasyList authors, https://easylist.to/ | 2026-12-14 (version 202612141850) | 2.1 MB |
-| `easyprivacy.txt` | https://raw.githubusercontent.com/easylist/easylist/gh-pages/easyprivacy.txt | GPLv3 or CC BY-SA 3.0, dual ([licence](https://easylist.to/pages/licence.html)) | The EasyList authors, https://easylist.to/ | 2026-12-14 (version 202612141850) | 1.5 MB |
-| `ubo-filters.txt` | https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt (+ its `!#include` files) | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets | 2026-12-14 | 2.5 MB |
-| `ubo-privacy.txt` | https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt (+ its `!#include` files) | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets | 2026-12-14 | 0.2 MB |
-| `ubo-badware.txt` | https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets | 2026-12-14 | 0.3 MB |
+| `easylist.txt` | <https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt> | GPLv3 or CC BY-SA 3.0, dual ([licence](https://easylist.to/pages/licence.html)) | The EasyList authors, <https://easylist.to/> | 2026-12-14 (version 202612141850) | 2.1 MB |
+| `easyprivacy.txt` | <https://raw.githubusercontent.com/easylist/easylist/gh-pages/easyprivacy.txt> | GPLv3 or CC BY-SA 3.0, dual ([licence](https://easylist.to/pages/licence.html)) | The EasyList authors, <https://easylist.to/> | 2026-12-14 (version 202612141850) | 1.5 MB |
+| `ubo-filters.txt` | <https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt> (+ its `!#include` files) | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, <https://github.com/uBlockOrigin/uAssets> | 2026-12-14 | 2.5 MB |
+| `ubo-privacy.txt` | <https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt> (+ its `!#include` files) | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, <https://github.com/uBlockOrigin/uAssets> | 2026-12-14 | 0.2 MB |
+| `ubo-badware.txt` | <https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt> | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, <https://github.com/uBlockOrigin/uAssets> | 2026-12-14 | 0.3 MB |
 
 Notes:
 
