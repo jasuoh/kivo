@@ -23,8 +23,8 @@ column, use that one; the other column is for working on one part only.
 <!-- project-init:commands -->
 | Purpose | Whole repository | One part only |
 |---|---|---|
-| Install | `cargo fetch && npm ci --prefix ui` | `npm ci --prefix ui` |
-| Dev server | `npm run dev --prefix ui` (chrome UI with mock bridge) | `cargo run -p browser-app` (the real browser) |
+| Install | `cargo fetch && npm ci --prefix ui && npx --prefix ui playwright install chromium` | `npm ci --prefix ui` |
+| Dev server | `npm run build --prefix ui && cargo run -p browser-app` (the real browser) | `npm run dev --prefix ui` (chrome UI only, mock bridge) |
 | Test | `cargo test --workspace && npm test --prefix ui && npm run test:e2e --prefix ui` | `cargo test -p browser-<crate>` |
 | Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run lint --prefix ui` | `cargo clippy -p browser-<crate> -- -D warnings` |
 | Format | `cargo fmt --all && npm run format --prefix ui` | |
@@ -33,6 +33,8 @@ column, use that one; the other column is for working on one part only.
 
 Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build downloads the
 Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
+The UI dev server and Playwright read `PORT` from `ui/.env` (or the shell); give each worktree
+its own.
 
 ## 3. Working style
 

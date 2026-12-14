@@ -1,5 +1,9 @@
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+// Each worktree has its own PORT in ui/.env (AGENTS.md section 5).
+if (existsSync('.env')) process.loadEnvFile('.env');
 
 export default defineConfig({
   plugins: [svelte()],

@@ -18,7 +18,8 @@ ourselves is Rust (plus the UI layer of the browser chrome).
 2. Block ads and trackers by default with uBlock-Origin-grade filter lists (EasyList,
    EasyPrivacy, uBO filters) — network blocking and cosmetic filtering.
 3. Make no network request the user did not cause: no telemetry, no crash upload, no Google
-   services, no background component updates, no safe-browsing pings, no DNS prefetch.
+   services, no background component updates, no safe-browsing pings, no DNS prefetch, no
+  search suggestions. Filter lists are bundled with the build; M1 has no runtime list updates.
 4. Browser chrome in the Arc/Zen style: vertical tab sidebar, spaces (each with its own colour),
    pinned tabs, a compact mode (sidebar hides, appears on hover), a command bar (Ctrl+L/Ctrl+T)
    for URLs, search and commands, and split view (two tabs side by side).
@@ -70,12 +71,15 @@ app/              the binary: CEF window, content views, wiring          integra
 ```
 
 - **app** creates one window with two kinds of CEF browser views: the *chrome view* (loads the
-  built `ui/` bundle from disk via a custom `browser://` scheme) and one *content view* per
+  built `ui/` bundle from disk via a custom `browser://` scheme, registered as standard,
+  secure and CORS-enabled) and one *content view* per
   visible tab (two in split view). The content view is laid out inside the chrome's content
   card rectangle, which the UI reports over the bridge.
 - **Bridge** between `ui/` and `app/`: JSON messages over CEF process messages. The message
   set is a shared contract in [`docs/contracts/bridge.md`](../../contracts/bridge.md); `ui/`
   ships a mock bridge so it can be developed and tested in any browser without CEF.
+- **Trust:** only the chrome view may send bridge commands; content views can never load
+  `browser://` (see the Trust section of the contract).
 - **shield** hooks into CEF's resource request handler (block / allow per request) and injects
   cosmetic CSS on page load. The compiled engine is cached on disk for fast startup.
 - **hardening** returns the list of command-line switches and preferences; `app` applies them
