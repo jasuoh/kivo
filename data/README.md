@@ -1,0 +1,33 @@
+# Data
+
+Raw downloads live in `$DATA_DIR` (default `data/raw/`, git-ignored) and are written only by the
+fetch scripts. Tests read only the small samples in `data/sample/`. See
+[`docs/workflow.md`](../docs/workflow.md#data).
+
+## Filter lists (`crates/shield`)
+
+Fetch: `python3 scripts/fetch_filters.py` (skips existing files; `--force` downloads again).
+Writes to `$DATA_DIR/filters/`. uBlock Origin's lists use `!#include`; the script replaces each
+include with the included file from the same directory. `!#if` blocks stay and are evaluated by
+`crates/shield` (only `env_chromium` is true).
+
+| File | Source URL | License | Attribution | Fetched | Size |
+|---|---|---|---|---|---|
+| `easylist.txt` | https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt | GPLv3 or CC BY-SA 3.0, dual ([licence](https://easylist.to/pages/licence.html)) | The EasyList authors, https://easylist.to/ | 2026-12-14 (version 202612141850) | 2.1 MB |
+| `easyprivacy.txt` | https://raw.githubusercontent.com/easylist/easylist/gh-pages/easyprivacy.txt | GPLv3 or CC BY-SA 3.0, dual ([licence](https://easylist.to/pages/licence.html)) | The EasyList authors, https://easylist.to/ | 2026-12-14 (version 202612141850) | 1.5 MB |
+| `ubo-filters.txt` | https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt (+ its `!#include` files) | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets | 2026-12-14 | 2.5 MB |
+| `ubo-privacy.txt` | https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt (+ its `!#include` files) | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets | 2026-12-14 | 0.2 MB |
+| `ubo-badware.txt` | https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt | GPLv3 ([LICENSE](https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE)) | uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets | 2026-12-14 | 0.3 MB |
+
+Notes:
+
+- EasyList and EasyPrivacy are fetched from the EasyList project's own GitHub Pages branch:
+  the same files `easylist.to` serves, which is not reachable from our sandbox network.
+- The lists are data loaded at runtime and are never committed. No uBlock Origin source code is
+  used; `crates/shield` builds on Brave's `adblock` crate (MPL-2.0).
+
+### Sample
+
+`data/sample/filters/sample.txt` (1 KB) is written by this project for the tests, in EasyList
+syntax. It contains no rules copied from the lists above, so it carries no third-party license.
+All hostnames in it are fictional.
