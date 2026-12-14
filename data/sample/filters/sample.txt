@@ -1,0 +1,23 @@
+! Title: Browser sample filter list (test fixture)
+! Written by the browser project for its tests, in EasyList syntax.
+! No rule here is copied from EasyList, EasyPrivacy or uBlock Origin.
+! All hostnames are fictional (example-* names under reserved TLDs).
+!
+! --- network: block ---
+||ads.example-adnet.test^$third-party
+||tracker.example-metrics.test^
+/banner-ad/*$image
+!
+! --- network: exceptions win over blocks ---
+@@||tracker.example-metrics.test/consent.js$script
+!
+! --- network: rewrite (redirect to a cleaner URL) ---
+||news.example.org^$removeparam=utm_source
+!
+! --- cosmetic: generic (all sites) ---
+##.ad-banner
+##div[id^="sponsored-"]
+!
+! --- cosmetic: site-specific and exception ---
+example.org##.promo-box
+quiet.example.org#@#div[id^="sponsored-"]
