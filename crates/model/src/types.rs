@@ -1,0 +1,141 @@
+//! Serializable types of the bridge contract (`docs/contracts/bridge.md`), camelCase JSON.
+
+use serde::{Deserialize, Serialize};
+
+/// The full browser state that the app sends to the UI after every change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub active_space_id: String,
+    pub compact: bool,
+    pub spaces: Vec<Space>,
+    pub shield: ShieldState,
+}
+
+/// A space: its own pinned tabs, tabs, active tab and split view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Space {
+    pub id: String,
+    pub name: String,
+    /// `#rrggbb`.
+    pub color: String,
+    pub icon: Icon,
+    pub pinned: Vec<Tab>,
+    pub tabs: Vec<Tab>,
+    pub active_tab_id: Option<String>,
+    pub split: Option<Split>,
+}
+
+/// One tab. `favicon` is `None` or a `data:` URL.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tab {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub favicon: Option<String>,
+    pub loading: bool,
+}
+
+/// Two tabs side by side; `ratio` is the width share of the left tab (0.2–0.8).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Split {
+    pub left: String,
+    pub right: String,
+    pub ratio: f64,
+}
+
+/// Ad/tracker blocking status shown in the UI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShieldState {
+    pub enabled: bool,
+    pub blocked_on_active_tab: u32,
+}
+
+/// The icons a space can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Icon {
+    Home,
+    Work,
+    Code,
+    Star,
+    Heart,
+    Book,
+    Music,
+    Globe,
+}
+
+/// Messages from the app to the UI.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AppMessage {
+    State { state: State },
+    /// Shown as a toast.
+    Error { message: String },
+}
+
+/// Commands from the UI to the app.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Command {
+    Ready,
+    Navigate {
+        input: String,
+    },
+    NewTab {
+        input: Option<String>,
+    },
+    ActivateTab {
+        tab_id: String,
+    },
+    CloseTab {
+        tab_id: String,
+    },
+    MoveTab {
+        tab_id: String,
+        to_space_id: String,
+        /// Position within the target list (`pinned` or `tabs`); clamped to its length.
+        index: usize,
+        pinned: bool,
+    },
+    NewSpace {
+        name: String,
+        color: String,
+        icon: Icon,
+    },
+    ActivateSpace {
+        space_id: String,
+    },
+    UpdateSpace {
+        space_id: String,
+        name: Option<String>,
+        color: Option<String>,
+        icon: Option<Icon>,
+    },
+    DeleteSpace {
+        space_id: String,
+    },
+    SetCompact {
+        compact: bool,
+    },
+    Split {
+        split: Option<Split>,
+    },
+    GoBack,
+    GoForward,
+    Reload,
+    OpenDevTools,
+    SetShield {
+        enabled: bool,
+    },
+    ContentBounds {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    },
+}

@@ -2,5 +2,7 @@
 //! response to bridge commands (`docs/contracts/bridge.md`) and persists as the session.
 
 mod input;
+mod types;
 
 pub use input::{DEFAULT_SEARCH_URL, resolve_input};
+pub use types::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};
