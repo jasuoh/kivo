@@ -10,7 +10,7 @@ publish.workspace = true
 browser-hardening = { version = "0.1.0", path = "../crates/hardening" }
 browser-model = { version = "0.1.0", path = "../crates/model" }
 browser-shield = { version = "0.1.0", path = "../crates/shield" }
-cef = "158.1.1"
+cef = "=158.1.1"
 
 [lints]
 workspace = true

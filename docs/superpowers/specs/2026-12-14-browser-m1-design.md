@@ -19,7 +19,7 @@ ourselves is Rust (plus the UI layer of the browser chrome).
    EasyPrivacy, uBO filters) — network blocking and cosmetic filtering.
 3. Make no network request the user did not cause: no telemetry, no crash upload, no Google
    services, no background component updates, no safe-browsing pings, no DNS prefetch, no
-  search suggestions. Filter lists are bundled with the build; M1 has no runtime list updates.
+   search suggestions. Filter lists are bundled with the build; M1 has no runtime list updates.
 4. Browser chrome in the Arc/Zen style: vertical tab sidebar, spaces (each with its own colour),
    pinned tabs, a compact mode (sidebar hides, appears on hover), a command bar (Ctrl+L/Ctrl+T)
    for URLs, search and commands, and split view (two tabs side by side).

@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { defineConfig } from '@playwright/test';
 
-// Each worktree has its own PORT in ui/.env (AGENTS.md section 5).
-if (existsSync('.env')) process.loadEnvFile('.env');
+// Each worktree has its own PORT in the repo-root .env (AGENTS.md section 5).
+const rootEnv = new URL('../.env', import.meta.url);
+if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
 const port = Number(process.env.PORT ?? 5173);
 

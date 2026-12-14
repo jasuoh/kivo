@@ -33,8 +33,8 @@ column, use that one; the other column is for working on one part only.
 
 Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build downloads the
 Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
-The UI dev server and Playwright read `PORT` from `ui/.env` (or the shell); give each worktree
-its own.
+The UI dev server and Playwright read `PORT` from the repo-root `.env` (or the shell); give each
+worktree its own.
 
 ## 3. Working style
 
