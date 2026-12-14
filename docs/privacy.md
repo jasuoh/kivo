@@ -28,18 +28,29 @@ Passed to CEF's command line, without the leading `--`.
 | Switch | Value | Reason | Defined in |
 |---|---|---|---|
 | `--disable-background-networking` | | Stops background subsystems: variations seed fetch, translate service, Safe Browsing list updates, intranet redirect detector, upgrade detector. | `chrome/common/chrome_switches.h` |
-| `--disable-component-update` | | No component updater: no update checks and no CRX downloads. | `chrome/common/chrome_switches.h` |
-| `--metrics-recording-only` | | UMA reports are recorded but dropped instead of uploaded. | `components/metrics/metrics_switches.h` |
+| `--disable-component-update` | | No component updater: no update checks and no CRX downloads. Trade-off: security data freezes at build time, CEF must be updated at least every 4 weeks (#17), see "Security trade-offs". | `chrome/common/chrome_switches.h` |
 | `--disable-breakpad` | | No crash reporter: crash dumps are never uploaded. | `base/base_switches.h` |
 | `--disable-domain-reliability` | | No Domain Reliability uploads of network errors to Google. | `chrome/common/chrome_switches.h` |
 | `--disable-sync` | | No syncing of browser data to a Google Account. | `components/sync/base/command_line_switches.h` |
 | `--no-default-browser-check` | | No default-browser check or infobar at startup. | `chrome/common/chrome_switches.h` |
 | `--no-first-run` | | Skips first-run tasks (welcome page, search engine choice, imports). | `chrome/common/chrome_switches.h` |
 | `--no-pings` | | No hyperlink auditing (`<a ping>`) requests. | `chrome/common/chrome_switches.h` |
-| `--webrtc-ip-handling-policy` | `disable_non_proxied_udp` | WebRTC never exposes local or public IP addresses over non-proxied UDP. Chrome maps it to the pref of the same name (`chrome_command_line_pref_store.cc`). | `chrome/common/chrome_switches.h` |
+| `--webrtc-ip-handling-policy` | `default_public_interface_only` | WebRTC uses only the default route's public interface: local IP addresses stay hidden, calls keep working. Chrome maps it to the pref of the same name (`chrome_command_line_pref_store.cc`). | `chrome/common/chrome_switches.h`, values in `third_party/blink/common/peerconnection/webrtc_ip_handling_policy.cc` |
 | `--disable-features` | the features below, comma-separated | Turns off the features below. | `base/base_switches.h` |
 
 `--force-webrtc-ip-handling-policy` (content) is not used: only content_shell and headless read it.
+
+`--metrics-recording-only` is not used: it makes Chromium record UMA locally. Metrics stay off
+through the consent pref `user_experience_metrics.reporting_enabled`.
+
+**`--disable-features` must be merged.** Chromium's `CommandLine` keeps one value per switch:
+appending `--disable-features` again replaces the earlier list. `app` therefore merges our
+features with any value already present (from argv or CEF) into one comma-separated value.
+
+**WebRTC trade-off.** `default_public_interface_only` hides local (LAN) IP addresses and keeps
+WebRTC calls working without a proxy, in line with "full compatibility". The public IP is
+visible to the peer, as with any connection. The stricter `disable_non_proxied_udp` also hides
+the public IP, but breaks calls unless a proxy that supports UDP is configured.
 
 ## Disabled features
 
@@ -61,15 +72,17 @@ Passed to CEF's command line, without the leading `--`.
 | Pref | Value | Scope | Reason | Defined in |
 |---|---|---|---|---|
 | `net.network_prediction_options` | `2` (never) | Profile | No DNS prefetch, preconnect or preloading of pages the user did not open. | `chrome/common/pref_names.h`, enum in `chrome/browser/preloading/preloading_prefs.h` |
-| `safebrowsing.enabled` | `false` | Profile | No Safe Browsing list downloads or URL lookups to Google. | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
+| `safebrowsing.enabled` | `false` | Profile | No Safe Browsing list downloads or URL lookups to Google. Trade-off: no phishing or malware protection; open decision #29, see "Security trade-offs". | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
 | `safebrowsing.scout_reporting_enabled` | `false` | Profile | No Safe Browsing extended reporting uploads. | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
 | `search.suggest_enabled` | `false` | Profile | Typed text is not sent to the search engine before Enter; also gates the search engine preconnect. | `chrome/common/pref_names.h` |
-| `webrtc.ip_handling_policy` | `"disable_non_proxied_udp"` | Profile | Same as the switch, persisted in the profile. | `chrome/common/pref_names.h` |
+| `webrtc.ip_handling_policy` | `"default_public_interface_only"` | Profile | Same as the switch, persisted in the profile. | `chrome/common/pref_names.h` |
 | `profile.cookie_controls_mode` | `1` (block third-party) | Profile | Third-party cookies blocked by default. | `components/content_settings/core/common/pref_names.h`, enum in `components/content_settings/core/browser/cookie_settings.h` |
 | `translate.enabled` | `false` | Profile | No translate offers, no translate script or language model downloads. | `components/translate/core/browser/translate_pref_names.h` |
 | `browser.enable_spellchecking` | `false` | Profile | No Hunspell dictionary downloads. | `components/spellcheck/browser/pref_names.h` |
 | `spellcheck.use_spelling_service` | `false` | Profile | Typed text is never sent to Google's spelling service. | `components/spellcheck/browser/pref_names.h` |
 | `alternate_error_pages.enabled` | `false` | Profile | Error pages do not ask Google for suggestions. | `components/embedder_support/pref_names.h` |
+| `credentials_enable_service` | `false` | Profile | No password manager in M1: no saving, no leak checks or other password requests. | `components/password_manager/core/common/password_manager_pref_names.h` |
+| `profile.password_manager_leak_detection` | `false` | Profile | Submitted credentials are never checked against Google's leak database. | `components/password_manager/core/common/password_manager_pref_names.h` |
 | `user_experience_metrics.reporting_enabled` | `false` | Global | Metrics and crash reporting consent off. | `components/metrics/metrics_pref_names.h` |
 
 `profile.block_third_party_cookies` (named in issue #4) no longer exists in Chromium 158;
@@ -91,11 +104,38 @@ key-gated Google services stay off. The only other way keys reach Chromium is th
 `GOOGLE_CLIENT_ID_REMOTING`, `GOOGLE_CLIENT_SECRET_REMOTING`, `GOOGLE_CLIENT_ID_REMOTING_HOST`,
 `GOOGLE_CLIENT_SECRET_REMOTING_HOST`.
 
+## Security trade-offs
+
+Zero background requests costs security updates that Chromium normally fetches itself.
+
+- **`--disable-component-update` freezes security data at build time:** the CRLSet (revoked
+  certificates), the PKI metadata component (Certificate Transparency log list, key pins) and
+  Chrome Root Store updates. Chromium treats built-in CT and pinning data as timely for 70 days
+  after the build (`net/http/transport_security_state.cc` `IsBuildTimely`,
+  `components/certificate_transparency/chrome_ct_policy_enforcer.cc` `IsLogDataTimely`); after
+  that it stops enforcing CT and static pins. A revoked certificate or a distrusted CA keeps
+  being accepted until the next CEF update.
+  **Mitigation (decided):** ship new CEF releases at least every 4 weeks through the release
+  pipeline (#17), so the built-in data is never close to the 70-day limit.
+- **`safebrowsing.enabled = false` removes phishing and malware protection.** The shield
+  (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
+  Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
+
 ## Limits
 
 - Profile prefs set through CEF after the profile is created can lose a race against startup
   work (spellcheck dictionaries, search preconnect). The features and switches above cover
   the startup cases; `app` must still set prefs before the first browser view is created.
+- Network time tracker: after a certificate date error Chromium may query Google's time service
+  on demand (`components/network_time/network_time_tracker.cc`). It is not an idle request, but
+  it is not caused by the user's navigation either.
+- New tab page: `chrome://newtab` loads Google content. `app` must never load it; new tabs open
+  `about:blank` or our own page.
+- Password leak check: covered by `credentials_enable_service` and
+  `profile.password_manager_leak_detection`; the password manager is out of scope for M1.
+- `--oauth2-client-id` / `--oauth2-client-secret` (`google_apis/gaia/gaia_switches.cc`) set
+  OAuth credentials from the command line, bypassing the environment-variable cleanup. `app`
+  must filter them out of argv before passing it to CEF.
 - Whether CEF 158 is really silent at idle is checked by the network-log test in `app`, not
   here. This crate only proves that each entry is present and documented.
 

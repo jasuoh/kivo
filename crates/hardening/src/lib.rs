@@ -1,6 +1,10 @@
 //! Chromium command-line switches and preferences that make CEF send no request the user did not
 //! cause. Pure data: `app` applies it. Every entry carries the reason it exists;
-//! `docs/privacy.md` lists them all.
+//! `docs/privacy.md` lists them all, with the security trade-offs and limits.
+//!
+//! `app` must merge the `disable-features` value with any value already on the command line:
+//! Chromium's `CommandLine` keeps one value per switch, so appending it a second time replaces
+//! the first list instead of extending it.
 
 /// A command-line switch, `name` without the leading `--`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,11 +125,9 @@ pub fn switches() -> Vec<Switch> {
         s(
             "disable-component-update",
             "No component updater: no update checks (update.googleapis.com) and no CRX downloads \
-             (dl.google.com, redirector.gvt1.com, edgedl.me.gvt1.com).",
-        ),
-        s(
-            "metrics-recording-only",
-            "UMA reports are recorded but dropped instead of uploaded.",
+             (dl.google.com, redirector.gvt1.com, edgedl.me.gvt1.com). Trade-off: CRLSet, CT log \
+             list, pins and root store freeze at build time, so CEF must be updated at least \
+             every 4 weeks (#17); see docs/privacy.md.",
         ),
         s(
             "disable-breakpad",
@@ -150,14 +152,16 @@ pub fn switches() -> Vec<Switch> {
         s("no-pings", "No hyperlink auditing (`<a ping>`) requests."),
         Switch {
             name: "webrtc-ip-handling-policy",
-            value: Some("disable_non_proxied_udp".into()),
-            reason: "WebRTC uses only proxied connections and never exposes local or public IP \
-                     addresses over non-proxied UDP.",
+            value: Some("default_public_interface_only".into()),
+            reason: "WebRTC uses only the default route's public interface: local IP addresses \
+                     stay hidden and calls keep working. Stricter `disable_non_proxied_udp` \
+                     breaks calls without a proxy.",
         },
         Switch {
             name: "disable-features",
             value: Some(disabled.join(",")),
-            reason: "Turns off the features listed by `disabled_features()`.",
+            reason: "Turns off the features listed by `disabled_features()`. `app` merges this \
+                     with any existing value.",
         },
     ]
 }
@@ -183,7 +187,9 @@ pub fn prefs() -> Vec<Pref> {
             "safebrowsing.enabled",
             Bool(false),
             Profile,
-            "No Safe Browsing list downloads or URL lookups to Google.",
+            "No Safe Browsing list downloads or URL lookups to Google. Trade-off: no phishing or \
+             malware protection, shield is no replacement; M1 default, open founder decision \
+             in #29.",
         ),
         p(
             "safebrowsing.scout_reporting_enabled",
@@ -200,7 +206,7 @@ pub fn prefs() -> Vec<Pref> {
         ),
         p(
             "webrtc.ip_handling_policy",
-            Str("disable_non_proxied_udp"),
+            Str("default_public_interface_only"),
             Profile,
             "Same as the switch, persisted in the profile.",
         ),
@@ -233,6 +239,18 @@ pub fn prefs() -> Vec<Pref> {
             Bool(false),
             Profile,
             "Error pages do not ask Google for suggestions.",
+        ),
+        p(
+            "credentials_enable_service",
+            Bool(false),
+            Profile,
+            "No password manager in M1: no saving, no leak checks or other password requests.",
+        ),
+        p(
+            "profile.password_manager_leak_detection",
+            Bool(false),
+            Profile,
+            "Submitted credentials are never checked against Google's leak database.",
         ),
         p(
             "user_experience_metrics.reporting_enabled",

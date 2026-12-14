@@ -26,7 +26,6 @@ fn required_switches_are_present() {
     for name in [
         "disable-background-networking",
         "disable-component-update",
-        "metrics-recording-only",
         "disable-breakpad",
         "disable-domain-reliability",
         "disable-sync",
@@ -40,15 +39,35 @@ fn required_switches_are_present() {
 }
 
 #[test]
-fn webrtc_never_leaks_non_proxied_udp() {
+fn webrtc_hides_local_ip_addresses() {
     assert_eq!(
         switch_value("webrtc-ip-handling-policy").as_deref(),
-        Some("disable_non_proxied_udp")
+        Some("default_public_interface_only")
     );
     assert_eq!(
         pref("webrtc.ip_handling_policy").value,
-        PrefValue::Str("disable_non_proxied_udp")
+        PrefValue::Str("default_public_interface_only")
     );
+}
+
+#[test]
+fn metrics_are_not_recorded_locally() {
+    assert!(
+        switches()
+            .iter()
+            .all(|s| s.name != "metrics-recording-only"),
+        "--metrics-recording-only forces local UMA recording"
+    );
+}
+
+#[test]
+fn security_trade_offs_are_named_in_reasons() {
+    let component_update = switches()
+        .into_iter()
+        .find(|s| s.name == "disable-component-update")
+        .unwrap();
+    assert!(component_update.reason.contains("#17"));
+    assert!(pref("safebrowsing.enabled").reason.contains("#29"));
 }
 
 #[test]
@@ -91,6 +110,11 @@ fn required_prefs_have_private_values() {
     assert_eq!(pref("browser.enable_spellchecking").value, Bool(false));
     assert_eq!(pref("spellcheck.use_spelling_service").value, Bool(false));
     assert_eq!(pref("alternate_error_pages.enabled").value, Bool(false));
+    assert_eq!(pref("credentials_enable_service").value, Bool(false));
+    assert_eq!(
+        pref("profile.password_manager_leak_detection").value,
+        Bool(false)
+    );
     let metrics = pref("user_experience_metrics.reporting_enabled");
     assert_eq!(metrics.value, Bool(false));
     assert_eq!(metrics.scope, PrefScope::Global);
@@ -154,6 +178,26 @@ fn privacy_doc_mentions_every_entry() {
             PRIVACY_DOC.contains(&format!("`{name}`"))
                 || PRIVACY_DOC.contains(&format!("`--{name}")),
             "docs/privacy.md does not mention `{name}`"
+        );
+    }
+}
+
+#[test]
+fn privacy_doc_shows_every_pref_value() {
+    for p in prefs() {
+        let row = PRIVACY_DOC
+            .lines()
+            .find(|l| l.starts_with(&format!("| `{}` |", p.name)))
+            .unwrap_or_else(|| panic!("docs/privacy.md has no row for `{}`", p.name));
+        let value = match p.value {
+            PrefValue::Bool(b) => format!("`{b}`"),
+            PrefValue::Int(i) => format!("`{i}`"),
+            PrefValue::Str(s) => format!("`\"{s}\"`"),
+        };
+        assert!(
+            row.contains(&value),
+            "row of `{}` does not show {value}",
+            p.name
         );
     }
 }
