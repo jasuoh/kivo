@@ -1,1 +1,244 @@
+//! Chromium command-line switches and preferences that make CEF send no request the user did not
+//! cause. Pure data: `app` applies it. Every entry carries the reason it exists;
+//! `docs/privacy.md` lists them all.
 
+/// A command-line switch, `name` without the leading `--`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switch {
+    pub name: &'static str,
+    pub value: Option<String>,
+    pub reason: &'static str,
+}
+
+/// A Chromium feature to pass in `--disable-features`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Feature {
+    pub name: &'static str,
+    pub reason: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefValue {
+    Bool(bool),
+    Int(i32),
+    Str(&'static str),
+}
+
+/// Where a preference lives: the profile's prefs or the browser-wide local state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefScope {
+    Profile,
+    Global,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pref {
+    pub name: &'static str,
+    pub value: PrefValue,
+    pub scope: PrefScope,
+    pub reason: &'static str,
+}
+
+/// Environment variables Chromium reads Google API keys and OAuth client ids from
+/// (`google_apis/api_key_cache.cc`). The CEF build ships none (its keys are `dummytoken`), so
+/// these are the only way keys could reach it: `app` removes them before CEF starts.
+/// Chromium 158 has no switch that turns API keys off.
+pub const GOOGLE_API_KEY_ENV_VARS: &[&str] = &[
+    "GOOGLE_API_KEY",
+    "GOOGLE_API_KEY_ANDROID_NON_STABLE",
+    "GOOGLE_API_KEY_REMOTING",
+    "GOOGLE_API_KEY_SODA",
+    "GOOGLE_API_KEY_PARTIAL_TRANSLATE",
+    "GOOGLE_API_KEY_HATS",
+    "GOOGLE_API_KEY_SHARING",
+    "GOOGLE_API_KEY_READ_ALOUD",
+    "GOOGLE_API_KEY_FRESNEL",
+    "GOOGLE_API_KEY_BOCA",
+    "GOOGLE_API_KEY_CROS_SYSTEM_GEO",
+    "GOOGLE_API_KEY_CROS_CHROME_GEO",
+    "GOOGLE_METRICS_SIGNING_KEY",
+    "GOOGLE_CDM_SERVER_CERTIFICATE",
+    "GOOGLE_DEFAULT_CLIENT_ID",
+    "GOOGLE_DEFAULT_CLIENT_SECRET",
+    "GOOGLE_CLIENT_ID_MAIN",
+    "GOOGLE_CLIENT_SECRET_MAIN",
+    "GOOGLE_CLIENT_ID_REMOTING",
+    "GOOGLE_CLIENT_SECRET_REMOTING",
+    "GOOGLE_CLIENT_ID_REMOTING_HOST",
+    "GOOGLE_CLIENT_SECRET_REMOTING_HOST",
+];
+
+/// Features turned off with `--disable-features`. All are enabled by default in Chromium 158.
+pub fn disabled_features() -> Vec<Feature> {
+    let f = |name, reason| Feature { name, reason };
+    vec![
+        f(
+            "PreconnectToSearch",
+            "Preconnects to the default search engine (www.google.com) at startup and when idle.",
+        ),
+        f(
+            "Prewarm",
+            "Loads the default search engine's warm-up page (www.google.com/search/warmup.html) \
+             in the background.",
+        ),
+        f(
+            "MediaRouter",
+            "Cast / DIAL device discovery on the local network and Cast cloud services.",
+        ),
+        f(
+            "AutofillServerCommunication",
+            "Uploads form signatures to and queries field types from the Autofill server.",
+        ),
+        f(
+            "OptimizationHints",
+            "Fetches page-load optimization hints from Google's optimization guide service.",
+        ),
+        f(
+            "OptimizationTargetPrediction",
+            "Downloads optimization guide prediction models from Google.",
+        ),
+        f(
+            "OptimizationGuideModelExecution",
+            "Server- and on-device AI model execution (no AI, ever).",
+        ),
+    ]
+}
+
+/// Command-line switches for CEF (`CefCommandLine::AppendSwitch[WithValue]`), names without `--`.
+pub fn switches() -> Vec<Switch> {
+    let s = |name, reason| Switch {
+        name,
+        value: None,
+        reason,
+    };
+    let disabled: Vec<_> = disabled_features().iter().map(|f| f.name).collect();
+    vec![
+        s(
+            "disable-background-networking",
+            "Stops background subsystems: variations seed fetch, translate service, Safe \
+             Browsing list updates, intranet redirect detector, upgrade detector.",
+        ),
+        s(
+            "disable-component-update",
+            "No component updater: no update checks (update.googleapis.com) and no CRX downloads \
+             (dl.google.com, redirector.gvt1.com, edgedl.me.gvt1.com).",
+        ),
+        s(
+            "metrics-recording-only",
+            "UMA reports are recorded but dropped instead of uploaded.",
+        ),
+        s(
+            "disable-breakpad",
+            "No crash reporter: crash dumps are never uploaded.",
+        ),
+        s(
+            "disable-domain-reliability",
+            "No Domain Reliability uploads of network errors to Google.",
+        ),
+        s(
+            "disable-sync",
+            "No syncing of browser data to a Google Account.",
+        ),
+        s(
+            "no-default-browser-check",
+            "No default-browser check or infobar at startup.",
+        ),
+        s(
+            "no-first-run",
+            "Skips first-run tasks (welcome page, search engine choice, imports).",
+        ),
+        s("no-pings", "No hyperlink auditing (`<a ping>`) requests."),
+        Switch {
+            name: "webrtc-ip-handling-policy",
+            value: Some("disable_non_proxied_udp".into()),
+            reason: "WebRTC uses only proxied connections and never exposes local or public IP \
+                     addresses over non-proxied UDP.",
+        },
+        Switch {
+            name: "disable-features",
+            value: Some(disabled.join(",")),
+            reason: "Turns off the features listed by `disabled_features()`.",
+        },
+    ]
+}
+
+/// Preferences to set before the first page loads (CEF `SetPreference`).
+pub fn prefs() -> Vec<Pref> {
+    use PrefScope::{Global, Profile};
+    use PrefValue::{Bool, Int, Str};
+    let p = |name, value, scope, reason| Pref {
+        name,
+        value,
+        scope,
+        reason,
+    };
+    vec![
+        p(
+            "net.network_prediction_options",
+            Int(2),
+            Profile,
+            "2 = never: no DNS prefetch, preconnect or preloading of pages the user did not open.",
+        ),
+        p(
+            "safebrowsing.enabled",
+            Bool(false),
+            Profile,
+            "No Safe Browsing list downloads or URL lookups to Google.",
+        ),
+        p(
+            "safebrowsing.scout_reporting_enabled",
+            Bool(false),
+            Profile,
+            "No Safe Browsing extended reporting uploads.",
+        ),
+        p(
+            "search.suggest_enabled",
+            Bool(false),
+            Profile,
+            "No search suggestions: typed text is not sent to the search engine before Enter; \
+             also gates the search engine preconnect.",
+        ),
+        p(
+            "webrtc.ip_handling_policy",
+            Str("disable_non_proxied_udp"),
+            Profile,
+            "Same as the switch, persisted in the profile.",
+        ),
+        p(
+            "profile.cookie_controls_mode",
+            Int(1),
+            Profile,
+            "1 = block third-party cookies.",
+        ),
+        p(
+            "translate.enabled",
+            Bool(false),
+            Profile,
+            "No translate offers, no translate script or language model downloads.",
+        ),
+        p(
+            "browser.enable_spellchecking",
+            Bool(false),
+            Profile,
+            "No Hunspell dictionary downloads (redirector.gvt1.com/edgedl/chrome/dict/).",
+        ),
+        p(
+            "spellcheck.use_spelling_service",
+            Bool(false),
+            Profile,
+            "Typed text is never sent to Google's spelling service.",
+        ),
+        p(
+            "alternate_error_pages.enabled",
+            Bool(false),
+            Profile,
+            "Error pages do not ask Google for suggestions.",
+        ),
+        p(
+            "user_experience_metrics.reporting_enabled",
+            Bool(false),
+            Global,
+            "Metrics and crash reporting consent off.",
+        ),
+    ]
+}
