@@ -1,0 +1,9 @@
+[package]
+name = "cef-osr"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway spike helper (issue #25): CEF off-screen rendering shared by every toolkit spike.
+[dependencies]
+cef = { version = "=158.1.1", default-features = false }
