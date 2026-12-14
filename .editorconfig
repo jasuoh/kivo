@@ -18,7 +18,7 @@ indent_size = 2
 indent_style = tab
 
 # Vendored third-party skills keep their upstream formatting.
-[.agents/skills/{animate,animation-performance,break-ui,emil-design-eng,fix-layout-shift,frontend-design,gh-address-comments,gh-fix-ci,playwright-cli,ponytail,ponytail-review,review-animations,superpowers,taste-skill,to-tickets,ui-ux-pro-max,web-design-guidelines}/**]
+[.agents/skills/{animate,animation-performance,break-ui,emil-design-eng,frontend-design,gh-address-comments,gh-fix-ci,playwright-cli,ponytail,ponytail-review,review-animations,superpowers,taste-skill,to-tickets,ui-ux-pro-max,web-design-guidelines}/**]
 indent_size = unset
 trim_trailing_whitespace = unset
 insert_final_newline = unset

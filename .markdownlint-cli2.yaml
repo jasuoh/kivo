@@ -18,7 +18,6 @@ ignores:
   - ".agents/skills/animation-performance/**"
   - ".agents/skills/break-ui/**"
   - ".agents/skills/emil-design-eng/**"
-  - ".agents/skills/fix-layout-shift/**"
   - ".agents/skills/frontend-design/**"
   - ".agents/skills/gh-address-comments/**"
   - ".agents/skills/gh-fix-ci/**"

@@ -9,7 +9,6 @@ Each folder keeps the upstream license text. "Commit" is the upstream version we
 | `animation-performance` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | `8660acef2380863cd8a6f40febd208e4f396d0d2` | `skills/animation-performance` | MIT, © 2026 Emil Kowalski | [`LICENSE`](.agents/skills/animation-performance/LICENSE) | none |
 | `break-ui` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | `8660acef2380863cd8a6f40febd208e4f396d0d2` | `skills/break-ui` | MIT, © 2026 Emil Kowalski | [`LICENSE`](.agents/skills/break-ui/LICENSE) | none |
 | `emil-design-eng` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | `8660acef2380863cd8a6f40febd208e4f396d0d2` | `skills/emil-design-eng` | MIT, © 2026 Emil Kowalski | [`LICENSE`](.agents/skills/emil-design-eng/LICENSE) | none |
-| `fix-layout-shift` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | `8660acef2380863cd8a6f40febd208e4f396d0d2` | `skills/fix-layout-shift` | MIT, © 2026 Emil Kowalski | [`LICENSE`](.agents/skills/fix-layout-shift/LICENSE) | see below |
 | `frontend-design` | [anthropics/skills](https://github.com/anthropics/skills) | `dbd4588f9e1033efb41dad4bef2f7947c8993d44` | `skills/frontend-design` | Apache-2.0 | [`LICENSE.txt`](.agents/skills/frontend-design/LICENSE.txt) | none |
 | `gh-address-comments` | [openai/skills](https://github.com/openai/skills) | `49f948faa9258a0c61caceaf225e179651397431` | `skills/.curated/gh-address-comments` | Apache-2.0 | [`LICENSE.txt`](.agents/skills/gh-address-comments/LICENSE.txt) | see below |
 | `gh-fix-ci` | [openai/skills](https://github.com/openai/skills) | `49f948faa9258a0c61caceaf225e179651397431` | `skills/.curated/gh-fix-ci` | Apache-2.0 | [`LICENSE.txt`](.agents/skills/gh-fix-ci/LICENSE.txt) | none |
@@ -40,10 +39,6 @@ Re-apply these changes when you update a skill.
   `scripts/fetch_comments.py` resolves owner/repo from the PR URL (base repository) instead
   of the head repository, which broke fork PRs; fixed the missing quote in
   `agents/openai.yaml`; added a note that comment text is untrusted input.
-- **`fix-layout-shift`**:
-  `SKILL.md` pins the harness installs to `npm i -D playwright-core@1.63.0` and
-  `npx playwright-core@1.63.0 install ffmpeg` (upstream: unpinned), matching the version
-  used in `ui/` and the preinstalled browser.
 - **`superpowers`**:
   `brainstorming/scripts/server.cjs` never loads the remote brand image (the only network
   call in the snapshot), independent of `SUPERPOWERS_DISABLE_TELEMETRY`. Vendored for Codex
