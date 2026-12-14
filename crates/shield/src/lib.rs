@@ -30,7 +30,7 @@ impl Shield {
     pub fn from_lists(lists: &[String]) -> Shield {
         let mut set = FilterSet::new(false);
         for list in lists {
-            set.add_filter_list(list.clone(), ParseOptions::default());
+            set.add_filter_list(preprocess(list), ParseOptions::default());
         }
         Shield {
             engine: Engine::new_with_filter_set(set),
@@ -96,5 +96,71 @@ impl Shield {
             engine,
             enabled: true,
         })
+    }
+}
+
+/// Evaluates uBlock Origin's `!#if <token>` / `!#if !<token>` / `!#else` / `!#endif` blocks,
+/// which `adblock` would otherwise read as comments (loading every branch). Only
+/// `env_chromium` is true for this browser; every other token is false.
+fn preprocess(list: &str) -> String {
+    // One entry per open `!#if`: is this branch active?
+    let mut stack: Vec<bool> = Vec::new();
+    let mut out = String::with_capacity(list.len());
+    for line in list.lines() {
+        let active = stack.last().copied().unwrap_or(true);
+        if let Some(condition) = line.strip_prefix("!#if ") {
+            let condition = condition.trim();
+            let (negated, token) = match condition.strip_prefix('!') {
+                Some(token) => (true, token),
+                None => (false, condition),
+            };
+            stack.push(active && ((token == "env_chromium") != negated));
+        } else if line.starts_with("!#else") {
+            let outer = stack.len() < 2 || stack[stack.len() - 2];
+            if let Some(top) = stack.last_mut() {
+                *top = outer && !*top;
+            }
+        } else if line.starts_with("!#endif") {
+            stack.pop();
+        } else if active {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preprocess;
+
+    #[test]
+    fn keeps_lines_outside_conditionals() {
+        assert_eq!(preprocess("a\nb\n"), "a\nb\n");
+    }
+
+    #[test]
+    fn keeps_true_branch_and_drops_false_branch() {
+        let list = "!#if env_chromium\nyes\n!#else\nno\n!#endif\nafter\n";
+        assert_eq!(preprocess(list), "yes\nafter\n");
+    }
+
+    #[test]
+    fn negation_and_unknown_tokens() {
+        assert_eq!(preprocess("!#if !env_firefox\nyes\n!#endif\n"), "yes\n");
+        assert_eq!(preprocess("!#if cap_html_filtering\nno\n!#endif\n"), "");
+        assert_eq!(preprocess("!#if some_future_flag\nno\n!#endif\n"), "");
+    }
+
+    #[test]
+    fn nested_blocks_inside_a_false_block_stay_dropped() {
+        let list =
+            "!#if env_mobile\n!#if env_chromium\nno\n!#else\nno2\n!#endif\nno3\n!#endif\nend\n";
+        assert_eq!(preprocess(list), "end\n");
+    }
+
+    #[test]
+    fn unbalanced_endif_is_ignored() {
+        assert_eq!(preprocess("a\n!#endif\nb\n"), "a\nb\n");
     }
 }

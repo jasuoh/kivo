@@ -146,3 +146,12 @@ fn shield_can_be_shared_across_threads() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Shield>();
 }
+
+#[test]
+fn preprocessor_keeps_only_rules_for_chromium() {
+    let shield = sample_shield();
+    let check = |host: &str| shield.check(&format!("https://{host}/x.js"), PAGE, "script");
+    assert_eq!(check("firefox-only.example-adnet.test"), Decision::Allow);
+    assert_eq!(check("not-firefox.example-adnet.test"), Decision::Block);
+    assert_eq!(check("not-chromium.example-adnet.test"), Decision::Allow);
+}

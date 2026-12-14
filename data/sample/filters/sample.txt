@@ -21,3 +21,13 @@
 ! --- cosmetic: site-specific and exception ---
 example.org##.promo-box
 quiet.example.org#@#div[id^="sponsored-"]
+!
+! --- uBlock Origin preprocessor: only the Chromium branch applies ---
+!#if env_firefox
+||firefox-only.example-adnet.test^
+!#else
+||not-firefox.example-adnet.test^
+!#endif
+!#if !env_chromium
+||not-chromium.example-adnet.test^
+!#endif
