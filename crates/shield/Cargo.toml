@@ -1,0 +1,13 @@
+[package]
+name = "browser-shield"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+adblock = "0.13.7"
+
+[lints]
+workspace = true

@@ -5,35 +5,41 @@ The product scope on one page. Fill it in together at the start, before `/projec
 
 ## Product
 
-- **Pitch in one sentence:** A browser that is secure and private by default, with full devtools and uBlock Origin built in.
-- **First milestone and date:** (what ships first, and when)
-- **Who decides scope?** (founders / product owner)
-- **Language of the user interface:** (everything else in the repo is English, see `AGENTS.md`)
+- **Pitch in one sentence:** A browser that is secure and private by default — Chromium compatibility and full DevTools, ad blocking built in, no AI, no crypto, no telemetry — and as beautiful as Arc and Zen.
+- **First milestone and date:** M1, a runnable Linux build (see `docs/superpowers/specs/2026-12-14-browser-m1-design.md`); date open.
+- **Who decides scope?** Jakob (founder).
+- **Language of the user interface:** English for M1; German later (open).
 
 ## Problem
 
-- **Who has the problem?**
-- **What is the problem, in one sentence?**
-- **How do they deal with it today?**
+- **Who has the problem?** Developers and privacy-minded power users on desktop.
+- **What is the problem, in one sentence?** Every Chromium browser that respects privacy either bundles AI and crypto (Brave) or looks and feels dated; the beautiful ones (Arc, Zen) are not Chromium with full DevTools and strong defaults.
+- **How do they deal with it today?** Brave with features switched off, ungoogled-chromium with uBlock Origin, or Zen/LibreWolf and accept Firefox DevTools.
 
 ## First user journey
 
 What can a user do with the first release? Write it as 3–6 steps someone can watch.
 
-1.
-2.
-3.
+1. Start the browser: no network request happens until they type something.
+2. Press Ctrl+T, type a site or a search, land on it with ads and trackers blocked (counter in the sidebar).
+3. Open DevTools with F12 and inspect the page with the full Chromium DevTools.
+4. Create a second space with its own colour, drag a tab there, pin it.
+5. Put two tabs side by side in split view; toggle compact mode.
+6. Restart: spaces, pins and tabs are back.
 
 ## Success
 
-- **What must work in the first release?**
-- **How do we know it worked?** (a number, a visible result, a before/after)
+- **What must work in the first release?** The six steps of the user journey on Linux.
+- **How do we know it worked?** Zero outbound requests at idle (logged); ads blocked on a test page that shows them in stock Chromium; DevTools open.
 
 ## Deliberately later
 
 Things we will not build for the first milestone, even if they are tempting.
 
--
+- Extensions (real uBlock Origin), sync, accounts, password manager, auto-update.
+- Windows and macOS builds.
+- Own Chromium fork (approach A) or own engine.
+- Any AI or crypto feature — ever.
 
 ## Assumptions to check
 
@@ -41,7 +47,10 @@ Untested beliefs the first milestone depends on. Check the riskiest first.
 
 | Assumption | How we check it | Status |
 |---|---|---|
-|  |  | open |
+| CEF windowed + several browser views per window can host a sidebar UI and content side by side on Linux | app spike in the app issue | open |
+| `adblock` crate can check every request fast enough in CEF's IO thread | benchmark in the shield issue | open |
+| CEF with our switches makes no request at idle | network log test in the hardening issue | open |
+| CEF exposes full Chromium DevTools (ShowDevTools) | app issue | open |
 
 ## Shared contracts and owners
 
@@ -49,9 +58,10 @@ Agree on these before splitting work. One owner per shared file.
 
 | Contract / shared file | Owner | Where it is defined |
 |---|---|---|
-| API / data model |  |  |
-| Lockfile (one owner per lockfile, e.g. backend and frontend) |  |  |
-| Migrations / generated files |  |  |
-| Data fetch script and data schema (if external data) |  | `data/README.md` |
-| Deployment (platform, environment variables) |  |  |
-| Design system (if UI) |  | `design-system/<project>/MASTER.md` |
+| UI ↔ app bridge messages | lead (Jakob) | `docs/contracts/bridge.md` |
+| Tab/space data model | lead (Jakob) | `crates/model` + `docs/contracts/bridge.md` |
+| `Cargo.lock`, `Cargo.toml` (workspace) | lead (Jakob) | repo root |
+| `ui/package-lock.json` | UI lane | `ui/` |
+| Filter-list fetch script and samples | shield lane | `data/README.md` |
+| Release packaging | later | — |
+| Design system | UI lane | `design-system/browser/MASTER.md` |

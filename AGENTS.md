@@ -6,8 +6,11 @@ This file is the single source of rules; `CLAUDE.md` only imports it.
 ## 1. Project
 
 <!-- project-init:overview -->
-Not initialized yet. Run `/project-init` (Claude Code) or `$project-init` (Codex) to describe
-the project, pick the stack and fill in the commands below.
+A privacy-first desktop browser: Chromium (embedded via CEF) for full compatibility and full
+DevTools, everything we write ourselves in Rust, browser chrome in Svelte. Rust crates live in
+`crates/` (`model`, `shield`, `hardening`), the binary in `app/`, the browser chrome UI in `ui/`.
+M1 design: [`docs/superpowers/specs/2026-12-14-browser-m1-design.md`](docs/superpowers/specs/2026-12-14-browser-m1-design.md);
+UI ↔ app messages: [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 <!-- /project-init:overview -->
 
 Scope, first user journey and open assumptions live in [`IDEA.md`](IDEA.md).
@@ -18,15 +21,20 @@ Use exactly these commands; do not invent alternatives. If the table has a "Whol
 column, use that one; the other column is for working on one part only.
 
 <!-- project-init:commands -->
-| Purpose | Command |
-|---|---|
-| Install | _not set_ |
-| Dev server | _not set_ |
-| Test | _not set_ |
-| Lint | _not set_ |
-| Format | _not set_ |
-| Build | _not set_ |
+| Purpose | Whole repository | One part only |
+|---|---|---|
+| Install | `cargo fetch && npm ci --prefix ui && npx --prefix ui playwright install chromium` | `npm ci --prefix ui` |
+| Dev server | `npm run build --prefix ui && cargo run -p browser-app` (the real browser) | `npm run dev --prefix ui` (chrome UI only, mock bridge) |
+| Test | `cargo test --workspace && npm test --prefix ui && npm run test:e2e --prefix ui` | `cargo test -p browser-<crate>` |
+| Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run lint --prefix ui` | `cargo clippy -p browser-<crate> -- -D warnings` |
+| Format | `cargo fmt --all && npm run format --prefix ui` | |
+| Build | `npm run build --prefix ui && cargo build --release -p browser-app` | |
 <!-- /project-init:commands -->
+
+Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build downloads the
+Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
+The UI dev server and Playwright read `PORT` from the repo-root `.env` (or the shell); give each
+worktree its own.
 
 ## 3. Working style
 
