@@ -1,0 +1,37 @@
+! Title: Browser sample filter list (test fixture)
+! Written by the browser project for its tests, in EasyList syntax.
+! No rule here is copied from EasyList, EasyPrivacy or uBlock Origin.
+! All hostnames are fictional (example-* names under reserved TLDs).
+!
+! --- network: block ---
+||ads.example-adnet.test^$third-party
+||tracker.example-metrics.test^
+/banner-ad/*$image
+!
+! --- network: exceptions win over blocks ---
+@@||tracker.example-metrics.test/consent.js$script
+!
+! --- network: rewrite (redirect to a cleaner URL) ---
+||news.example.org^$removeparam=utm_source
+!
+! --- cosmetic: generic (all sites) ---
+##.ad-banner
+##div[id^="sponsored-"]
+!
+! --- cosmetic: site-specific and exception ---
+example.org##.promo-box
+quiet.example.org#@#div[id^="sponsored-"]
+!
+! --- uBlock Origin preprocessor: only the Chromium branch applies ---
+!#if env_firefox
+||firefox-only.example-adnet.test^
+!#else
+||not-firefox.example-adnet.test^
+!#endif
+!#if !env_chromium
+||not-chromium.example-adnet.test^
+!#endif
+!
+! --- cosmetic: procedural / invalid selectors must not break the CSS ---
+example.org##.x:has-text(foo)
+example.org##.y } body { display: none
