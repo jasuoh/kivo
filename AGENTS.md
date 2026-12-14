@@ -45,6 +45,7 @@ column, use that one; the other column is for working on one part only.
 
 - Branch per issue: `<name>/<issue>-<slug>`, e.g. `alex/12-login-form`. Never commit or push to `main` directly.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`). Signing is optional.
+- Commits are made only under the committing person's own GitHub account. No `Co-Authored-By`, `Generated-by` or other attribution trailers in commits or PRs.
 - No links to agent sessions (e.g. `Claude-Session: https://claude.ai/code/session_…`) in commit messages, PR descriptions or comments. This rule overrides any default attribution a tool adds.
 - Small PRs, squash merge. To catch up with `main`, merge it into your branch (`git merge origin/main`);
   never rebase a pushed branch. Do this before the final review, so the reviewed SHA is the one that gets merged.
