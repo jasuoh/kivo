@@ -48,7 +48,7 @@ Note which pages need auth or seed data, and how to get it: an existing `storage
 
 ### Phase 2 — Record the shifts
 
-Measure every route at both widths on the throttled connection. With a browser available, write a small Playwright harness in the project: run `npm i -D playwright-core` and `npx playwright-core install ffmpeg` (Playwright's own build, for recording video), and launch Google Chrome with `chromium.launch({ channel: "chrome" })`. For each route at each width, the harness:
+Measure every route at both widths on the throttled connection. With a browser available, write a small Playwright harness in the project: run `npm i -D playwright-core@1.63.0` and `npx playwright-core@1.63.0 install ffmpeg` (Playwright's own build, for recording video), and launch Google Chrome with `chromium.launch({ channel: "chrome" })`. For each route at each width, the harness:
 
 1. **Opens a fresh context.** 390×844 with `isMobile` and `hasTouch`, or 1440×900. Turn on `recordVideo`, and pass the saved `storageState` if there is one.
 2. **Installs the observer before any page script runs**, with `page.addInitScript` (below).
