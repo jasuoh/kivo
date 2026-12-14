@@ -169,6 +169,7 @@ dependencies = [
  "browser-model",
  "browser-shield",
  "cef",
+ "serde_json",
 ]
 
 [[package]]
