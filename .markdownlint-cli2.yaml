@@ -1,0 +1,25 @@
+# Markdown lint for files we write. Vendored skills keep their upstream formatting.
+config:
+  default: true
+  MD013: false        # line length: prose is wrapped by editors
+  MD024:
+    siblings_only: true
+  MD033: false        # inline HTML (markers, <details>)
+  MD041: false        # first line need not be a heading (IDEA.md prompts, templates)
+  MD060: false
+globs:
+  - "**/*.md"
+ignores:
+  - "**/node_modules/**"
+  - "**/.venv/**"
+  - ".superpowers/**"
+  - ".claude/skills/**"
+  - ".agents/skills/frontend-design/**"
+  - ".agents/skills/gh-address-comments/**"
+  - ".agents/skills/gh-fix-ci/**"
+  - ".agents/skills/playwright-cli/**"
+  - ".agents/skills/superpowers/**"
+  - ".agents/skills/taste-skill/**"
+  - ".agents/skills/to-tickets/**"
+  - ".agents/skills/ui-ux-pro-max/**"
+  - ".agents/skills/web-design-guidelines/references/**"

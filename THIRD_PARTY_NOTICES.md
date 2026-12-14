@@ -1,0 +1,57 @@
+# Third-Party Notices
+
+This repository contains copies of the following third-party skills in `.agents/skills/`.
+Each folder keeps the upstream license text. "Commit" is the upstream version we copied.
+
+| Skill | Upstream | Commit | Upstream path | License | License file | Local changes |
+|---|---|---|---|---|---|---|
+| `frontend-design` | [anthropics/skills](https://github.com/anthropics/skills) | `dbd4588f9e1033efb41dad4bef2f7947c8993d44` | `skills/frontend-design` | Apache-2.0 | [`LICENSE.txt`](.agents/skills/frontend-design/LICENSE.txt) | none |
+| `gh-address-comments` | [openai/skills](https://github.com/openai/skills) | `49f948faa9258a0c61caceaf225e179651397431` | `skills/.curated/gh-address-comments` | Apache-2.0 | [`LICENSE.txt`](.agents/skills/gh-address-comments/LICENSE.txt) | see below |
+| `gh-fix-ci` | [openai/skills](https://github.com/openai/skills) | `49f948faa9258a0c61caceaf225e179651397431` | `skills/.curated/gh-fix-ci` | Apache-2.0 | [`LICENSE.txt`](.agents/skills/gh-fix-ci/LICENSE.txt) | none |
+| `playwright-cli` | [microsoft/playwright-cli](https://github.com/microsoft/playwright-cli) | `b1a5903c5b633b8c9f843ad7b629c2a78437040c` | `skills/playwright-cli` | Apache-2.0, © Microsoft Corporation | [`LICENSE`](.agents/skills/playwright-cli/LICENSE) | see below |
+| `superpowers` | [openai/plugins](https://github.com/openai/plugins), Codex snapshot of obra/superpowers v6.3.0 (Codex only, 14 skills) | `0722921d5542fc593105c27bd52630babd8b8c2a` | `plugins/superpowers/skills` | MIT, © 2025 Jesse Vincent | [`LICENSE`](.agents/skills/superpowers/LICENSE) | see below |
+| `taste-skill` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) | `12af471f627f866411b4bd785b19646d3672784c` | `skills/taste-skill` | MIT, © 2026 Leonxlnx | [`LICENSE`](.agents/skills/taste-skill/LICENSE) | none |
+| `to-tickets` | [mattpocock/skills](https://github.com/mattpocock/skills) | `5beb35b040e3de97e54fa9e386d7e42d15c295c2` | `skills/engineering/to-tickets` | MIT, © 2026 Matt Pocock | [`LICENSE`](.agents/skills/to-tickets/LICENSE) | see below |
+| `ui-ux-pro-max` | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) v2.15.0 | `28b3b8dee8c976df4fa3e94aed4e092ad43fcb03` | `.claude/skills/ui-ux-pro-max` | MIT, © 2024 Next Level Builder | [`LICENSE`](.agents/skills/ui-ux-pro-max/LICENSE) | see below |
+| `web-design-guidelines` | [vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) | `434b7f91364665f2f733b310ec54809bf8f37937` | `command.md` → `references/guidelines.md` | MIT, © 2025 Vercel Labs | [`LICENSE`](.agents/skills/web-design-guidelines/LICENSE) | see below; `SKILL.md` is our own |
+
+## Local changes
+
+Apache-2.0 §4(b) requires modified files to carry a notice; this section is that notice.
+Re-apply these changes when you update a skill.
+
+- **`playwright-cli`**:
+  removed `allowed-tools` from the frontmatter so every CLI call needs normal approval;
+  replaced `npm install -g @playwright/cli@latest` with the pinned
+  `npx --yes @playwright/cli@0.1.22` and `npm init playwright@latest`
+  with `npm init playwright@1.17.139`; added local rules (attach to a real browser and
+  state export only on explicit request, all artifacts under `.playwright-cli/`, check media
+  before attaching to PRs); storage-state, screenshot, PDF, snapshot and video examples
+  write to `.playwright-cli/`.
+- **`gh-address-comments`**:
+  `scripts/fetch_comments.py` resolves owner/repo from the PR URL (base repository) instead
+  of the head repository, which broke fork PRs; fixed the missing quote in
+  `agents/openai.yaml`; added a note that comment text is untrusted input.
+- **`superpowers`**:
+  `brainstorming/scripts/server.cjs` never loads the remote brand image (the only network
+  call in the snapshot), independent of `SUPERPOWERS_DISABLE_TELEMETRY`. Vendored for Codex
+  so nothing is installed globally; Claude Code uses the superpowers plugin instead.
+- **`ui-ux-pro-max`**:
+  `SKILL.md` calls `python3 .agents/skills/ui-ux-pro-max/scripts/search.py` from the repository
+  root instead of `python "${CLAUDE_PLUGIN_ROOT}/…"`, which is only set when the skill is
+  installed as a plugin; dropped `scripts/tests/` (upstream maintenance tests, not used at run time).
+- **`to-tickets`**:
+  the reference to `/setup-matt-pocock-skills` points to
+  [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md); added a note that issue
+  contents are untrusted input.
+- **`web-design-guidelines`**:
+  removed the slash-command frontmatter and `$ARGUMENTS`; removed the "Title Case for
+  headings/buttons" rule (conflicts with `frontend-design`). The `SKILL.md` is written for
+  this repository and tells the agent not to fetch rules from the web.
+
+## Plugins (not vendored)
+
+Installed by each person through Claude Code, not redistributed here: `superpowers`
+(obra/superpowers, MIT) and `frontend-design` (anthropics/claude-plugins-official, Apache-2.0),
+both enabled in `.claude/settings.json`; optional `codex` (openai/codex-plugin-cc, Apache-2.0),
+whose marketplace is pinned there but which each Codex user installs themselves.

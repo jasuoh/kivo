@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project Init"
+  short_description: "Turn the template into this team's project"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,40 @@
+name: Task
+description: A unit of work that one person or agent can claim and finish in a few hours.
+labels: [task]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What a user can do when this is done, end to end.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance cases
+      description: Testable cases. Cover the normal case, the empty/error case, and for UI a browser check on desktop and mobile width.
+      value: |
+        - [ ] Normal case:
+        - [ ] Empty / error case:
+        - [ ] UI in the browser (desktop + mobile), if applicable:
+    validations:
+      required: true
+  - type: textarea
+    id: area
+    attributes:
+      label: Affected files / area
+      description: Files or folders this task owns. Shared files (lockfile, migrations, contracts) need their owner's OK.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Blocked by
+      description: Issues that must be done first (also set them as native blocking edges), or "None".
+      value: None
+  - type: textarea
+    id: handoff
+    attributes:
+      label: Handoff notes
+      description: Context the next person or agent needs (links, decisions, gotchas). Ongoing handoffs go into comments.

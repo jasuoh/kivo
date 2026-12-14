@@ -1,0 +1,50 @@
+# --- secrets (never commit) ---
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+.netrc
+credentials.json
+service-account*.json
+
+# --- personal agent config ---
+.claude/settings.local.json
+CLAUDE.local.md
+.claude/worktrees/
+.superpowers/
+
+# --- browser automation (state, traces, screenshots may contain credentials) ---
+.playwright-cli/
+.taste-skill/
+*.auth-state.json
+auth.json
+storage-state*.json
+storageState*.json
+test-results/
+playwright-report/
+*.trace.zip
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# --- tooling caches ---
+__pycache__/
+node_modules/
+
+# --- external data (fetched by the data script, see docs/workflow.md#data) ---
+data/raw/
+
+# --- project-init: stack-specific entries below ---

@@ -1,0 +1,11 @@
+# Project config for Codex CLI. Takes effect only after this project is trusted
+# (start `codex` once in the repo and accept the trust prompt).
+# Model, provider, sandbox and approval settings are personal: set them in ~/.codex/config.toml.
+
+[shell_environment_policy]
+# Opt out of superpowers telemetry in shells started by Codex.
+set = { SUPERPOWERS_DISABLE_TELEMETRY = "1" }
+
+[agents]
+# Guideline: at most 3 agents in parallel per person (AGENTS.md); 4 leaves room for the parent.
+max_concurrent_threads_per_session = 4

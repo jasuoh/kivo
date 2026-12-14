@@ -1,0 +1,44 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JSON
+        # tsconfig files are JSON with comments (JSONC) and fail a strict parser.
+        run: |
+          git ls-files -z '*.json' ':(exclude,glob)**/tsconfig*.json' | while IFS= read -r -d '' f; do
+            jq empty "$f" || { echo "invalid JSON: $f"; exit 1; }
+          done
+
+      - name: TOML
+        run: |
+          git ls-files -z '*.toml' | xargs -0 -r python3 -c '
+          import sys, tomllib
+          for path in sys.argv[1:]:
+              with open(path, "rb") as f:
+                  tomllib.load(f)
+              print("ok", path)
+          '
+
+      - name: YAML
+        run: |
+          pipx run yamllint==1.38.0 --strict .
+
+      - name: Markdown
+        run: |
+          npx --yes markdownlint-cli2@0.24.0
