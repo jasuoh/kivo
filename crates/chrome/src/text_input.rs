@@ -6,11 +6,11 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle,
+    Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -60,6 +60,21 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// The longest text the input holds, in bytes; longer typing or pasting is cut.
+pub const MAX_LEN: usize = 8 * 1024;
+
+/// The longest prefix of `text` (at a char boundary) that is at most `max` bytes.
+fn prefix(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// Emitted after every change of the text.
 pub struct Changed;
 
@@ -79,8 +94,10 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
-    last_bounds: Option<Bounds<Pixels>>,
+    pub(crate) last_layout: Option<ShapedLine>,
+    pub(crate) last_bounds: Option<Bounds<Pixels>>,
+    /// How far the line is scrolled left so the caret stays visible.
+    pub(crate) scroll_x: Pixels,
     is_selecting: bool,
 }
 
@@ -102,6 +119,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            scroll_x: px(0.),
             is_selecting: false,
         }
     }
@@ -112,7 +130,8 @@ impl TextInput {
 
     /// Replaces the text and selects all of it (so typing replaces it).
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.content = text.into();
+        let text: SharedString = text.into();
+        self.content = prefix(&text, MAX_LEN).to_owned().into();
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
@@ -252,7 +271,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -392,6 +411,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        let new_text = prefix(new_text, MAX_LEN - (self.content.len() - range.len()));
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -416,6 +436,7 @@ impl EntityInputHandler for TextInput {
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
+        let new_text = prefix(new_text, MAX_LEN - (self.content.len() - range.len()));
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -451,11 +472,11 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() - self.scroll_x + last_layout.x_for_index(range.start),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() - self.scroll_x + last_layout.x_for_index(range.end),
                 bounds.bottom(),
             ),
         ))
@@ -472,7 +493,7 @@ impl EntityInputHandler for TextInput {
         if last_layout.text != self.content {
             return None;
         }
-        Some(self.offset_to_utf16(last_layout.closest_index_for_x(line_point.x)))
+        Some(self.offset_to_utf16(last_layout.closest_index_for_x(line_point.x + self.scroll_x)))
     }
 }
 
@@ -482,6 +503,7 @@ struct TextElement {
 
 struct PrepaintState {
     line: Option<ShapedLine>,
+    scroll_x: Pixels,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
 }
@@ -573,18 +595,32 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
+        // Scroll horizontally so the caret stays inside the box.
+        let caret_width = px(1.5);
+        let caret_x = if input.content.is_empty() {
+            px(0.)
+        } else {
+            line.x_for_index(cursor)
+        };
+        let width = bounds.size.width;
+        let mut scroll_x = input.scroll_x;
+        if caret_x < scroll_x {
+            scroll_x = caret_x;
+        }
+        if caret_x + caret_width > scroll_x + width {
+            scroll_x = caret_x + caret_width - width;
+        }
+        let max_scroll = (line.width + caret_width - width).max(px(0.));
+        let scroll_x = scroll_x.max(px(0.)).min(max_scroll);
+        let left = bounds.left() - scroll_x;
+
         let (selection, cursor) = if selected_range.is_empty() || input.content.is_empty() {
-            let x = if input.content.is_empty() {
-                px(0.)
-            } else {
-                line.x_for_index(cursor)
-            };
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + x, bounds.top()),
-                        size(px(1.5), bounds.bottom() - bounds.top()),
+                        point(left + caret_x, bounds.top()),
+                        size(caret_width, bounds.bottom() - bounds.top()),
                     ),
                     colors.cursor,
                 )),
@@ -593,14 +629,8 @@ impl Element for TextElement {
             (
                 Some(fill(
                     Bounds::from_corners(
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.start),
-                            bounds.top(),
-                        ),
-                        point(
-                            bounds.left() + line.x_for_index(selected_range.end),
-                            bounds.bottom(),
-                        ),
+                        point(left + line.x_for_index(selected_range.start), bounds.top()),
+                        point(left + line.x_for_index(selected_range.end), bounds.bottom()),
                     ),
                     colors.selection,
                 )),
@@ -609,6 +639,7 @@ impl Element for TextElement {
         };
         PrepaintState {
             line: Some(line),
+            scroll_x,
             cursor,
             selection,
         }
@@ -630,29 +661,35 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
-        }
         let Some(line) = prepaint.line.take() else {
             return;
         };
-        line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        )
-        .ok();
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+        let scroll_x = prepaint.scroll_x;
+        // Clip to the input's box: a long line never paints over its surroundings.
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection)
+            }
+            let origin = point(bounds.left() - scroll_x, bounds.top());
+            line.paint(
+                origin,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.scroll_x = scroll_x;
         });
     }
 }
@@ -662,6 +699,7 @@ impl Render for TextInput {
         div()
             .flex()
             .w_full()
+            .overflow_hidden()
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
@@ -688,5 +726,35 @@ impl Render for TextInput {
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, white};
+
+    fn colors() -> InputColors {
+        let c = white();
+        InputColors {
+            text: c,
+            placeholder: c,
+            cursor: c,
+            selection: c,
+        }
+    }
+
+    #[gpui::test]
+    fn typing_and_pasting_stop_at_max_len(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("", colors(), cx));
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, &"a".repeat(MAX_LEN + 10), window, cx);
+            assert_eq!(input.text().len(), MAX_LEN);
+            input.replace_text_in_range(None, "more", window, cx);
+            assert_eq!(input.text().len(), MAX_LEN);
+            // A multi-byte character is never split.
+            input.set_text(format!("{}é", "a".repeat(MAX_LEN - 1)), cx);
+            assert_eq!(input.text().len(), MAX_LEN - 1);
+        });
     }
 }
