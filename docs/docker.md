@@ -53,7 +53,9 @@ move with `graphroot` in `~/.config/containers/storage.conf`.
 
 `make clean` deletes only what the Makefile created in `BROWSER_CACHE` (`home/`, `smoke-home/`,
 `cargo/`, `cef/`, `target/`) and the marker file `.browser-dev-cache`, then the directory itself if it
-is empty. Without the marker it refuses, so a mistyped `BROWSER_CACHE` cannot delete other files.
+is empty. Without the marker it refuses, and the Makefile writes the marker only into a new or
+empty directory (a non-empty one without it is refused), so a mistyped `BROWSER_CACHE` cannot
+delete other files.
 
 ## Who owns the files
 
