@@ -7,10 +7,13 @@ This file is the single source of rules; `CLAUDE.md` only imports it.
 
 <!-- project-init:overview -->
 A privacy-first desktop browser: Chromium (embedded via CEF) for full compatibility and full
-DevTools, everything we write ourselves in Rust, browser chrome in Svelte. Rust crates live in
-`crates/` (`model`, `shield`, `hardening`), the binary in `app/`, the browser chrome UI in `ui/`.
+DevTools, everything we write ourselves in Rust, the browser chrome included (native UI on
+GPUI, web pages drawn into it via CEF off-screen rendering). Rust crates live in `crates/`
+(`model`, `shield`, `hardening`; `chrome` and `webview` are planned in #5 and #35), the binary
+in `app/`. Until #7 lands, `app/` still shows the old Svelte chrome from `ui/` (decision 0001);
+do not extend `ui/`, it is removed once the Rust chrome replaces it.
 M1 design: [`docs/superpowers/specs/2026-12-14-browser-m1-design.md`](docs/superpowers/specs/2026-12-14-browser-m1-design.md);
-UI ↔ app messages: [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
+chrome ↔ app ↔ web content contract and Trust rules: [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 <!-- /project-init:overview -->
 
 Scope, first user journey and open assumptions live in [`IDEA.md`](IDEA.md).
@@ -34,7 +37,8 @@ column, use that one; the other column is for working on one part only.
 Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build downloads the
 Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
 The UI dev server and Playwright read `PORT` from the repo-root `.env` (or the shell); give each
-worktree its own.
+worktree its own. `ui/` and its commands stay until #5 removes them.
+Running as root (containers) needs `-- --no-sandbox` after `cargo run -p browser-app`.
 
 ## 3. Working style
 
@@ -69,14 +73,14 @@ Full version with commands: [`docs/workflow.md`](docs/workflow.md).
 3. **Claim before you start.** Check the issue has no assignee, then assign yourself, add the label `claimed` and comment `claimed: <branch>`. No handoff comment for more than 2 h → the lead may reassign.
 4. **One writer per checkout.** One issue = one worktree = one writing agent. Never start a second writing agent in the same folder:
    `git worktree add -b <name>/<issue>-<slug> ../<repo>-<issue> origin/main`, then start `claude` (or `codex`) there.
-   Give each worktree its own `.env` with `PORT` = base port + issue number and its own test database.
+   Give each worktree its own `.env` (`PORT` = base port + issue number) when the part you work on runs a server.
    Stay inside the files your issue names; shared files only through their owner.
 5. **Implement.** `scout` finds the relevant code → implement with TDD → `tester` reports failures.
    UI work follows `design-system/<project>/MASTER.md` and the skill order in [`docs/workflow.md`](docs/workflow.md#ui-work-and-the-design-system).
 6. **Review.** Optional intermediate review: superpowers `requesting-code-review`.
    **Mandatory final review by a fresh reviewer**, never the session that wrote the code: the Claude `reviewer`
    agent in a new session, or `/codex:review` if you have Codex (optional). UI changes additionally get
-   `web-design-guidelines` and a browser check with `playwright-cli`.
+   a screenshot of the running app (under Xvfb in containers) in the PR.
    A review covers exactly one head SHA; new commits need a new review.
 7. **Merge.** PR with evidence (template) → CI green → the lead merges with
    `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed-sha>`.

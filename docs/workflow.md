@@ -148,7 +148,7 @@ Rules:
 |---|---|---|
 | Intermediate review | superpowers `requesting-code-review` (same model family) | optional |
 | **Final review** | a **fresh** reviewer, not the session that wrote the code: the Claude `reviewer` agent in a new session, or `/codex:review` if you have Codex (a different model catches different bugs) | **yes** |
-| UI review | `web-design-guidelines` + `playwright-cli` browser check (desktop and mobile width); screens follow `design-system/<project>/MASTER.md` | for UI changes |
+| UI review | web UIs: `web-design-guidelines` + `playwright-cli` browser check (desktop and mobile width); native UIs: screenshots of the running app; screens follow `design-system/<project>/MASTER.md` | for UI changes |
 | Human look | another team member skims the PR | recommended |
 
 A review is valid for exactly one head SHA. Write the reviewed SHA into the PR. New commits

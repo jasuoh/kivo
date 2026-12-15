@@ -1,7 +1,7 @@
 # 0002 – Rust UI toolkit for the browser chrome: GPUI, CEF content via off-screen rendering
 
 - **Date:** 2026-12-15
-- **Status:** proposed
+- **Status:** accepted (founder, 2026-12-15)
 - **Deciders:** Jakob (with Claude Code, spike for issue #25)
 
 ## Context

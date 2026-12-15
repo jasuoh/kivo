@@ -1,7 +1,7 @@
 # 0001 – CEF windowing: Views window, Alloy browser views, content view as overlay
 
 - **Date:** 2026-12-14
-- **Status:** proposed
+- **Status:** accepted for the spike; the window/embedding part is superseded by [0002](0002-rust-ui-toolkit.md)
 - **Deciders:** Jakob (with Claude Code, spike for issue #6)
 
 ## Context
@@ -79,6 +79,9 @@ toolkit owns the window and CEF browsers are created as **native child windows**
 (`WindowInfo` with a parent X11 window / no Views; on Wayland there is no foreign-window
 parenting, so this needs X11/XWayland or off-screen rendering into a texture). That choice
 belongs to #25.
+
+**Update 2026-12-15:** decided in [0002](0002-rust-ui-toolkit.md): GPUI owns the window and
+CEF renders off-screen into it (`crates/webview`, #35). Native child windows are not pursued.
 
 ## Consequences
 
