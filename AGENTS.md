@@ -34,6 +34,7 @@ column, use that one; the other column is for working on one part only.
 | Build | `npm run build --prefix ui && cargo build --release -p browser-app` | |
 <!-- /project-init:commands -->
 
+No root or host tools (only `make` + Docker/Podman)? `make help` runs the Rust commands in a container: [`docs/docker.md`](docs/docker.md).
 Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build downloads the
 Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
 The UI dev server and Playwright read `PORT` from the repo-root `.env` (or the shell); give each

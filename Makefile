@@ -1,0 +1,123 @@
+# Dev container: build, test and run the browser without root and without installing anything
+# on the host. Needs only make and Docker (rootless or via the docker group) or rootless Podman.
+# Details and troubleshooting: docs/docker.md.
+
+# Container engine: docker if installed, else podman. Override: `make test ENGINE=podman`.
+ENGINE ?= $(shell command -v docker >/dev/null 2>&1 && echo docker || echo podman)
+# The tag is a hash of the Dockerfile and the toolchain pin: a change to either builds a new image.
+IMAGE_NAME ?= browser-dev
+IMAGE ?= $(IMAGE_NAME):$(shell cat Dockerfile rust-toolchain.toml | sha256sum | cut -c1-12)
+# Cargo home, CEF (~1 GB) and the target dir. Point it at a bigger disk if your home quota is
+# small: `make test BROWSER_CACHE=/goinfre/$$USER/browser`.
+BROWSER_CACHE ?= $(HOME)/.cache/browser-dev
+# `make clean` only deletes a cache that carries this marker (written by `prepare`).
+CACHE_MARKER = $(BROWSER_CACHE)/.browser-dev-cache
+CACHE_DIRS = home smoke-home cargo cef target
+# Extra flags for `$(ENGINE) build` and `$(ENGINE) run` (e.g. a proxy or `--network host`).
+BUILD_FLAGS ?=
+RUN_FLAGS ?=
+# Arguments for browser-app in `run` and `smoke`, e.g. ARGS=https://example.org
+ARGS ?=
+SMOKE_SECONDS ?= 20
+
+HOST_UID ?= $(shell id -u)
+HOST_GID ?= $(shell id -g)
+
+# Files written to the bind-mounted checkout must belong to the host user:
+# podman (also behind a docker shim): keep the user namespace mapping;
+# rootless docker: container root already is the host user;
+# rootful docker (docker group): run as the host UID:GID.
+ENGINE_KIND := $(shell if $(ENGINE) --version 2>/dev/null | grep -qi podman; then echo podman; \
+	elif $(ENGINE) info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then echo docker-rootless; \
+	else echo docker; fi)
+ifeq ($(ENGINE_KIND),podman)
+USER_FLAGS ?= --userns=keep-id
+else ifeq ($(ENGINE_KIND),docker-rootless)
+USER_FLAGS ?=
+else
+USER_FLAGS ?= --user $(HOST_UID):$(HOST_GID)
+endif
+
+TTY := $(shell [ -t 0 ] && echo -it)
+XAUTH ?= $(or $(XAUTHORITY),$(HOME)/.Xauthority)
+
+# A fixed hostname lets Chromium clear its own stale profile lock after a killed run. It also
+# means Chromium cannot tell two containers apart: one `make run` per cache at a time.
+CONTAINER = $(ENGINE) run --rm --init $(TTY) $(USER_FLAGS) --hostname browser-dev \
+	--security-opt label=disable --shm-size=1g \
+	-v "$(CURDIR)":/work -w /work -v "$(BROWSER_CACHE)":/cache \
+	-e HOME=/cache/home -e CARGO_HOME=/cache/cargo -e CEF_PATH=/cache/cef \
+	-e CARGO_TARGET_DIR=/cache/target \
+	$(RUN_FLAGS)
+
+# The scripts below contain no single quotes: they run as bash -c '...' bash $(ARGS), so ARGS
+# reach browser-app as "$$@" with the host shell's quoting.
+# Headless start under Xvfb: pass if browser-app still runs after SMOKE_SECONDS or exited 0.
+SMOKE_SCRIPT = cargo build -p browser-app || exit 1; \
+	Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & xvfb=$$!; export DISPLAY=:99; \
+	for i in $$(seq 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.1; done; \
+	"$$CARGO_TARGET_DIR/debug/browser-app" --no-sandbox "$$@" & app=$$!; \
+	for i in $$(seq $(SMOKE_SECONDS)); do kill -0 $$app 2>/dev/null || break; sleep 1; done; \
+	mkdir -p .playwright-cli; import -window root .playwright-cli/docker-smoke.png; \
+	if kill -0 $$app 2>/dev/null; then echo "smoke: pass (still running after $(SMOKE_SECONDS)s)"; \
+	kill $$app; wait $$app; status=0; \
+	else wait $$app; status=$$?; echo "smoke: browser-app exited with $$status"; fi; \
+	echo "smoke: screenshot in .playwright-cli/docker-smoke.png"; kill $$xvfb; exit $$status
+
+# The host's Xauthority with every entry made valid for any hostname (the container has its own).
+RUN_SCRIPT = if [ -f /tmp/host-xauth ]; then \
+	xauth -f /tmp/host-xauth nlist | sed "s/^..../ffff/" | xauth -f /tmp/.Xauthority nmerge -; \
+	export XAUTHORITY=/tmp/.Xauthority; fi; \
+	exec cargo run -p browser-app -- --no-sandbox "$$@"
+
+.DEFAULT_GOAL := help
+.PHONY: help image prepare test lint fmt build shell run smoke clean
+
+help: ## Show this help
+	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-7s %s\n", $$1, $$2}'
+	@echo "  Variables: ENGINE=$(ENGINE) ($(ENGINE_KIND)) BROWSER_CACHE=$(BROWSER_CACHE) IMAGE=$(IMAGE)"
+
+image: ## Build the dev image
+	$(ENGINE) build $(BUILD_FLAGS) -t $(IMAGE) -t $(IMAGE_NAME):latest .
+
+# Cache dirs are created here, as the host user, so the engine does not create them as root.
+# The marker is written only into a new or empty directory, so `clean` can never delete another
+# project's folders that happen to share a name with ours.
+prepare:
+	@if [ ! -f "$(CACHE_MARKER)" ]; then \
+		if [ -d "$(BROWSER_CACHE)" ] && [ -n "$$(ls -A "$(BROWSER_CACHE)")" ]; then \
+			echo "refusing to use '$(BROWSER_CACHE)': not empty and not a browser-dev cache; pick a new or empty directory" >&2; exit 1; \
+		fi; \
+		mkdir -p "$(BROWSER_CACHE)" && touch "$(CACHE_MARKER)" || exit 1; \
+	fi
+	@for d in $(CACHE_DIRS); do mkdir -p "$(BROWSER_CACHE)/$$d" || exit 1; done
+	@$(ENGINE) image inspect $(IMAGE) >/dev/null 2>&1 || $(MAKE) image
+
+test: prepare ## cargo fmt --check, clippy -D warnings and cargo test, in the container
+	$(CONTAINER) $(IMAGE) bash -c 'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace'
+
+lint: prepare ## cargo fmt --check and clippy -D warnings
+	$(CONTAINER) $(IMAGE) bash -c 'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings'
+
+fmt: prepare ## cargo fmt --all
+	$(CONTAINER) $(IMAGE) cargo fmt --all
+
+build: prepare ## Release build of browser-app (binary in the cache: target/release)
+	$(CONTAINER) $(IMAGE) cargo build --release -p browser-app
+
+shell: prepare ## Interactive shell in the container
+	$(CONTAINER) $(IMAGE) bash
+
+run: prepare ## Start browser-app on the host's X11 display (Wayland: XWayland)
+	@[ -n "$(DISPLAY)" ] || { echo "DISPLAY is not set: run this from a graphical session" >&2; exit 1; }
+	xauth="$(XAUTH)"; if [ -f "$$xauth" ]; then set -- -v "$$xauth:/tmp/host-xauth:ro"; else set --; fi; \
+	$(CONTAINER) --ipc=host -e DISPLAY="$(DISPLAY)" -v /tmp/.X11-unix:/tmp/.X11-unix:ro "$$@" \
+		$(IMAGE) bash -c '$(RUN_SCRIPT)' bash $(ARGS)
+
+smoke: prepare ## Headless start under Xvfb, screenshot to .playwright-cli/docker-smoke.png
+	$(CONTAINER) -e HOME=/cache/smoke-home $(IMAGE) bash -c '$(SMOKE_SCRIPT)' bash $(ARGS)
+
+clean: ## Remove what prepare made in BROWSER_CACHE (needs its marker file)
+	@[ -f "$(CACHE_MARKER)" ] || { echo "refusing to clean '$(BROWSER_CACHE)': no .browser-dev-cache marker" >&2; exit 1; }
+	cd "$(BROWSER_CACHE)" && rm -rf $(CACHE_DIRS) .browser-dev-cache
+	@rmdir "$(BROWSER_CACHE)" 2>/dev/null || echo "kept $(BROWSER_CACHE): it holds other files"
