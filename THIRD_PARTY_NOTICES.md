@@ -62,3 +62,10 @@ Installed by each person through Claude Code, not redistributed here: `superpowe
 (obra/superpowers, MIT) and `frontend-design` (anthropics/claude-plugins-official, Apache-2.0),
 both enabled in `.claude/settings.json`; optional `codex` (openai/codex-plugin-cc, Apache-2.0),
 whose marketplace is pinned there but which each Codex user installs themselves.
+
+## Reference material (read, not copied)
+
+| Project | Upstream | Commit | Used for | License |
+|---|---|---|---|---|
+| Chromium | [chromium/chromium](https://github.com/chromium/chromium) tag `158.0.8127.108` | `5ff9b21a37fbc784561076fb23670ae4694bb605` | switch, feature and pref names in `crates/hardening` and `docs/privacy.md` | BSD-3-Clause, © The Chromium Authors |
+| ungoogled-chromium | [ungoogled-software/ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) | `34401d75f4ebd8bcc57fc363c07699f3b9745441` | which defaults to change (third-party cookies, network prediction, translate, WebRTC policy) | BSD-3-Clause, © The ungoogled-chromium Authors |

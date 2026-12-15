@@ -7,7 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-adblock = "0.13.7"
+# `single-thread` (a default feature) is left out so `Shield` is Send + Sync: the app checks
+# requests on CEF's IO thread and injects CSS from the UI thread. `css-validation` rejects
+# invalid selectors and keeps uBO procedural filters (`:has-text()` etc.) out of the hide list.
+adblock = { version = "0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 
 [lints]
 workspace = true
