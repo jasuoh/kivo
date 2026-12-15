@@ -82,11 +82,17 @@ image: ## Build the dev image
 
 # Cache dirs are created here, as the host user, so the engine does not create them as root.
 # The marker is written only into a new or empty directory, so `clean` can never delete another
-# project's folders that happen to share a name with ours.
+# project's folders that happen to share a name with ours. A relative path would make the engine
+# create a named volume instead of a bind mount.
 prepare:
+	@case "$(BROWSER_CACHE)" in /*) ;; *) \
+		echo "refusing to use '$(BROWSER_CACHE)': BROWSER_CACHE must be an absolute path" >&2; exit 1;; esac
 	@if [ ! -f "$(CACHE_MARKER)" ]; then \
-		if [ -d "$(BROWSER_CACHE)" ] && [ -n "$$(ls -A "$(BROWSER_CACHE)")" ]; then \
-			echo "refusing to use '$(BROWSER_CACHE)': not empty and not a browser-dev cache; pick a new or empty directory" >&2; exit 1; \
+		if [ -d "$(BROWSER_CACHE)" ]; then \
+			entries=$$(ls -A "$(BROWSER_CACHE)") || { echo "refusing to use '$(BROWSER_CACHE)': cannot read it" >&2; exit 1; }; \
+			if [ -n "$$entries" ]; then \
+				echo "refusing to use '$(BROWSER_CACHE)': not empty and not a browser-dev cache; pick a new or empty directory" >&2; exit 1; \
+			fi; \
 		fi; \
 		mkdir -p "$(BROWSER_CACHE)" && touch "$(CACHE_MARKER)" || exit 1; \
 	fi
