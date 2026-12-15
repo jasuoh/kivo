@@ -8,7 +8,8 @@ pub const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 /// The result is always an `http:`/`https:` URL or `about:blank` (trust rule of the bridge
 /// contract):
 /// - empty input → `about:blank`; `about:blank` stays;
-/// - an `http(s)://` URL with a host and no whitespace stays (scheme lowercased);
+/// - an `http(s)://` URL with a host (after userinfo and port) and no whitespace, control or
+///   spoofing characters (bidi controls, zero-width characters) stays (scheme lowercased);
 /// - a bare host such as `example.org/path` or `münchen.de` gets `https://` (`localhost`, IPv4
 ///   and bracketed IPv6 such as `[::1]:8080` get `http://`); a port above 65535 makes it a search;
 /// - anything else, including every other scheme, becomes a search with [`DEFAULT_SEARCH_URL`].
@@ -17,7 +18,7 @@ pub fn resolve_input(input: &str) -> String {
     if input.is_empty() || input.eq_ignore_ascii_case("about:blank") {
         return "about:blank".to_owned();
     }
-    if input.chars().all(|c| !c.is_whitespace() && !c.is_control()) {
+    if !has_unsafe_chars(input) {
         for scheme in ["https", "http"] {
             let prefix_len = scheme.len() + 3;
             if input.len() > prefix_len
@@ -25,7 +26,7 @@ pub fn resolve_input(input: &str) -> String {
                 && input[..prefix_len].eq_ignore_ascii_case(&format!("{scheme}://"))
             {
                 let rest = &input[prefix_len..];
-                return if !authority(rest).is_empty() {
+                return if has_host(authority(rest)) {
                     format!("{scheme}://{rest}")
                 } else {
                     search_url(input)
@@ -40,20 +41,42 @@ pub fn resolve_input(input: &str) -> String {
 }
 
 /// Whether a URL that did not come from [`resolve_input`] (a restored session) may be loaded:
-/// `about:blank`, or `http(s)://` with a host and no whitespace or control characters.
+/// `about:blank`, or `http(s)://` with a host and no whitespace, control or spoofing characters.
 pub(crate) fn is_loadable_url(url: &str) -> bool {
     if url == "about:blank" {
         return true;
     }
-    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if has_unsafe_chars(url) {
         return false;
     }
     ["https://", "http://"].iter().any(|prefix| {
         url.len() > prefix.len()
             && url.is_char_boundary(prefix.len())
             && url[..prefix.len()].eq_ignore_ascii_case(prefix)
-            && !authority(&url[prefix.len()..]).is_empty()
+            && has_host(authority(&url[prefix.len()..]))
     })
+}
+
+/// Whitespace, control characters, and the invisible format characters that can make a URL look
+/// like another one: bidi controls (U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) and
+/// zero-width characters (U+200B–U+200D, U+FEFF).
+fn has_unsafe_chars(s: &str) -> bool {
+    s.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    })
+}
+
+/// Whether the authority has a non-empty host once userinfo (`user@`) and port (`:80`) are gone.
+fn has_host(authority: &str) -> bool {
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host_port.starts_with('[') {
+        host_port.split_once(']').map_or(host_port, |(h, _)| h)
+    } else {
+        host_port.rsplit_once(':').map_or(host_port, |(h, _)| h)
+    };
+    !host.trim_start_matches('[').is_empty()
 }
 
 fn authority(rest: &str) -> &str {
