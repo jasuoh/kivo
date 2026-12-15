@@ -12,8 +12,8 @@ use browser_hardening::{PrefScope, PrefValue};
 use cef::{
     App, BrowserProcessHandler, CefString, CefStringUtf16, CommandLine, ImplApp, ImplBrowser,
     ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplPreferenceManager, ImplValue,
-    LogSeverity, Settings, WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _,
-    sys, wrap_app, wrap_browser_process_handler,
+    LogSeverity, Settings, ValueType, WrapApp, WrapBrowserProcessHandler, api_hash, args::Args,
+    rc::Rc as _, sys, wrap_app, wrap_browser_process_handler,
 };
 
 use crate::profile;
@@ -161,33 +161,93 @@ fn apply_switches(command_line: &mut CommandLine) {
     }
 }
 
-/// Sets the hardening preferences on the global request context (profile prefs) and the global
-/// preference manager (local state). Runs on the CEF UI thread once the context exists.
-fn apply_prefs(profile: Option<cef::RequestContext>) {
-    let global = cef::preference_manager_get_global();
-    for pref in browser_hardening::prefs() {
-        let Some(mut value) = cef::value_create() else {
-            continue;
-        };
-        match pref.value {
-            PrefValue::Bool(b) => value.set_bool(b.into()),
-            PrefValue::Int(i) => value.set_int(i),
-            PrefValue::Str(s) => value.set_string(Some(&CefString::from(s))),
-        };
-        let name = CefString::from(pref.name);
-        let mut error = CefString::default();
-        let ok = match pref.scope {
-            PrefScope::Profile => profile
-                .as_ref()
-                .map(|c| c.set_preference(Some(&name), Some(&mut value), Some(&mut error))),
-            PrefScope::Global => global
-                .as_ref()
-                .map(|m| m.set_preference(Some(&name), Some(&mut value), Some(&mut error))),
-        };
-        if ok != Some(1) {
-            eprintln!("webview: cannot set preference {}: {error}", pref.name);
+/// Runs a CEF call that reports failure through a `string_byref` error out-parameter and
+/// returns that error. The parameter points at a real, empty `cef_string_t`:
+/// `CefString::default()` converts to a null pointer, and CEF's C-to-C++ glue then returns 0
+/// without calling the method at all, so every `set_preference` failed with an empty error (#49).
+fn call_with_error(call: impl FnOnce(&mut CefString) -> i32) -> Result<(), String> {
+    let mut raw = sys::cef_string_t {
+        str_: std::ptr::null_mut(),
+        length: 0,
+        dtor: None,
+    };
+    let mut error = CefString::from(&mut raw as *mut sys::cef_string_t);
+    let ok = call(&mut error);
+    let message = error.to_string();
+    drop(error);
+    // SAFETY: `raw` is a valid `cef_string_t` that nothing else references any more; CEF may
+    // have filled it with a string it owns, which this frees through its destructor.
+    #[allow(unsafe_code)]
+    unsafe {
+        sys::cef_string_utf16_clear(&mut raw)
+    };
+    if ok == 1 { Ok(()) } else { Err(message) }
+}
+
+/// A CEF value holding `value`.
+fn pref_value(value: PrefValue) -> cef::Value {
+    let v = cef::value_create().expect("cef_value_create");
+    match value {
+        PrefValue::Bool(b) => v.set_bool(b.into()),
+        PrefValue::Int(i) => v.set_int(i),
+        PrefValue::Str(s) => v.set_string(Some(&CefString::from(s))),
+    };
+    v
+}
+
+/// Whether `value` has the type and value of `expected`.
+fn value_matches(value: &cef::Value, expected: PrefValue) -> bool {
+    match expected {
+        PrefValue::Bool(b) => value.get_type() == ValueType::BOOL && (value.bool() == 1) == b,
+        PrefValue::Int(i) => value.get_type() == ValueType::INT && value.int() == i,
+        PrefValue::Str(s) => {
+            value.get_type() == ValueType::STRING
+                && CefString::from(&value.string()).to_string() == s
         }
     }
+}
+
+/// Sets the hardening preferences on the global request context (profile prefs) and the global
+/// preference manager (local state), then reads each one back. Runs on the CEF UI thread once
+/// the context exists, before the first browser is created.
+fn apply_prefs(profile: Option<cef::RequestContext>) {
+    let global = cef::preference_manager_get_global();
+    let profile = profile.as_ref().map(cef::PreferenceManager::from);
+    let mut applied = 0;
+    for pref in browser_hardening::prefs() {
+        let manager = match pref.scope {
+            PrefScope::Profile => profile.as_ref(),
+            PrefScope::Global => global.as_ref(),
+        };
+        let Some(manager) = manager else {
+            eprintln!(
+                "webview: cannot set preference {}: no preference manager",
+                pref.name
+            );
+            continue;
+        };
+        let name = CefString::from(pref.name);
+        let mut value = pref_value(pref.value);
+        // A pref a switch already set (command-line pref store) is not user modifiable: setting
+        // it fails, yet it holds the value. The read-back decides.
+        let set = call_with_error(|error| {
+            manager.set_preference(Some(&name), Some(&mut value), Some(error))
+        });
+        match manager.preference(Some(&name)) {
+            Some(read) if value_matches(&read, pref.value) => applied += 1,
+            read => eprintln!(
+                "webview: preference {} not applied ({}): reads back as type {:?}, not {:?}",
+                pref.name,
+                set.err().unwrap_or_else(|| "set".into()),
+                read.map(|v| v.get_type()),
+                pref.value
+            ),
+        }
+    }
+    eprintln!(
+        "webview: {applied}/{} hardening preferences applied and read back",
+        browser_hardening::prefs().len()
+    );
 }
 
 wrap_app! {
@@ -249,5 +309,50 @@ mod tests {
                 .to_string();
         assert!(features.starts_with("Foo,"), "{features}");
         assert!(features.contains("PreconnectToSearch"), "{features}");
+    }
+
+    #[test]
+    fn error_out_parameter_is_never_null_and_is_read_back() {
+        // CEF's C glue fails a call whose `string_byref` out-parameter is null without running
+        // it; `CefString::default()` converts to exactly that null pointer (#49).
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        let mut default = CefString::default();
+        let null: *mut sys::cef_string_t = (&mut default).into();
+        assert!(null.is_null(), "the cause of #49");
+        let result = call_with_error(|error| {
+            let raw: *mut sys::cef_string_t = error.into();
+            assert!(!raw.is_null());
+            assert!(error.try_set("not user modifiable"));
+            0
+        });
+        assert_eq!(result, Err("not user modifiable".to_string()));
+        assert_eq!(call_with_error(|_| 1), Ok(()));
+    }
+
+    #[test]
+    fn pref_values_read_back_only_as_the_same_type_and_value() {
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        for expected in [
+            PrefValue::Bool(false),
+            PrefValue::Int(2),
+            PrefValue::Str("default_public_interface_only"),
+        ] {
+            assert!(
+                value_matches(&pref_value(expected), expected),
+                "{expected:?}"
+            );
+        }
+        assert!(!value_matches(
+            &pref_value(PrefValue::Bool(true)),
+            PrefValue::Bool(false)
+        ));
+        assert!(!value_matches(
+            &pref_value(PrefValue::Int(0)),
+            PrefValue::Bool(false)
+        ));
+        assert!(!value_matches(
+            &pref_value(PrefValue::Str("a")),
+            PrefValue::Str("b")
+        ));
     }
 }

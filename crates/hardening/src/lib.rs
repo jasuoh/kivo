@@ -105,6 +105,16 @@ pub fn disabled_features() -> Vec<Feature> {
             "OptimizationGuideModelExecution",
             "Server- and on-device AI model execution (no AI, ever).",
         ),
+        f(
+            "NetworkTimeServiceQuerying",
+            "Queries Google's time service (clients2.google.com/time/1/current) at startup; \
+             seen in a fresh-profile network log (#49).",
+        ),
+        f(
+            "AimServerRequestOnStartupEnabled",
+            "Asks www.google.com/async/folae at startup whether the profile may use AI Mode in \
+             the omnibox; seen in a fresh-profile network log (#49). No AI, ever.",
+        ),
     ]
 }
 
@@ -166,7 +176,8 @@ pub fn switches() -> Vec<Switch> {
     ]
 }
 
-/// Preferences to set before the first page loads (CEF `SetPreference`).
+/// Preferences to set before the first page loads (CEF `SetPreference`). `webview` reads each
+/// one back after setting it; a pref counts as applied only when the read-back value matches.
 pub fn prefs() -> Vec<Pref> {
     use PrefScope::{Global, Profile};
     use PrefValue::{Bool, Int, Str};
@@ -208,7 +219,8 @@ pub fn prefs() -> Vec<Pref> {
             "webrtc.ip_handling_policy",
             Str("default_public_interface_only"),
             Profile,
-            "Same as the switch, persisted in the profile.",
+            "Same as the switch. The switch sets it through the command-line pref store, which \
+             makes it not user modifiable: `SetPreference` fails, the read-back confirms it.",
         ),
         p(
             "profile.cookie_controls_mode",
