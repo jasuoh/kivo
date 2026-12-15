@@ -1,76 +1,81 @@
-# Bridge contract: browser chrome (`ui/`) ↔ app (`app/`)
+# Contract: browser chrome ↔ app ↔ web content
 
-Shared contract, owner: the lead. Changes go through a PR that updates this file, the Rust
-types in `crates/model` and the TypeScript types in `ui/src/lib/bridge.ts` together.
+Shared contract, owner: the lead. Changes go through a PR that updates this file and the Rust
+types in `crates/model` together.
 
-Transport: JSON text messages. In the real app they travel as CEF process messages; in
-development `ui/` uses a mock bridge (`ui/src/lib/mock-bridge.ts`) that implements the same
-messages in memory. Every message is an object with a `type` field. IDs are opaque strings
-created by the app (UUID v4 in the app; the examples below shorten them).
+Everything runs in one Rust process (plus CEF's own sub-processes). The chrome (`crates/chrome`),
+the app (`app/`) and the webviews (`crates/webview`) talk through **direct Rust calls and
+events**: no IPC, no JSON, no JavaScript. Serde stays on the model types only for the session
+file.
 
 ## Trust
 
-The chrome view is privileged; content views run untrusted web pages. Therefore:
+The chrome and the app are privileged; every web page is untrusted. **Web pages never control
+the browser.** Therefore:
 
-- The app handles bridge messages **only** from the chrome view's browser id, main frame, with
-  origin `browser://chrome`. Messages from any other browser or frame are dropped and logged.
-- `navigate` and `newTab` accept only `http:`, `https:` and `about:blank`; any other input
-  (including `file:`, `javascript:`, `data:`, `chrome:`, `devtools:`, `browser:`) becomes a search.
-- `browser://` is never loadable in a content view; the app cancels such navigations.
-- `browser://` is registered as a standard, secure, CORS-enabled scheme (the built bundle loads
-  module scripts, which need CORS).
+- **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
+  (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
+  from a renderer process. Nothing a page runs can produce a `Command`.
+- **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
+  come only from CEF handler callbacks. The chrome shows them as plain text (never parsed as
+  markup or commands), caps title length, and decodes favicons with a size limit. The address
+  shown is always the committed URL, never one the page chose.
+- **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
+  (command bar, new/close/switch tab, DevTools, compact mode, Escape while a chrome overlay is
+  open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
+- **Navigation is limited.** `Navigate` and `NewTab` accept only `http:`, `https:` and
+  `about:blank`; any other input (including `file:`, `javascript:`, `data:`, `chrome:`,
+  `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`). The app
+  cancels any content navigation to another scheme. DevTools open only through
+  `OpenDevTools`, never by navigation.
+- **Pages cannot open windows.** `window.open` and `target=_blank` become a `NewTab` in the
+  model, and only after a user gesture; the page never gets a native window it can size or
+  place. Fullscreen requests show a visible notice in the chrome.
+- **Pages draw only inside their card.** A page's frame is clipped to its content rectangle;
+  the chrome draws over the page (command bar, menus), never the other way round.
 
-## State (app → ui)
+## State (model → chrome)
 
-The app is the single source of truth. After every change it sends the full state:
+`browser_model::State` is the single source of truth: active space, compact mode, spaces (id,
+name, `#rrggbb` colour, icon), pinned and normal tabs (id, URL, title, favicon, loading),
+active tab, split view and shield state. The app owns it; the chrome renders from a read-only
+view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
+`heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
+0.2–0.8. `favicon` is `None` or a `data:` URL produced by the app; the chrome never loads
+remote images.
 
-```json
-{
-  "type": "state",
-  "state": {
-    "activeSpaceId": "s1",
-    "compact": false,
-    "spaces": [
-      {
-        "id": "s1",
-        "name": "Personal",
-        "color": "#7c6cf2",
-        "icon": "home",
-        "pinned": [ { "id": "t1", "url": "https://example.org/", "title": "Example", "favicon": null, "loading": false } ],
-        "tabs": [ { "id": "t2", "url": "https://rust-lang.org/", "title": "Rust", "favicon": null, "loading": true } ],
-        "activeTabId": "t2",
-        "split": null
-      }
-    ],
-    "shield": { "enabled": true, "blockedOnActiveTab": 12 }
-  }
-}
-```
+## Commands (chrome → app)
 
-- `split` is `null` or `{ "left": "<tabId>", "right": "<tabId>", "ratio": 0.5 }`.
-- `favicon` is `null` or a `data:` URL (the UI never loads remote images itself).
+The chrome sends a `browser_model::Command`; the app calls `State::apply(command)`. On
+`Err(ModelError)` the state is unchanged and the chrome shows the error's `Display` text as a
+toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chrome re-renders.
 
-## Commands (ui → app)
-
-| `type` | Fields | Effect |
+| Command | Fields | Effect |
 |---|---|---|
-| `ready` | — | UI loaded; app answers with `state` |
-| `navigate` | `input` (string) | URL if it parses as one (scheme added if missing), else search with the default search engine, in the active tab (new tab if none) |
-| `newTab` | `input` (string, optional) | open a tab in the active space, make it active |
-| `activateTab` | `tabId` | |
-| `closeTab` | `tabId` | |
-| `moveTab` | `tabId`, `toSpaceId`, `index`, `pinned` (bool) | reorder, pin/unpin, move between spaces; `index` counts within the target list (`pinned` or `tabs`) |
-| `newSpace` | `name`, `color` (`#rrggbb`), `icon` | create and activate; `icon` is one of `home`, `work`, `code`, `star`, `heart`, `book`, `music`, `globe` |
-| `activateSpace` | `spaceId` | |
-| `updateSpace` | `spaceId`, `name?`, `color?`, `icon?` | |
-| `deleteSpace` | `spaceId` | not allowed for the last space |
-| `setCompact` | `compact` (bool) | |
-| `split` | `split`: `{ "left": "<tabId>", "right": "<tabId>", "ratio": 0.5 }` or `null` to leave split view | also used to change `ratio` (0.2–0.8) |
-| `goBack` / `goForward` / `reload` | — | on the active tab |
-| `openDevTools` | — | DevTools for the active tab |
-| `setShield` | `enabled` (bool) | for the whole browser |
-| `contentBounds` | `x`, `y`, `width`, `height` (CSS px, relative to the window) | where the content card is; in split view the app divides it by `ratio` (with the UI's 8 px gap) |
+| `Ready` | — | chrome is up; app renders the restored session (may be removed, see #24) |
+| `Navigate` | `input` | URL if it parses as one (scheme added if missing), else a search, in the active tab (new tab if none) |
+| `NewTab` | `input?` | open a tab in the active space and make it active |
+| `ActivateTab` / `CloseTab` | `tab_id` | |
+| `MoveTab` | `tab_id`, `to_space_id`, `index`, `pinned` | reorder, pin/unpin, move between spaces; `index` counts within the target list (`pinned` or `tabs`) and is clamped |
+| `NewSpace` | `name`, `color` (`#rrggbb`), `icon` | create and activate |
+| `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error |
+| `UpdateSpace` | `space_id`, `name?`, `color?`, `icon?` | |
+| `SetCompact` | `compact` | |
+| `Split` | `Some(split)` or `None` to leave split view | also changes `ratio` |
+| `GoBack` / `GoForward` / `Reload` | — | on the active tab |
+| `OpenDevTools` | — | DevTools for the active tab |
+| `SetShield` | `enabled` | for the whole browser |
+| `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; in split view the app divides it by `ratio` with an 8 px gap |
 
-## Errors (app → ui)
+## Effects (app → webviews)
 
-`{ "type": "error", "message": "<human-readable>" }` — the UI shows it as a toast.
+`Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
+those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab_id`),
+`ContentBounds` (resize the visible webviews) and `SendState` (only re-render).
+
+## Events (webview → app)
+
+From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
+title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
+request count from `shield`, and popup requests (turned into `NewTab` as above). Every event
+is untrusted data under the Trust rules.

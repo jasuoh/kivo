@@ -12,7 +12,7 @@ The product scope on one page. Fill it in together at the start, before `/projec
 
 ## Problem
 
-- **Who has the problem?** Developers and privacy-minded power users on desktop.
+- **Who has the problem?** Web developers and privacy-minded power users on desktop first; everyday users who want a calm, beautiful browser without ads, AI or tracking right after them.
 - **What is the problem, in one sentence?** Every Chromium browser that respects privacy either bundles AI and crypto (Brave) or looks and feels dated; the beautiful ones (Arc, Zen) are not Chromium with full DevTools and strong defaults.
 - **How do they deal with it today?** Brave with features switched off, ungoogled-chromium with uBlock Origin, or Zen/LibreWolf and accept Firefox DevTools.
 
@@ -47,7 +47,9 @@ Untested beliefs the first milestone depends on. Check the riskiest first.
 
 | Assumption | How we check it | Status |
 |---|---|---|
-| CEF windowed + several browser views per window can host a sidebar UI and content side by side on Linux | app spike in the app issue | open |
+| CEF windowed + several browser views per window can host a sidebar UI and content side by side on Linux | app spike (#6, decision 0001) | confirmed; superseded by the native Rust chrome |
+| A native Rust UI can draw web content from CEF off-screen rendering at 60 fps with overlays on top | toolkit spike (#25, decision 0002) | confirmed on Linux with GPUI, Slint, Freya and Iced (software rendering); macOS and the GPU zero-copy path open |
+| GPUI stays usable for a browser chrome despite being pre-1.0 | first chrome issue (#5) | open |
 | `adblock` crate can check every request fast enough in CEF's IO thread | benchmark in the shield issue | open |
 | CEF with our switches makes no request at idle | network log test in the hardening issue | open |
 | CEF exposes full Chromium DevTools (ShowDevTools) | app issue | open |
@@ -58,10 +60,9 @@ Agree on these before splitting work. One owner per shared file.
 
 | Contract / shared file | Owner | Where it is defined |
 |---|---|---|
-| UI ↔ app bridge messages | lead (Jakob) | `docs/contracts/bridge.md` |
+| Chrome ↔ app ↔ web content contract and Trust rules | lead (Jakob) | `docs/contracts/bridge.md` |
 | Tab/space data model | lead (Jakob) | `crates/model` + `docs/contracts/bridge.md` |
 | `Cargo.lock`, `Cargo.toml` (workspace) | lead (Jakob) | repo root |
-| `ui/package-lock.json` | UI lane | `ui/` |
 | Filter-list fetch script and samples | shield lane | `data/README.md` |
 | Release packaging | later | — |
-| Design system | UI lane | `design-system/browser/MASTER.md` |
+| Design system and default theme | chrome lane | `design-system/browser/MASTER.md`, `crates/chrome` |
