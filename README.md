@@ -9,6 +9,9 @@ This repository uses a multi-agent workflow (Claude Code, Codex CLI optional) ta
 time without overwriting each other. Everything is plain files: clone the repo and both tools have
 the same rules, skills and agent roles.
 
+**Build without root:** on a shared Linux machine with only `make` and Docker or Podman, run
+`make help` (dev container, see [`docs/docker.md`](docs/docker.md)).
+
 ## What's inside
 
 | Piece | Where | What it gives you |
