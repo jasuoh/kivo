@@ -80,6 +80,9 @@ toolkit owns the window and CEF browsers are created as **native child windows**
 parenting, so this needs X11/XWayland or off-screen rendering into a texture). That choice
 belongs to #25.
 
+**Update 2026-12-15:** decided in [0002](0002-rust-ui-toolkit.md): GPUI owns the window and
+CEF renders off-screen into it (`crates/webview`, #35). Native child windows are not pursued.
+
 ## Consequences
 
 - Overlays draw above everything in the window, so chrome UI that must cover the content
