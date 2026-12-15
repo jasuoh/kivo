@@ -1,6 +1,7 @@
 //! The chrome against an in-memory `State`, no CEF: `cargo run -p browser-chrome --example demo`.
 //!
-//! `--reduce-motion` turns off animations; `--empty` starts without tabs.
+//! `--reduce-motion` turns off animations; `--empty` starts without tabs; `--compact` starts in
+//! compact mode; `--split` starts with the active tab split with the next one.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -68,11 +69,25 @@ fn demo_state() -> State {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let reduce_motion = args.iter().any(|a| a == "--reduce-motion");
-    let initial = if args.iter().any(|a| a == "--empty") {
+    let mut initial = if args.iter().any(|a| a == "--empty") {
         State::default()
     } else {
         demo_state()
     };
+    initial.compact = args.iter().any(|a| a == "--compact");
+    if args.iter().any(|a| a == "--split") {
+        let space = &initial.spaces[0];
+        if let (Some(left), Some(right)) = (space.tabs.first(), space.tabs.get(1)) {
+            let split = browser_model::Split {
+                left: left.id.clone(),
+                right: right.id.clone(),
+                ratio: 0.5,
+            };
+            initial
+                .apply(Command::Split { split: Some(split) })
+                .expect("demo tabs exist");
+        }
+    }
 
     application().with_assets(Assets).run(move |cx: &mut App| {
         browser_chrome::init(cx);
