@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use browser_model::{Command, Icon, Space, Split, State, Tab};
+use browser_model::{Command, DEFAULT_SEARCH_URL, Icon, Space, Split, State, Tab, resolve_input};
 
 /// A fresh, empty directory under the system temp dir, removed again on drop.
 struct TempDir(PathBuf);
@@ -178,6 +178,12 @@ fn restored_tab_urls_other_than_http_https_or_about_blank_become_about_blank() {
         "https://[x",
         "https://[::1]junk",
         "https://x.org:99999",
+        "https:evil.org",
+        "https:/evil.org",
+        "http:\\\\evil.org",
+        "https:///x",
+        "https://\\x.org",
+        "HTTP:javascript:alert(1)",
     ];
     let tabs = urls
         .iter()
@@ -405,4 +411,40 @@ fn restored_url_is_stored_serialized_with_the_host_chromium_loads() {
         got,
         ["https://x.org/@evil.org", "https://xn--mnchen-3ya.de/"]
     );
+}
+
+#[test]
+fn restored_url_is_loaded_exactly_when_the_same_text_typed_is_loaded() {
+    let urls = [
+        "https://example.org/",
+        "HTTPS://EXAMPLE.org",
+        "https://x.org\\@evil.org",
+        "https://münchen.de",
+        "https://u@x.org:80/",
+        "https:evil.org",
+        "https:/evil.org",
+        "http:\\\\evil.org",
+        "https:///x",
+        "https://\\x.org",
+        "https://",
+        "https://:80",
+        "https://@",
+        "https://x.org:99999",
+        "HTTP:javascript:alert(1)",
+    ];
+    let tabs = urls
+        .iter()
+        .enumerate()
+        .map(|(i, url)| tab(&format!("t{i}"), url))
+        .collect();
+    let loaded = round_trip(&state_with(vec![space("s", vec![], tabs)]));
+    for (url, tab) in urls.iter().zip(&loaded.spaces[0].tabs) {
+        let typed = resolve_input(url);
+        let want = if typed.starts_with(DEFAULT_SEARCH_URL) {
+            "about:blank"
+        } else {
+            typed.as_str()
+        };
+        assert_eq!(tab.url, want, "{url:?}");
+    }
 }

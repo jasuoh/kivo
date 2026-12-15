@@ -1,7 +1,7 @@
 //! Command bar logic without UI: which suggestions a query produces and which
 //! `browser_model::Command` each one sends.
 
-use browser_model::{Command, DEFAULT_SEARCH_URL, Icon, State, resolve_input};
+use browser_model::{Command, DEFAULT_SEARCH_URL, Icon, Split, State, resolve_input};
 
 /// Why the command bar was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +55,8 @@ pub fn new_space_command(state: &State, palette: &[String]) -> Command {
 /// The suggestions for `query`, best first, at most `limit`.
 ///
 /// Order: what was typed (open it as a URL or search for it), matching open tabs of every
-/// space, then matching actions. An empty query lists the active space's tabs and all actions.
+/// space, matching actions, then "Split with …" for the active space's other tabs when the
+/// query starts with "split". An empty query lists the active space's tabs and all actions.
 pub fn suggestions(
     query: &str,
     mode: BarMode,
@@ -129,6 +130,7 @@ pub fn suggestions(
     }
 
     let has_tab = active.is_some_and(|s| s.active_tab_id.is_some());
+    let split = active.and_then(|s| s.split.as_ref()).is_some();
     let actions = [
         ("New space", "", new_space_command(state, palette), true),
         (
@@ -140,6 +142,12 @@ pub fn suggestions(
             true,
         ),
         ("Open DevTools", "", Command::OpenDevTools, has_tab),
+        (
+            "Leave split view",
+            "",
+            Command::Split { split: None },
+            split,
+        ),
     ];
     for (label, detail, command, available) in actions {
         if available && label.to_lowercase().contains(&needle) {
@@ -152,8 +160,57 @@ pub fn suggestions(
         }
     }
 
+    if let Some(space) = active.filter(|_| !split)
+        && let Some(current) = space.active_tab_id.as_deref()
+        && let Some(rest) = split_query(&needle)
+    {
+        for tab in space.pinned.iter().chain(&space.tabs) {
+            let matches = tab.id != current
+                && (tab.title.to_lowercase().contains(rest)
+                    || tab.url.to_lowercase().contains(rest));
+            if matches {
+                let title = plain(
+                    if tab.title.is_empty() {
+                        &tab.url
+                    } else {
+                        &tab.title
+                    },
+                    title_max_chars,
+                );
+                out.push(Suggestion {
+                    kind: SuggestionKind::Action,
+                    label: format!("Split with {title}"),
+                    detail: String::new(),
+                    command: Command::Split {
+                        split: Some(Split {
+                            left: current.to_owned(),
+                            right: tab.id.clone(),
+                            ratio: 0.5,
+                        }),
+                    },
+                });
+            }
+        }
+    }
+
     out.truncate(limit);
     out
+}
+
+/// For a lowercase query that asks for split view (at least "spl": "split", "split with ex",
+/// "split ex"),
+/// the words that filter the tabs; `None` for any other query.
+fn split_query(needle: &str) -> Option<&str> {
+    // "s" and "sp" match too much; "spl" is where the intent shows.
+    if needle.len() < 3 {
+        return None;
+    }
+    if "split with".starts_with(needle) {
+        return Some("");
+    }
+    let rest = needle.strip_prefix("split")?;
+    let rest = rest.trim_start();
+    Some(rest.strip_prefix("with").unwrap_or(rest).trim())
 }
 
 /// Page-supplied text made safe to show: control and bidi-override characters removed,
@@ -186,7 +243,7 @@ fn is_bidi_control(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::Tab;
+    use browser_model::{Split, Tab};
 
     fn palette() -> Vec<String> {
         vec!["#4f9d8a".into(), "#d0894b".into()]
@@ -313,6 +370,86 @@ mod tests {
             s.last().unwrap().command,
             Command::SetCompact { compact: false }
         );
+    }
+
+    #[test]
+    fn split_with_lists_the_other_tabs_of_the_active_space() {
+        let state = state_with_tabs();
+        let s = suggestions("split", BarMode::Navigate, &state, &palette(), 200, 8);
+        let split: Vec<_> = s.iter().filter(|s| s.label.starts_with("Split")).collect();
+        assert_eq!(split.len(), 1, "{s:?}");
+        assert_eq!(split[0].label, "Split with Rust Programming Language");
+        assert_eq!(
+            split[0].command,
+            Command::Split {
+                split: Some(Split {
+                    left: "https://example.com/".into(),
+                    right: "https://rust-lang.org/".into(),
+                    ratio: 0.5,
+                })
+            }
+        );
+        // Words after "split" (or "split with") filter the tabs; the active tab never shows.
+        for query in ["split with rust", "Split rust", "spl"] {
+            let s = suggestions(query, BarMode::Navigate, &state, &palette(), 200, 8);
+            let n = s
+                .iter()
+                .filter(|s| matches!(s.command, Command::Split { .. }))
+                .count();
+            assert_eq!(n, 1, "{query}: {s:?}");
+        }
+        let s = suggestions(
+            "split example",
+            BarMode::Navigate,
+            &state,
+            &palette(),
+            200,
+            8,
+        );
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.command, Command::Split { .. }))
+        );
+        // Too short, or other words: no split rows.
+        for query in ["s", "sp"] {
+            let s = suggestions(query, BarMode::Navigate, &state, &palette(), 200, 8);
+            assert!(
+                s.iter()
+                    .all(|s| !matches!(s.command, Command::Split { .. })),
+                "{query}"
+            );
+        }
+        let s = suggestions("rust", BarMode::Navigate, &state, &palette(), 200, 8);
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.command, Command::Split { .. }))
+        );
+        // Without an active tab there is nothing to split.
+        let mut none = state_with_tabs();
+        none.spaces[0].active_tab_id = None;
+        let s = suggestions("split", BarMode::Navigate, &none, &palette(), 200, 8);
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.command, Command::Split { .. }))
+        );
+    }
+
+    #[test]
+    fn leave_split_view_replaces_split_with_while_split() {
+        let mut state = state_with_tabs();
+        state.spaces[0].split = Some(Split {
+            left: "https://example.com/".into(),
+            right: "https://rust-lang.org/".into(),
+            ratio: 0.5,
+        });
+        let s = suggestions("split", BarMode::Navigate, &state, &palette(), 200, 8);
+        let split: Vec<_> = s
+            .iter()
+            .filter(|s| matches!(s.command, Command::Split { .. }))
+            .collect();
+        assert_eq!(split.len(), 1, "{s:?}");
+        assert_eq!(split[0].label, "Leave split view");
+        assert_eq!(split[0].command, Command::Split { split: None });
     }
 
     #[test]

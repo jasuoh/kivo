@@ -67,6 +67,7 @@ pub struct Sizes {
     pub command_bar_top: f32,
     pub command_bar_rows: usize,
     pub focus_ring: f32,
+    pub compact_edge: f32,
     pub title_max_chars: usize,
 }
 
@@ -85,6 +86,7 @@ pub struct Motion {
     pub space_fade_ms: u64,
     pub spinner_ms: u64,
     pub toast_ms: u64,
+    pub sidebar_slide_ms: u64,
 }
 
 /// A theme file that cannot be used.
@@ -144,6 +146,7 @@ impl Theme {
             ("size.favicon", s.favicon),
             ("size.pinned_tile_height", s.pinned_tile_height),
             ("size.command_bar_width", s.command_bar_width),
+            ("size.compact_edge", s.compact_edge),
         ];
         if let Some((name, _)) = positive.iter().find(|(_, v)| !v.is_finite() || *v <= 0.0) {
             return Err(ThemeError(format!(
@@ -171,7 +174,14 @@ impl Theme {
             )));
         }
         let m = &self.motion;
-        if m.space_fade_ms == 0 || m.spinner_ms == 0 || m.toast_ms == 0 {
+        if [
+            m.space_fade_ms,
+            m.spinner_ms,
+            m.toast_ms,
+            m.sidebar_slide_ms,
+        ]
+        .contains(&0)
+        {
             return Err(ThemeError("motion durations must be above 0 ms".into()));
         }
         if self.font.family.trim().is_empty() {
@@ -282,6 +292,8 @@ mod tests {
             ("card = 10.0", "card = -1.0"),
             ("card_margin = 8.0", "card_margin = inf"),
             ("spinner_ms = 700", "spinner_ms = 0"),
+            ("sidebar_slide_ms = 180", "sidebar_slide_ms = 0"),
+            ("compact_edge = 8.0", "compact_edge = 0.0"),
             ("family = \".SystemUIFont\"", "family = \" \""),
         ] {
             assert!(DEFAULT_THEME.contains(from), "{from}");
