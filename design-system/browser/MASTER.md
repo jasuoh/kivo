@@ -65,6 +65,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Sidebar `sidebar_width` 240 px, `sidebar_padding` 8 px. Tab rows `row_height` 32 px with
   `row_gap` 2 px, `favicon` 16 px, 8 px between favicon and title. Icon buttons `icon_button`
   28 × 28 px with `icon` 16 px icons.
+- Compact mode: the sidebar is hidden; a `compact_edge` (8 px) strip at the window's left edge
+  slides it in as an overlay over the card. Split view: two slots with an 8 px gap; the divider's
+  hit area is 28 px (`icon_button`), centred on the gap.
 - Content card: `card_margin` 8 px from the window edges (0 on the sidebar side, the sidebar
   padding gives the gap), `radius.card` 10 px, 1 px `line` edge, one shadow (0 8 px 24 px `shadow`).
   The card is the slot of the web view; its inner bounds are sent as `ContentBounds`.
@@ -91,6 +94,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   interruptible. Ctrl+1..9 switches instantly (keyboard actions never animate).
 - Loading: a spinner arc replaces the favicon, one turn per `spinner_ms` (700 ms), linear;
   a quick spinner makes loading feel faster.
+- Compact sidebar overlay (pointer only): slides in and out over `sidebar_slide_ms` (180 ms),
+  ease-out (quint), and reverses from where it is. It never moves the card.
 - Command bar: **no** open or close animation (opened by keyboard many times a day).
 - Toast: appears without animation, disappears after `toast_ms` (4 s).
 - **Reduced motion:** the app's reduce-motion setting (`App::set_reduce_motion`, demo flag
@@ -110,7 +115,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
 - Every control has an accessible role and name (GPUI AccessKit: `role`, `aria_label`).
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
-  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+1..9 (space).
+  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+1..9 (space), Ctrl+Tab / Ctrl+PgDn (next tab),
+  Ctrl+Shift+Tab / Ctrl+PgUp (previous tab).
 
 ## Anti-patterns
 
