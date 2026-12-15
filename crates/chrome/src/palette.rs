@@ -225,7 +225,7 @@ mod tests {
             8,
         );
         assert_eq!(s[0].kind, SuggestionKind::Open);
-        assert_eq!(s[0].label, "https://example.org");
+        assert_eq!(s[0].label, "https://example.org/");
         assert_eq!(
             s[0].command,
             Command::Navigate {
