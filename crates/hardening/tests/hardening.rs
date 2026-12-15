@@ -79,6 +79,8 @@ fn required_features_are_disabled() {
         "PreconnectToSearch",
         "Prewarm",
         "OptimizationHints",
+        "NetworkTimeServiceQuerying",
+        "AimServerRequestOnStartupEnabled",
     ] {
         assert!(names.contains(&name), "feature {name} not disabled");
     }

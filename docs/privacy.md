@@ -20,6 +20,8 @@ the URLs compiled into `libcef.so`:
 | `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/`) | `--disable-component-update`, `browser.enable_spellchecking` |
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
+| `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`aim_eligibility_service.cc`; #49) | `AimServerRequestOnStartupEnabled` |
+| `clients2.google.com` | network time query `/time/1/current` at startup (`network_time_tracker.cc`; #49) | `NetworkTimeServiceQuerying` |
 
 ## Switches
 
@@ -63,6 +65,8 @@ the public IP, but breaks calls unless a proxy that supports UDP is configured.
 | `OptimizationHints` | Fetches page-load optimization hints from Google's optimization guide service. | `components/optimization_guide/core/optimization_guide_features.cc` |
 | `OptimizationTargetPrediction` | Downloads optimization guide prediction models from Google. | `components/optimization_guide/core/optimization_guide_features.cc` |
 | `OptimizationGuideModelExecution` | Server- and on-device AI model execution (no AI, ever). | `components/optimization_guide/core/optimization_guide_features.cc` |
+| `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
+| `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
 
 ## Preferences
 
@@ -75,7 +79,7 @@ the public IP, but breaks calls unless a proxy that supports UDP is configured.
 | `safebrowsing.enabled` | `false` | Profile | No Safe Browsing list downloads or URL lookups to Google. Trade-off: no phishing or malware protection; open decision #29, see "Security trade-offs". | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
 | `safebrowsing.scout_reporting_enabled` | `false` | Profile | No Safe Browsing extended reporting uploads. | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
 | `search.suggest_enabled` | `false` | Profile | Typed text is not sent to the search engine before Enter; also gates the search engine preconnect. | `chrome/common/pref_names.h` |
-| `webrtc.ip_handling_policy` | `"default_public_interface_only"` | Profile | Same as the switch, persisted in the profile. | `chrome/common/pref_names.h` |
+| `webrtc.ip_handling_policy` | `"default_public_interface_only"` | Profile | Same as the switch, which sets it through the command-line pref store: not user modifiable, so `SetPreference` fails and the read-back confirms the value. | `chrome/common/pref_names.h` |
 | `profile.cookie_controls_mode` | `1` (block third-party) | Profile | Third-party cookies blocked by default. | `components/content_settings/core/common/pref_names.h`, enum in `components/content_settings/core/browser/cookie_settings.h` |
 | `translate.enabled` | `false` | Profile | No translate offers, no translate script or language model downloads. | `components/translate/core/browser/translate_pref_names.h` |
 | `browser.enable_spellchecking` | `false` | Profile | No Hunspell dictionary downloads. | `components/spellcheck/browser/pref_names.h` |
@@ -126,9 +130,9 @@ Zero background requests costs security updates that Chromium normally fetches i
 - Profile prefs set through CEF after the profile is created can lose a race against startup
   work (spellcheck dictionaries, search preconnect). The features and switches above cover
   the startup cases; `app` must still set prefs before the first browser view is created.
-- Network time tracker: after a certificate date error Chromium may query Google's time service
-  on demand (`components/network_time/network_time_tracker.cc`). It is not an idle request, but
-  it is not caused by the user's navigation either.
+- Network time tracker: `NetworkTimeServiceQuerying` turns off its startup query to Google's
+  time service (`components/network_time/network_time_tracker.cc`, #49). Not checked: whether the
+  on-demand query after a certificate date error is gated by the same feature.
 - New tab page: `chrome://newtab` loads Google content. `app` must never load it; new tabs open
   `about:blank` or our own page.
 - Password leak check: covered by `credentials_enable_service` and
