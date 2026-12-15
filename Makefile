@@ -36,7 +36,8 @@ endif
 TTY := $(shell [ -t 0 ] && echo -it)
 XAUTH ?= $(or $(XAUTHORITY),$(HOME)/.Xauthority)
 
-CONTAINER = $(ENGINE) run --rm --init $(TTY) $(USER_FLAGS) \
+# A fixed hostname lets Chromium clear its own stale profile lock after a killed run.
+CONTAINER = $(ENGINE) run --rm --init $(TTY) $(USER_FLAGS) --hostname browser-dev \
 	--security-opt label=disable --shm-size=1g \
 	-v "$(CURDIR)":/work -w /work -v "$(CACHE)":/cache \
 	-e HOME=/cache/home -e CARGO_HOME=/cache/cargo -e CEF_PATH=/cache/cef \
