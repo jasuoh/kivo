@@ -1,0 +1,10 @@
+[package]
+name = "spike-slint"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway spike for issue #25 (not a workspace member).
+[dependencies]
+cef-osr = { path = "../cef-osr" }
+slint = "1.19"

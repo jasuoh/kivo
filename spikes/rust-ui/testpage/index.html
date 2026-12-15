@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spike test page</title>
+<style>
+  body { font-family: sans-serif; margin: 0; background: #fafafa; color: #222; }
+  header { position: sticky; top: 0; background: #fff; padding: 12px 16px; border-bottom: 1px solid #ddd; display: flex; gap: 16px; align-items: center; }
+  input { font-size: 16px; padding: 6px 8px; width: 260px; }
+  .spinner { width: 48px; height: 48px; border-radius: 10px; background: linear-gradient(135deg, #7c6cf2, #f26c9c); animation: spin 1.2s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .bar { height: 8px; width: 200px; background: #eee; overflow: hidden; border-radius: 4px; }
+  .bar > div { height: 100%; width: 40%; background: #4caf50; animation: slide 1.5s ease-in-out infinite alternate; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  section { padding: 16px; }
+  p:nth-child(odd) { background: #f0f0f8; }
+  #fps { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <input id="q" placeholder="Type here" autofocus>
+  <div class="spinner"></div>
+  <div class="bar"><div></div></div>
+  <span id="fps">rAF fps: -</span>
+  <span id="last">last key: -</span>
+</header>
+<section id="content"></section>
+<script>
+  const content = document.getElementById('content');
+  for (let i = 1; i <= 200; i++) {
+    const p = document.createElement('p');
+    p.textContent = `Paragraph ${i}: Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.`;
+    content.appendChild(p);
+  }
+  const q = document.getElementById('q');
+  q.addEventListener('input', () => console.log('PAGE input=' + q.value));
+  addEventListener('keydown', (e) => {
+    document.getElementById('last').textContent = 'last key: ' + (e.ctrlKey ? 'Ctrl+' : '') + e.key;
+    console.log('PAGE keydown key=' + e.key + ' ctrl=' + e.ctrlKey);
+  });
+  let lastScroll = -1;
+  setInterval(() => { if (scrollY !== lastScroll) { lastScroll = scrollY; console.log('PAGE scrollY=' + Math.round(scrollY)); } }, 250);
+  let frames = 0;
+  (function tick() { frames++; requestAnimationFrame(tick); })();
+  setInterval(() => { document.getElementById('fps').textContent = 'rAF fps: ' + frames; console.log('PAGE rafFps=' + frames); frames = 0; }, 1000);
+</script>
+</body>
+</html>
