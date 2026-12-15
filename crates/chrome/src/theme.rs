@@ -145,7 +145,7 @@ impl Theme {
             ("size.pinned_tile_height", s.pinned_tile_height),
             ("size.command_bar_width", s.command_bar_width),
         ];
-        if let Some((name, _)) = positive.iter().find(|(_, v)| !(*v > 0.0)) {
+        if let Some((name, _)) = positive.iter().find(|(_, v)| v.is_nan() || *v <= 0.0) {
             return Err(ThemeError(format!("{name} must be greater than 0")));
         }
         if s.pinned_columns == 0 || s.command_bar_rows == 0 || s.title_max_chars == 0 {

@@ -304,8 +304,10 @@ mod tests {
 
     #[test]
     fn compact_action_toggles() {
-        let mut state = State::default();
-        state.compact = true;
+        let state = State {
+            compact: true,
+            ..State::default()
+        };
         let s = suggestions("compact", BarMode::Navigate, &state, &palette(), 200, 8);
         assert_eq!(
             s.last().unwrap().command,
