@@ -1,8 +1,11 @@
-//! Serializable types of the bridge contract (`docs/contracts/bridge.md`), camelCase JSON.
+//! Types of the bridge contract (`docs/contracts/bridge.md`). Serde is for the session file;
+//! `AppMessage` and the `Deserialize` derive on `Command` belong to the old JSON bridge and stay
+//! until #7 replaces it in `app/`.
 
 use serde::{Deserialize, Serialize};
 
-/// The full browser state that the app sends to the UI after every change.
+/// The full browser state: the chrome renders it after every change, the app saves it as the
+/// session file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
@@ -47,7 +50,7 @@ pub struct Split {
     pub ratio: f64,
 }
 
-/// Ad/tracker blocking status shown in the UI.
+/// Ad/tracker blocking status shown in the chrome.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShieldState {
@@ -69,7 +72,7 @@ pub enum Icon {
     Globe,
 }
 
-/// Messages from the app to the UI.
+/// Messages from the app to the old JSON chrome (removed with the JSON bridge in #7).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AppMessage {
@@ -82,7 +85,7 @@ pub enum AppMessage {
     },
 }
 
-/// Commands from the UI to the app.
+/// Commands from the chrome to the app.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(
     tag = "type",
