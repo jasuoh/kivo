@@ -129,9 +129,20 @@ fn new_app() -> App {
     WebviewApp::new()
 }
 
-/// Appends the hardening switches, merging `disable-features` with a value already given on
+/// Switches that would let another process drive the browser (Trust: DevTools open only
+/// through `OpenDevTools`, `--remote-debugging-port` is never set). Removed from the command line.
+const REMOTE_DEBUGGING_SWITCHES: &[&str] = &["remote-debugging-port", "remote-debugging-pipe"];
+
+/// Removes [`REMOTE_DEBUGGING_SWITCHES`], then appends the hardening switches, merging `disable-features` with a value already given on
 /// the command line (Chromium keeps one value per switch).
 fn apply_switches(command_line: &mut CommandLine) {
+    for name in REMOTE_DEBUGGING_SWITCHES {
+        let name = CefString::from(*name);
+        if command_line.has_switch(Some(&name)) == 1 {
+            eprintln!("webview: ignoring --{name}: DevTools open only through the chrome");
+            command_line.remove_switch(Some(&name));
+        }
+    }
     for switch in browser_hardening::switches() {
         let name = CefString::from(switch.name);
         match switch.value {
@@ -208,5 +219,35 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             apply_prefs(cef::request_context_get_global_context());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cef::ImplCommandLine;
+
+    #[test]
+    fn remote_debugging_switches_are_removed_and_hardening_added() {
+        // CEF checks the API version before any other call.
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        let mut command_line = cef::command_line_create().expect("command line");
+        // As if given in argv (`init_from_string` is Windows-only in CEF).
+        let set = |cl: &mut cef::CommandLine, name: &str, value: &str| {
+            cl.append_switch_with_value(Some(&CefString::from(name)), Some(&CefString::from(value)))
+        };
+        set(&mut command_line, "remote-debugging-port", "9222");
+        set(&mut command_line, "remote-debugging-pipe", "");
+        set(&mut command_line, "disable-features", "Foo");
+        apply_switches(&mut command_line);
+        let has = |name: &str| command_line.has_switch(Some(&CefString::from(name))) == 1;
+        assert!(!has("remote-debugging-port"));
+        assert!(!has("remote-debugging-pipe"));
+        assert!(has("disable-component-update"));
+        let features =
+            CefString::from(&command_line.switch_value(Some(&CefString::from("disable-features"))))
+                .to_string();
+        assert!(features.starts_with("Foo,"), "{features}");
+        assert!(features.contains("PreconnectToSearch"), "{features}");
     }
 }

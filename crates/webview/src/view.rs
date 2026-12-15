@@ -65,7 +65,7 @@ impl WebView {
         Self::from_page(page, window, cx)
     }
 
-    /// Wraps an existing page, e.g. the one an [`Event::Popup`] carries.
+    /// Wraps an existing page, e.g. one adopted from an [`Event::Popup`] ([`crate::Popup::adopt`]).
     pub fn from_page(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pump = match page.take_receiver() {
             Some(mut rx) => cx.spawn_in(window, async move |this, cx| {

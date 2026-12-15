@@ -29,10 +29,11 @@ pub enum Event {
         can_go_back: bool,
         can_go_forward: bool,
     },
-    /// The page opened a window after a user gesture. `page` is the popup's own CEF browser (so
-    /// `window.opener` keeps working); show it as a tab, never in a native window.
+    /// The page opened a window after a user gesture. `popup` holds the popup's own CEF browser
+    /// (so `window.opener` keeps working): adopt it and show it as a tab, never in a native
+    /// window, or close it. Unadopted, it is closed when the last clone is dropped.
     Popup {
-        page: Page,
+        popup: Popup,
         url: String,
     },
     /// A link the user asked to open elsewhere (middle click, Ctrl+click); no opener.
@@ -83,6 +84,8 @@ pub(crate) struct Shared {
     rx: Mutex<Option<UnboundedReceiver<Msg>>>,
     focused: AtomicBool,
     fullscreen: AtomicBool,
+    /// [`Page::close`] was called; a browser CEF creates afterwards is closed right away.
+    close_requested: AtomicBool,
     /// For a popup until CEF created it: the opener's channel and the popup URL.
     opener: Mutex<Option<(UnboundedSender<Msg>, String)>>,
 }
@@ -118,6 +121,7 @@ impl Page {
             rx: Mutex::new(Some(rx)),
             focused: AtomicBool::new(false),
             fullscreen: AtomicBool::new(false),
+            close_requested: AtomicBool::new(false),
             opener: Mutex::new(None),
         })
     }
@@ -214,6 +218,7 @@ impl Page {
     /// Destroys the browser without running `beforeunload` (a page cannot keep its tab open).
     /// [`Event::Closed`] follows.
     pub fn close(&self) {
+        self.0.close_requested.store(true, Ordering::SeqCst);
         if let Some(host) = self.host() {
             host.close_browser(1);
         }
@@ -353,6 +358,46 @@ impl Page {
     pub(crate) fn ime_cancel(&self) {
         if let Some(host) = self.host() {
             host.ime_cancel_composition();
+        }
+    }
+}
+
+/// A popup page until its owner adopts it. Cheap to clone; when the last clone is dropped and
+/// nobody adopted the page, its browser is closed (fail closed: no invisible popups).
+#[derive(Clone)]
+pub struct Popup(Arc<PopupGuard>);
+
+struct PopupGuard(Mutex<Option<Page>>);
+
+impl Drop for PopupGuard {
+    fn drop(&mut self) {
+        if let Some(page) = lock(&self.0).take() {
+            page.close();
+        }
+    }
+}
+
+impl std::fmt::Debug for Popup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Popup({:?})", lock(&self.0.0).as_ref())
+    }
+}
+
+impl Popup {
+    pub(crate) fn new(page: Page) -> Self {
+        Self(Arc::new(PopupGuard(Mutex::new(Some(page)))))
+    }
+
+    /// Takes the page to show it (e.g. `WebView::from_page`); `None` if already adopted or
+    /// closed.
+    pub fn adopt(&self) -> Option<Page> {
+        lock(&self.0.0).take()
+    }
+
+    /// Closes the popup without showing it.
+    pub fn close(&self) {
+        if let Some(page) = self.adopt() {
+            page.close();
         }
     }
 }
@@ -606,8 +651,7 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
             let url = text(target_url);
-            // Trust: only after a user gesture, only page URLs that follow the top-level rule.
-            let allowed = user_gesture == 1 && policy::page_url(&url).is_some();
+            let allowed = policy::popup_allowed(user_gesture == 1, &url);
             let (Some(window_info), Some(client), true) = (window_info, client, allowed) else {
                 eprintln!("webview: popup blocked: {url}");
                 return 1;
@@ -641,13 +685,20 @@ wrap_life_span_handler! {
                 open.insert(browser.identifier(), browser.clone());
             }
             *lock(&self.shared.browser) = Some(browser.clone());
+            if self.shared.close_requested.load(Ordering::SeqCst) {
+                // Closed (or dropped unadopted) before CEF finished creating it.
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+                return;
+            }
             if let Some(host) = browser.host() {
                 host.was_resized();
                 host.set_focus(self.shared.focused.load(Ordering::SeqCst).into());
             }
             if let Some((opener, url)) = lock(&self.shared.opener).take() {
-                let page = Page(self.shared.clone());
-                let _ = opener.unbounded_send(Msg::Event(Event::Popup { page, url }));
+                let popup = Popup::new(Page(self.shared.clone()));
+                let _ = opener.unbounded_send(Msg::Event(Event::Popup { popup, url }));
             }
         }
 
@@ -810,14 +861,10 @@ wrap_request_handler! {
             let url = request
                 .map(|r| CefString::from(&r.url()).to_string())
                 .unwrap_or_default();
-            let main = frame.is_some_and(|f| f.is_main() == 1);
-            let allowed = if main {
-                policy::top_level_allowed(&url)
-            } else {
-                policy::subframe_allowed(&url)
-            };
+            let main = frame.map(|f| f.is_main() == 1);
+            let allowed = policy::navigation_allowed(main, &url);
             if !allowed {
-                eprintln!("webview: navigation cancelled ({}): {url}", if main { "main" } else { "subframe" });
+                eprintln!("webview: navigation cancelled (main frame: {main:?}): {url}");
             }
             (!allowed).into()
         }
@@ -1217,5 +1264,44 @@ wrap_focus_handler! {
         }
 
         fn on_take_focus(&self, _browser: Option<&mut Browser>, _next: i32) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closed(page: &Page) -> bool {
+        page.0.close_requested.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn an_unadopted_popup_is_closed_when_the_last_clone_drops() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let popup = Popup::new(page.clone());
+        let clone = popup.clone();
+        drop(popup);
+        assert!(!closed(&page), "closed while a clone is alive");
+        drop(clone);
+        assert!(closed(&page));
+    }
+
+    #[test]
+    fn an_adopted_popup_stays_open() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let popup = Popup::new(page.clone());
+        let adopted = popup.adopt().expect("first adopt");
+        assert!(popup.adopt().is_none(), "adopted twice");
+        drop(popup);
+        assert!(!closed(&adopted));
+    }
+
+    #[test]
+    fn closing_a_popup_closes_its_page() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let popup = Popup::new(page.clone());
+        popup.close();
+        assert!(closed(&page));
+        assert!(popup.adopt().is_none());
     }
 }

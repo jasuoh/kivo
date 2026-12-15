@@ -41,6 +41,22 @@ pub fn subframe_allowed(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "blob" | "data") || is_about(&u, "srcdoc"))
 }
 
+/// Whether a navigation to `url` may go ahead. `main_frame` is `None` when CEF gave no frame:
+/// then the stricter main-frame rule applies (fail closed).
+pub fn navigation_allowed(main_frame: Option<bool>, url: &str) -> bool {
+    if main_frame.unwrap_or(true) {
+        top_level_allowed(url)
+    } else {
+        subframe_allowed(url)
+    }
+}
+
+/// Whether a page may open a popup to `url`: only after a user gesture, and only to a URL that
+/// follows the page-URL rule.
+pub fn popup_allowed(user_gesture: bool, url: &str) -> bool {
+    user_gesture && page_url(url).is_some()
+}
+
 /// A URL a page supplied (popup target, link in a context menu, drop): kept only if it follows
 /// the top-level rule, never turned into a search.
 pub fn page_url(url: &str) -> Option<String> {
@@ -142,6 +158,28 @@ mod tests {
         ] {
             assert!(!subframe_allowed(url), "{url}");
         }
+    }
+
+    #[test]
+    fn navigation_uses_the_frame_rule_and_fails_closed_without_a_frame() {
+        assert!(navigation_allowed(Some(true), "https://example.com/"));
+        assert!(!navigation_allowed(Some(true), "data:text/html,hi"));
+        assert!(navigation_allowed(Some(false), "data:text/html,hi"));
+        assert!(!navigation_allowed(Some(false), "file:///etc/passwd"));
+        // No frame: treated as the main frame.
+        assert!(!navigation_allowed(None, "data:text/html,hi"));
+        assert!(!navigation_allowed(None, "about:srcdoc"));
+        assert!(navigation_allowed(None, "https://example.com/"));
+    }
+
+    #[test]
+    fn popups_need_a_gesture_and_a_page_url() {
+        assert!(popup_allowed(true, "https://example.com/"));
+        assert!(popup_allowed(true, "about:blank"));
+        assert!(!popup_allowed(false, "https://example.com/"));
+        assert!(!popup_allowed(true, "javascript:alert(1)"));
+        assert!(!popup_allowed(true, "data:text/html,hi"));
+        assert!(!popup_allowed(true, "mailto:a@example.com"));
     }
 
     #[test]
