@@ -50,5 +50,3 @@ data/raw/
 # --- project-init: stack-specific entries below ---
 # Rust
 target/
-# UI
-ui/dist/

@@ -96,4 +96,4 @@ for development only and do not browse untrusted sites with `make run`.
 | `No space left on device` | move the cache (`BROWSER_CACHE=...`), run `make clean`, prune old images (`docker image prune`) |
 | Files in the checkout owned by another user | an engine was not detected correctly: set `USER_FLAGS` (see above) and report it |
 | Behind a proxy | pass it through, e.g. `BUILD_FLAGS='--build-arg HTTPS_PROXY=...'` and `RUN_FLAGS='-e HTTPS_PROXY=...'` |
-| `make run` shows a blank area left of the page | the chrome UI is not built: the image has no Node; build `ui/` on a machine with Node (`npm run build --prefix ui`) |
+| `make run` shows a blank area left of the page | expected until #7 wires the Rust chrome (`crates/chrome`) into the app |

@@ -1,0 +1,72 @@
+# Default theme of the browser chrome. Every token is described in
+# design-system/browser/MASTER.md; components read only these values.
+# Colours are "#rrggbb" or "#rrggbbaa"; sizes and radii are logical pixels; times are ms.
+name = "Default dark"
+
+[color]
+# Window ground before the space tint; `ground_tint` is the share of the active space colour.
+base = "#0e0f11"
+ground_tint = 0.14
+ink = "#ededf0"
+ink_2 = "#b4b5bb"
+ink_3 = "#8b8d94"
+fill_hover = "#ffffff0f"
+fill_active = "#ffffff1c"
+line = "#ffffff14"
+card = "#17181b"
+overlay = "#1d1e22"
+# Focus ring: the space colour mixed with white by this share of white.
+focus_white = 0.4
+danger = "#f0766a"
+shadow = "#00000059"
+# The "new space" colour cycle (each must be "#rrggbb").
+space_palette = [
+  "#4f9d8a",
+  "#d0894b",
+  "#5b8def",
+  "#c46b8f",
+  "#8a9a5b",
+  "#9a7fe0",
+  "#5aa9c9",
+  "#c9a04a",
+]
+
+[font]
+# ".SystemUIFont" is the platform's UI font; no font is ever downloaded.
+family = ".SystemUIFont"
+row = 13.0
+caption = 12.0
+input = 15.0
+small = 11.0
+
+[size]
+sidebar_width = 240.0
+sidebar_padding = 8.0
+row_height = 32.0
+row_gap = 2.0
+icon_button = 28.0
+icon = 16.0
+favicon = 16.0
+card_margin = 8.0
+pinned_columns = 3
+pinned_tile_height = 40.0
+pinned_gap = 6.0
+command_bar_width = 560.0
+# Distance of the command bar from the top of the card, as a share of the card height.
+command_bar_top = 0.18
+command_bar_rows = 8
+focus_ring = 2.0
+title_max_chars = 200
+
+[radius]
+small = 6.0
+row = 8.0
+card = 10.0
+overlay = 12.0
+
+[motion]
+# Ground colour cross-fade when the active space changes by pointer (keyboard: instant).
+space_fade_ms = 200
+# One turn of the loading spinner.
+spinner_ms = 700
+toast_ms = 4000

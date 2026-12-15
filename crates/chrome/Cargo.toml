@@ -1,0 +1,23 @@
+[package]
+name = "browser-chrome"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+browser-model = { version = "0.1.0", path = "../model" }
+# GPUI is pre-1.0 and breaks between releases: pin exactly (decision 0002).
+gpui = "=0.3.0"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "0.9"
+unicode-segmentation = "1.14"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+# Without a backend feature GPUI silently runs headless (decision 0002).
+gpui_platform = { version = "=0.3.0", features = ["x11"] }
+
+[lints]
+workspace = true

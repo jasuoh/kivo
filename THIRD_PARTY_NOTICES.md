@@ -69,3 +69,16 @@ whose marketplace is pinned there but which each Codex user installs themselves.
 |---|---|---|---|---|
 | Chromium | [chromium/chromium](https://github.com/chromium/chromium) tag `158.0.8127.108` | `5ff9b21a37fbc784561076fb23670ae4694bb605` | switch, feature and pref names in `crates/hardening` and `docs/privacy.md` | BSD-3-Clause, © The Chromium Authors |
 | ungoogled-chromium | [ungoogled-software/ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium) | `34401d75f4ebd8bcc57fc363c07699f3b9745441` | which defaults to change (third-party cookies, network prediction, translate, WebRTC policy) | BSD-3-Clause, © The ungoogled-chromium Authors |
+
+## UI toolkit (Rust dependencies of `crates/chrome`)
+
+| Crate | Upstream | Version | Used for | License |
+|---|---|---|---|---|
+| `gpui` and its `gpui_*` crates (`gpui_platform`, `gpui_platform_linux`, renderers, …) | [zed-industries/zed](https://github.com/zed-industries/zed) | `=0.3.0` (crates.io) | window, drawing, text, input and accessibility of the chrome | Apache-2.0, © Zed Industries |
+| `gpui-component` | [longbridge/gpui-component](https://github.com/longbridge/gpui-component) | not used | considered for the text input; see below | Apache-2.0 |
+
+`crates/chrome/src/text_input.rs` is adapted from GPUI's `examples/input.rs` (gpui 0.3.0,
+Apache-2.0). Modified (Apache-2.0 §4(b) notice): trimmed to the actions the command bar needs,
+colours come from the theme, emits a change event, binds Ctrl/Cmd shortcuts per platform, no
+character palette. `gpui-component` 1.0 is not used: it pulls in a large dependency tree
+(markdown, LSP types, file watching, i18n, tree-sitter) for one single-line input.
