@@ -9,8 +9,9 @@ This file is the single source of rules; `CLAUDE.md` only imports it.
 A privacy-first desktop browser: Chromium (embedded via CEF) for full compatibility and full
 DevTools, everything we write ourselves in Rust, the browser chrome included (native UI on
 GPUI, web pages drawn into it via CEF off-screen rendering). Rust crates live in `crates/`
-(`model`, `shield`, `hardening`, `chrome`, `webview`), the binary in `app/`. `ui/` is the old
-Svelte prototype, kept only as a visual reference until the Rust chrome replaces it; do not extend it.
+(`model`, `shield`, `hardening`; `chrome` and `webview` are planned in #5 and #35), the binary
+in `app/`. Until #7 lands, `app/` still shows the old Svelte chrome from `ui/` (decision 0001);
+do not extend `ui/`, it is removed once the Rust chrome replaces it.
 M1 design: [`docs/superpowers/specs/2026-12-14-browser-m1-design.md`](docs/superpowers/specs/2026-12-14-browser-m1-design.md);
 chrome ↔ app ↔ web content contract and Trust rules: [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 <!-- /project-init:overview -->
@@ -25,10 +26,10 @@ column, use that one; the other column is for working on one part only.
 <!-- project-init:commands -->
 | Purpose | Whole repository | One part only |
 |---|---|---|
-| Install | `cargo fetch` | |
-| Dev server | `cargo run -p browser-app` (the real browser) | |
-| Test | `cargo test --workspace` | `cargo test -p browser-<crate>` |
-| Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | `cargo clippy -p browser-<crate> -- -D warnings` |
+| Install | `cargo fetch && npm ci --prefix ui` (`ui/` until #5 removes it) | |
+| Dev server | `npm run build --prefix ui && cargo run -p browser-app` (the real browser) | |
+| Test | `cargo test --workspace && npm test --prefix ui` | `cargo test -p browser-<crate>` |
+| Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && npm run lint --prefix ui` | `cargo clippy -p browser-<crate> -- -D warnings` |
 | Format | `cargo fmt --all` | |
 | Build | `cargo build --release -p browser-app` | |
 <!-- /project-init:commands -->
@@ -70,14 +71,14 @@ Full version with commands: [`docs/workflow.md`](docs/workflow.md).
 3. **Claim before you start.** Check the issue has no assignee, then assign yourself, add the label `claimed` and comment `claimed: <branch>`. No handoff comment for more than 2 h → the lead may reassign.
 4. **One writer per checkout.** One issue = one worktree = one writing agent. Never start a second writing agent in the same folder:
    `git worktree add -b <name>/<issue>-<slug> ../<repo>-<issue> origin/main`, then start `claude` (or `codex`) there.
-   Give each worktree its own `.env` with `PORT` = base port + issue number and its own test database.
+   Give each worktree its own `.env` (`PORT` = base port + issue number) when the part you work on runs a server.
    Stay inside the files your issue names; shared files only through their owner.
 5. **Implement.** `scout` finds the relevant code → implement with TDD → `tester` reports failures.
    UI work follows `design-system/<project>/MASTER.md` and the skill order in [`docs/workflow.md`](docs/workflow.md#ui-work-and-the-design-system).
 6. **Review.** Optional intermediate review: superpowers `requesting-code-review`.
    **Mandatory final review by a fresh reviewer**, never the session that wrote the code: the Claude `reviewer`
    agent in a new session, or `/codex:review` if you have Codex (optional). UI changes additionally get
-   `web-design-guidelines` and a browser check with `playwright-cli`.
+   a screenshot of the running app (under Xvfb in containers) in the PR.
    A review covers exactly one head SHA; new commits need a new review.
 7. **Merge.** PR with evidence (template) → CI green → the lead merges with
    `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed-sha>`.

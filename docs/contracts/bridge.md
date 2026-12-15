@@ -3,6 +3,14 @@
 Shared contract, owner: the lead. Changes go through a PR that updates this file and the Rust
 types in `crates/model` together.
 
+**Status (2026-12-15): target contract.** `crates/chrome` (#5, #34) and `crates/webview` (#35)
+do not exist yet. Until #7 lands, `app/` still runs the spike from decision 0001: a Svelte
+chrome view from `ui/dist` on `browser://chrome`, a JSON bridge over `cefQuery`, and these
+interim rules: bridge messages are accepted only from the chrome view's browser id, main frame
+and `browser://chrome` origin; `browser:` is never loadable in a content view; the scheme is
+registered standard, secure and CORS-enabled. Aligning the model's doc comments and dropping
+`AppMessage` and the JSON derives is tracked in #24.
+
 Everything runs in one Rust process (plus CEF's own sub-processes). The chrome (`crates/chrome`),
 the app (`app/`) and the webviews (`crates/webview`) talk through **direct Rust calls and
 events**: no IPC, no JSON, no JavaScript. Serde stays on the model types only for the session
@@ -23,22 +31,57 @@ the browser.** Therefore:
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
   (command bar, new/close/switch tab, DevTools, compact mode, Escape while a chrome overlay is
   open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
-- **Navigation is limited.** `Navigate` and `NewTab` accept only `http:`, `https:` and
-  `about:blank`; any other input (including `file:`, `javascript:`, `data:`, `chrome:`,
-  `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`). The app
-  cancels any content navigation to another scheme. DevTools open only through
-  `OpenDevTools`, never by navigation.
-- **Pages cannot open windows.** `window.open` and `target=_blank` become a `NewTab` in the
-  model, and only after a user gesture; the page never gets a native window it can size or
-  place. Fullscreen requests show a visible notice in the chrome.
-- **Pages draw only inside their card.** A page's frame is clipped to its content rectangle;
-  the chrome draws over the page (command bar, menus), never the other way round.
+- **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
+  `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
+  `chrome:`, `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`).
+  The app cancels any *top-level* navigation to another scheme; subframes may use the schemes
+  real pages need (`about:srcdoc`, `blob:`, `data:`, the built-in PDF viewer). DevTools open
+  only through `OpenDevTools`, never by navigation, and `--remote-debugging-port` is never set.
+- **Page-supplied URLs are never searched.** URLs that come from a page (popups, drops,
+  context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
+  anything else is dropped, never sent to the search engine.
+- **Pages cannot open windows.** `window.open` and `target=_blank` are allowed only after a
+  user gesture. The popup keeps the CEF browser CEF created for it (so `window.opener` and
+  `postMessage` keep working) and is shown as a tab in the opener's space; it never gets a
+  native window it can size or place. `window.close()` may close only a tab the page opened.
+- **Pages draw and receive input only inside their card.** A page's frame is clipped to its
+  content rectangle; the chrome draws over the page (command bar, menus), never the other way
+  round. Mouse and wheel events over a chrome overlay never reach the page beneath. Page
+  widgets that CEF draws outside the page (`<select>`, date and colour pickers) are drawn by
+  the webview, clamped to the card.
+- **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
+  `focus()` or autofocus never takes focus from an open chrome overlay.
+- **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
+  fullscreen and pointer lock; keyboard lock is refused.
+- **Prompts are drawn by the chrome, tab-modal and show the origin.** None of them blocks the
+  chrome or closing the tab:
+  - JS dialogs (`alert`, `confirm`, `prompt`, `beforeunload`).
+  - Permissions (camera, microphone, location, notifications, clipboard read, screen capture,
+    MIDI, …): denied by default in M1 without a prompt; prompting and remembering per site
+    come later.
+  - File choosers: only after a user gesture, in a dialog the chrome owns.
+  - Downloads: show the origin, never open a file automatically, ask before a page starts
+    several downloads.
+  - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
+    bypass.
+- **External protocols** (`mailto:`, `magnet:`, …) are never handed to the operating system in
+  M1.
+- **Context menus** are drawn by the chrome; page-supplied text is plain text and actions on
+  links follow the page-URL rule above.
+- **Drag and drop.** Data dragged out of a page onto the chrome is untrusted (URLs follow the
+  page-URL rule, text is never executed). Chrome-internal data (tab ids) is never dropped into
+  a page.
+- **Spoofing.** Titles, tooltips and status text are stripped of control and bidi characters
+  and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
+  scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
+  origin.
 
 ## State (model → chrome)
 
-`browser_model::State` is the single source of truth: active space, compact mode, spaces (id,
-name, `#rrggbb` colour, icon), pinned and normal tabs (id, URL, title, favicon, loading),
-active tab, split view and shield state. The app owns it; the chrome renders from a read-only
+`browser_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces` and
+`shield` (`enabled`, `blocked_on_active_tab`). Each `Space` has `id`, `name`, `color`
+(`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
+`loading`), `active_tab_id` and `split`. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
 0.2–0.8. `favicon` is `None` or a `data:` URL produced by the app; the chrome never loads
@@ -78,4 +121,5 @@ those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield`, and popup requests (turned into `NewTab` as above). Every event
-is untrusted data under the Trust rules.
+is untrusted data under the Trust rules. A popup arrives with its CEF browser and becomes a tab
+without going through `resolve_input`.

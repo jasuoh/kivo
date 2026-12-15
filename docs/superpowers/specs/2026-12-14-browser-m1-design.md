@@ -3,7 +3,8 @@
 Status: approved by the founder in chat on 2026-12-14 ("just build it"); the engine choice
 (approach B) and everything marked *our call* were decided by the agent and can be changed.
 Revised 2026-12-15: the browser chrome is native Rust (GPUI), not a Svelte page
-(founder decision; toolkit spike in `docs/decisions/0002-rust-ui-toolkit.md`).
+(founder decision; toolkit spike in `docs/decisions/0002-rust-ui-toolkit.md`). Until #7
+lands, `app/` still runs the Svelte spike of decision 0001.
 
 ## Intent
 
@@ -85,7 +86,7 @@ crates/model      tabs, spaces, pins, split view, session (serde JSON)     pure 
 crates/shield     ad/tracker blocking on top of `adblock`                  pure logic
 crates/hardening  Chromium switches + prefs that enforce "no own requests" pure data
 crates/chrome     browser chrome UI on GPUI: components, theme files       UI
-crates/webview    CEF off-screen browsers as a GPUI element: frames, input UI ↔ engine
+crates/webview    CEF off-screen browsers as a GPUI element                UI ↔ engine
 app/              the binary: GPUI app + CEF startup, wiring              integration
 ```
 
@@ -118,11 +119,11 @@ Dark-first, calm, colour comes from the active space. The page sits in a floatin
 that background, not a separate panel. Compact mode hides the sidebar and gives the card the
 full window. Command bar is a centred floating palette. Motion is short and interruptible
 (spring or ease-out, 150–250 ms). Exact palette, type and spacing come from
-`design-system/browser/MASTER.md`, which every UI issue follows; its tokens become the default
+`design-system/browser/MASTER.md` (created in #5), which every UI issue follows; its tokens become the default
 theme file. Themes are data files (colours, radii, spacing, fonts, blur), not code and not CSS,
 so users can change the look without being able to run anything.
 
 ## Left to the builder
 
-Crate-internal APIs, the GPUI component structure, the CEF frame and input code, file locations of profile data (default
-`$XDG_DATA_HOME/<app>/`), which filter lists ship by default beyond EasyList + EasyPrivacy.
+Crate-internal APIs, the GPUI component structure, the CEF frame and input code, file
+locations of profile data (default `$XDG_DATA_HOME/<app>/`), which filter lists ship by default beyond EasyList + EasyPrivacy.
