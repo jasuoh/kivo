@@ -9,7 +9,8 @@ pub const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 /// contract):
 /// - empty input → `about:blank`; `about:blank` stays;
 /// - an `http(s)://` URL with a host and no whitespace stays (scheme lowercased);
-/// - a bare host such as `example.org/path` gets `https://` (`localhost` and IPv4 get `http://`);
+/// - a bare host such as `example.org/path` or `münchen.de` gets `https://` (`localhost`, IPv4
+///   and bracketed IPv6 such as `[::1]:8080` get `http://`); a port above 65535 makes it a search;
 /// - anything else, including every other scheme, becomes a search with [`DEFAULT_SEARCH_URL`].
 pub fn resolve_input(input: &str) -> String {
     let input = input.trim();
@@ -38,6 +39,23 @@ pub fn resolve_input(input: &str) -> String {
     search_url(input)
 }
 
+/// Whether a URL that did not come from [`resolve_input`] (a restored session) may be loaded:
+/// `about:blank`, or `http(s)://` with a host and no whitespace or control characters.
+pub(crate) fn is_loadable_url(url: &str) -> bool {
+    if url == "about:blank" {
+        return true;
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    ["https://", "http://"].iter().any(|prefix| {
+        url.len() > prefix.len()
+            && url.is_char_boundary(prefix.len())
+            && url[..prefix.len()].eq_ignore_ascii_case(prefix)
+            && !authority(&url[prefix.len()..]).is_empty()
+    })
+}
+
 fn authority(rest: &str) -> &str {
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     &rest[..end]
@@ -46,16 +64,27 @@ fn authority(rest: &str) -> &str {
 /// Scheme for input that looks like `host[:port][/path]`, or `None` if it does not.
 fn bare_host_scheme(input: &str) -> Option<&'static str> {
     let authority = authority(input);
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (authority, None),
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let (ipv6, after) = rest.split_once(']')?;
+            ipv6.parse::<std::net::Ipv6Addr>().ok()?;
+            let host = &authority[..ipv6.len() + 2];
+            match after {
+                "" => (host, None),
+                _ => (host, Some(after.strip_prefix(':')?)),
+            }
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
     };
     if let Some(port) = port
-        && (port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()))
+        && (!port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err())
     {
         return None;
     }
-    if host.eq_ignore_ascii_case("localhost") || is_ipv4(host) {
+    if host.starts_with('[') || host.eq_ignore_ascii_case("localhost") || is_ipv4(host) {
         return Some("http");
     }
     let labels: Vec<&str> = host.split('.').collect();
@@ -64,10 +93,10 @@ fn bare_host_scheme(input: &str) -> Option<&'static str> {
             !l.is_empty()
                 && !l.starts_with('-')
                 && !l.ends_with('-')
-                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && l.chars().all(|c| c.is_alphanumeric() || c == '-')
         });
     let tld = labels.last().copied().unwrap_or_default();
-    (valid_labels && tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
+    (valid_labels && tld.chars().count() >= 2 && tld.chars().all(char::is_alphabetic))
         .then_some("https")
 }
 

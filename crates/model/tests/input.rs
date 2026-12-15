@@ -174,6 +174,16 @@ fn output_is_always_http_https_or_about_blank() {
         "https://\u{0}x.org",
         "http://x.org\njavascript:x",
         "\\\\evil.org\\share",
+        "  javascript:alert(1)",
+        "\tjavascript:alert(1)",
+        "http:/x",
+        "[::1]",
+        "[::1]:8080/x",
+        "user@host",
+        "user@host.org",
+        "münchen.de",
+        "example.org:99999",
+        "[evil",
     ];
     for input in inputs {
         let out = resolve_input(input);
@@ -186,4 +196,40 @@ fn output_is_always_http_https_or_about_blank() {
             "{input:?} -> {out:?}"
         );
     }
+}
+
+#[test]
+fn ipv6_hosts_in_brackets_get_http() {
+    assert_eq!(resolve_input("[::1]"), "http://[::1]");
+    assert_eq!(resolve_input("[::1]:8080/x"), "http://[::1]:8080/x");
+    assert_eq!(resolve_input("[2001:db8::1]/a"), "http://[2001:db8::1]/a");
+}
+
+#[test]
+fn invalid_bracketed_hosts_become_a_search() {
+    assert_eq!(resolve_input("[::1"), search("%5B%3A%3A1"));
+    assert_eq!(resolve_input("[not-ip]"), search("%5Bnot-ip%5D"));
+    assert_eq!(resolve_input("[::1]x"), search("%5B%3A%3A1%5Dx"));
+}
+
+#[test]
+fn idn_hosts_without_scheme_get_https() {
+    assert_eq!(resolve_input("münchen.de"), "https://münchen.de");
+    assert_eq!(resolve_input("пример.рф/путь"), "https://пример.рф/путь");
+}
+
+#[test]
+fn ports_above_65535_become_a_search() {
+    assert_eq!(
+        resolve_input("example.org:65535"),
+        "https://example.org:65535"
+    );
+    assert_eq!(
+        resolve_input("example.org:65536"),
+        search("example.org%3A65536")
+    );
+    assert_eq!(
+        resolve_input("localhost:99999"),
+        search("localhost%3A99999")
+    );
 }
