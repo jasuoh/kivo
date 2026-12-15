@@ -84,8 +84,12 @@ the browser.** Therefore:
 `loading`), `active_tab_id` and `split`. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
-0.2–0.8. `favicon` is `None` or a `data:` URL produced by the app; the chrome never loads
-remote images.
+0.2–0.8. Split view is **visible** only while the space's `active_tab_id` is the split's
+left or right tab; activating any other tab shows that tab alone and keeps `split` stored, so
+returning to one of its tabs shows the split again. `url` is a serialized WHATWG URL
+(`https://example.org/`, punycode host). `favicon` is `None` or a `data:` URL produced by the
+app; the chrome never loads remote images and draws a favicon only as an image, never as a
+document.
 
 ## Commands (chrome → app)
 
@@ -108,7 +112,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `GoBack` / `GoForward` / `Reload` | — | on the active tab |
 | `OpenDevTools` | — | DevTools for the active tab |
 | `SetShield` | `enabled` | for the whole browser |
-| `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; in split view the app divides it by `ratio` with an 8 px gap |
+| `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 ## Effects (app → webviews)
 
