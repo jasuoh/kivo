@@ -86,20 +86,23 @@ letter of its host.
 
 GPUI has no CSS transitions; hover and active fills change instantly. What moves:
 
-- Space switch: the ground colour cross-fades `space_fade_ms` (300 ms) with ease-out (quint).
-  A new switch starts from the colour currently shown, so it is interruptible.
-- Loading: a spinner arc replaces the favicon, one turn per `spinner_ms` (900 ms), linear.
+- Space switch by pointer: the ground colour cross-fades `space_fade_ms` (200 ms) with
+  ease-out (quint). A new switch starts from the colour currently shown, so it is
+  interruptible. Ctrl+1..9 switches instantly (keyboard actions never animate).
+- Loading: a spinner arc replaces the favicon, one turn per `spinner_ms` (700 ms), linear;
+  a quick spinner makes loading feel faster.
 - Command bar: **no** open or close animation (opened by keyboard many times a day).
 - Toast: appears without animation, disappears after `toast_ms` (4 s).
 - **Reduced motion:** the app's reduce-motion setting (`App::set_reduce_motion`, demo flag
   `--reduce-motion`) shows every animation in its static state: no cross-fade, a still,
   dimmed spinner arc.
-- No bounces, no scale on press, nothing longer than 300 ms.
+- No bounces and nothing longer than 300 ms. No scale on press: GPUI cannot transform a
+  `div`; the active fill is the press feedback.
 
 ## Interaction and accessibility
 
 - Visible focus ring on every focusable control (keyboard focus only): a 2 px (`focus_ring`)
-  ring in the focus colour drawn just outside the element.
+  edge in the focus colour (a transparent border that lights up, so nothing shifts).
 - Tab moves through all controls (Shift+Tab back); Enter or Space activates; on a tab row
   ↑/↓ move and Delete closes.
 - Command bar: ↑/↓ (or Tab) choose a suggestion, Enter runs it, Esc closes; focus returns to

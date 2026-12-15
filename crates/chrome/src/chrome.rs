@@ -31,6 +31,8 @@ pub struct Chrome {
     fade: Fade,
     toast: Option<(String, u64)>,
     toast_generation: u64,
+    /// The next space switch came from the keyboard: show it without the cross-fade.
+    instant_switch: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,6 +85,7 @@ impl Chrome {
             },
             toast: None,
             toast_generation: 0,
+            instant_switch: false,
             _subscriptions: vec![subscription],
         }
     }
@@ -96,16 +99,22 @@ impl Chrome {
         let old_color = active_space(&self.state).color.clone();
         let new_color = active_space(&state).color.clone();
         if old_color != new_color || self.state.active_space_id != state.active_space_id {
-            let shown = self.current_ground();
+            let to = self.theme.ground(&new_color);
+            let from = if self.instant_switch {
+                to
+            } else {
+                self.current_ground()
+            };
             self.fade = Fade {
-                from: shown,
-                to: self.theme.ground(&new_color),
+                from,
+                to,
                 started: Instant::now(),
                 generation: self.fade.generation + 1,
             };
             let colors = input_colors(&self.theme, &new_color);
             self.input.update(cx, |input, _| input.colors = colors);
         }
+        self.instant_switch = false;
         self.state = state;
         let live: std::collections::HashSet<String> = self
             .state
@@ -263,6 +272,7 @@ impl Chrome {
                 let index = d.parse::<usize>().unwrap_or(1) - 1;
                 if let Some(space) = self.state.spaces.get(index) {
                     let space_id = space.id.clone();
+                    self.instant_switch = space_id != self.state.active_space_id;
                     self.send(Command::ActivateSpace { space_id }, cx);
                 }
                 true
@@ -387,18 +397,6 @@ struct Look {
     ring_width: f32,
 }
 
-impl Look {
-    fn ring(self) -> Vec<BoxShadow> {
-        vec![BoxShadow {
-            color: self.ring,
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(self.ring_width),
-            inset: false,
-        }]
-    }
-}
-
 impl Chrome {
     fn look(&self) -> Look {
         let c = &self.theme.color;
@@ -440,7 +438,9 @@ impl Chrome {
             .text_color(look.ink_2)
             .hover(move |s| s.bg(look.hover).text_color(look.ink))
             .active(move |s| s.bg(look.active))
-            .focus_visible(move |s| s.shadow(look.ring()))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
             .child(svg().path(icon).size(px(icon_size)).text_color(look.ink_2))
     }
 
@@ -529,7 +529,9 @@ impl Chrome {
                 d.bg(look.active).font_weight(FontWeight::MEDIUM)
             })
             .when(!active, |d| d.hover(move |s| s.bg(look.hover)))
-            .focus_visible(move |s| s.shadow(look.ring()))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.send(
                     Command::ActivateTab {
@@ -621,7 +623,9 @@ impl Chrome {
                     .rounded(px(t.radius.card))
                     .bg(if active { look.active } else { look.hover })
                     .hover(move |s| s.bg(look.active))
-                    .focus_visible(move |s| s.shadow(look.ring()))
+                    .border(px(look.ring_width))
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |s| s.border_color(look.ring))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.send(
                             Command::ActivateTab {
@@ -715,7 +719,9 @@ impl Chrome {
                 .rounded(px(t.radius.row))
                 .text_color(look.ink_3)
                 .hover(move |s| s.bg(look.hover).text_color(look.ink_2))
-                .focus_visible(move |s| s.shadow(look.ring()))
+                .border(px(look.ring_width))
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |s| s.border_color(look.ring))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_command_bar(BarMode::NewTab, window, cx)
                 }))
@@ -770,7 +776,9 @@ impl Chrome {
                     .rounded(px(t.radius.small))
                     .when(active, |d| d.bg(look.active))
                     .hover(move |s| s.bg(look.hover))
-                    .focus_visible(move |s| s.shadow(look.ring()))
+                    .border(px(look.ring_width))
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |s| s.border_color(look.ring))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.send(
                             Command::ActivateSpace {

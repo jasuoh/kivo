@@ -65,8 +65,8 @@ card = 10.0
 overlay = 12.0
 
 [motion]
-# Ground colour cross-fade when the active space changes.
-space_fade_ms = 300
+# Ground colour cross-fade when the active space changes by pointer (keyboard: instant).
+space_fade_ms = 200
 # One turn of the loading spinner.
-spinner_ms = 900
+spinner_ms = 700
 toast_ms = 4000

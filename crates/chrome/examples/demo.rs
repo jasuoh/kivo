@@ -73,7 +73,6 @@ fn main() {
     } else {
         demo_state()
     };
-    let open_bar = args.iter().any(|a| a == "--command-bar");
 
     application().with_assets(Assets).run(move |cx: &mut App| {
         browser_chrome::init(cx);
@@ -85,13 +84,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            let chrome = cx.new(|cx| {
-                let mut chrome = Chrome::new(initial, Theme::default(), window, cx);
-                if open_bar {
-                    chrome.open_command_bar(browser_chrome::BarMode::NewTab, window, cx);
-                }
-                chrome
-            });
+            let chrome = cx.new(|cx| Chrome::new(initial, Theme::default(), window, cx));
             in_memory::connect(&chrome, state, cx).detach();
             chrome
         })
