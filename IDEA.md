@@ -65,4 +65,5 @@ Agree on these before splitting work. One owner per shared file.
 | `Cargo.lock`, `Cargo.toml` (workspace) | lead (Jakob) | repo root |
 | Filter-list fetch script and samples | shield lane | `data/README.md` |
 | Release packaging | later | — |
+| `ui/package-lock.json` (until #5 removes `ui/`) | UI lane | `ui/` |
 | Design system and default theme | chrome lane | `design-system/browser/MASTER.md`, `crates/chrome` |

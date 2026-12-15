@@ -1,7 +1,7 @@
 # 0001 – CEF windowing: Views window, Alloy browser views, content view as overlay
 
 - **Date:** 2026-12-14
-- **Status:** proposed
+- **Status:** accepted for the spike; the window/embedding part is superseded by [0002](0002-rust-ui-toolkit.md)
 - **Deciders:** Jakob (with Claude Code, spike for issue #6)
 
 ## Context

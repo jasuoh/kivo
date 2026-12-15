@@ -120,6 +120,7 @@ those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab
 
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
-request count from `shield`, and popup requests (turned into `NewTab` as above). Every event
-is untrusted data under the Trust rules. A popup arrives with its CEF browser and becomes a tab
-without going through `resolve_input`.
+request count from `shield`, and popup requests. Every event is untrusted data under the Trust
+rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
+app adds it as a tab in the opener's space without going through `NewTab` or `resolve_input`
+(the model entry point for this is added with #35).

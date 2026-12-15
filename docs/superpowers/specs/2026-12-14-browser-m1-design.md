@@ -87,7 +87,7 @@ crates/shield     ad/tracker blocking on top of `adblock`                  pure 
 crates/hardening  Chromium switches + prefs that enforce "no own requests" pure data
 crates/chrome     browser chrome UI on GPUI: components, theme files       UI
 crates/webview    CEF off-screen browsers as a GPUI element                UI ↔ engine
-app/              the binary: GPUI app + CEF startup, wiring              integration
+app/              the binary: GPUI app + CEF startup, wiring               integration
 ```
 
 - **app** starts CEF (with the `hardening` switches) and one GPUI window. The window is drawn
