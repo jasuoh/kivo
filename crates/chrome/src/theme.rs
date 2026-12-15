@@ -146,7 +146,9 @@ impl Theme {
             ("size.command_bar_width", s.command_bar_width),
         ];
         if let Some((name, _)) = positive.iter().find(|(_, v)| !v.is_finite() || *v <= 0.0) {
-            return Err(ThemeError(format!("{name} must be a finite number above 0")));
+            return Err(ThemeError(format!(
+                "{name} must be a finite number above 0"
+            )));
         }
         let r = &self.radius;
         let non_negative = [
@@ -160,8 +162,13 @@ impl Theme {
             ("radius.card", r.card),
             ("radius.overlay", r.overlay),
         ];
-        if let Some((name, _)) = non_negative.iter().find(|(_, v)| !v.is_finite() || *v < 0.0) {
-            return Err(ThemeError(format!("{name} must be a finite number, 0 or more")));
+        if let Some((name, _)) = non_negative
+            .iter()
+            .find(|(_, v)| !v.is_finite() || *v < 0.0)
+        {
+            return Err(ThemeError(format!(
+                "{name} must be a finite number, 0 or more"
+            )));
         }
         let m = &self.motion;
         if m.space_fade_ms == 0 || m.spinner_ms == 0 || m.toast_ms == 0 {
