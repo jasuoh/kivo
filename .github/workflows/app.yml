@@ -16,7 +16,13 @@ jobs:
     env:
       CEF_PATH: ${{ github.workspace }}/../cef
       CARGO_TERM_COLOR: always
+      # CEF + GPUI debug builds fill the runner disk; CI needs no debug info or incremental state.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
+      - name: Free disk space
+        # Preinstalled SDKs we never use (~20 GB).
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -39,8 +45,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: rust-${{ runner.os }}-
+          # One cache line per toolchain: never restore build output of another Rust version.
+          key: rust-v2-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-v2-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
