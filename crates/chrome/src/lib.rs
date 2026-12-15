@@ -14,7 +14,12 @@ pub use chrome::Chrome;
 pub use palette::BarMode;
 pub use theme::Theme;
 
-/// Registers the chrome's key bindings; call once before opening a window.
+/// Registers the text input's key bindings; call once before opening a window.
+///
+/// Reserved shortcuts (Ctrl+L/T/W/S/1..9, and Escape, Enter, arrows and Tab while the command
+/// bar is open) need no binding: each [`Chrome`] installs a keystroke interceptor, which GPUI
+/// runs before key bindings and before any element's key listeners, so a webview inside the
+/// window never sees them.
 pub fn init(cx: &mut gpui::App) {
     text_input::bind_keys(cx);
 }

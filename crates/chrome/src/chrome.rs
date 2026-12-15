@@ -31,8 +31,8 @@ pub struct Chrome {
     fade: Fade,
     toast: Option<(String, u64)>,
     toast_generation: u64,
-    /// The next space switch came from the keyboard: show it without the cross-fade.
-    instant_switch: bool,
+    /// Space a keyboard switch (Ctrl+1..9) is heading to: shown without the cross-fade.
+    instant_switch: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -66,6 +66,24 @@ impl Chrome {
         let subscription = cx.subscribe(&input, |this: &mut Self, _, _: &Changed, cx| {
             this.refresh_suggestions(cx);
         });
+        // Reserved shortcuts go through a keystroke interceptor: GPUI runs interceptors before
+        // key bindings and before any element's key listeners, so nothing inside the window
+        // (a webview included) can see or swallow them.
+        let this = cx.entity().downgrade();
+        let own_window = window.window_handle();
+        let interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != own_window {
+                return;
+            }
+            let handled = this
+                .update(cx, |chrome, cx| {
+                    chrome.on_reserved_key(&event.keystroke, window, cx)
+                })
+                .unwrap_or(false);
+            if handled {
+                cx.stop_propagation();
+            }
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let ground = theme.ground(&active_space(&state).color);
@@ -85,8 +103,8 @@ impl Chrome {
             },
             toast: None,
             toast_generation: 0,
-            instant_switch: false,
-            _subscriptions: vec![subscription],
+            instant_switch: None,
+            _subscriptions: vec![subscription, interceptor],
         }
     }
 
@@ -100,7 +118,7 @@ impl Chrome {
         let new_color = active_space(&state).color.clone();
         if old_color != new_color || self.state.active_space_id != state.active_space_id {
             let to = self.theme.ground(&new_color);
-            let from = if self.instant_switch {
+            let from = if self.instant_switch.as_deref() == Some(state.active_space_id.as_str()) {
                 to
             } else {
                 self.current_ground()
@@ -114,7 +132,9 @@ impl Chrome {
             let colors = input_colors(&self.theme, &new_color);
             self.input.update(cx, |input, _| input.colors = colors);
         }
-        self.instant_switch = false;
+        if self.state.active_space_id != state.active_space_id {
+            self.instant_switch = None;
+        }
         self.state = state;
         let live: std::collections::HashSet<String> = self
             .state
@@ -241,54 +261,58 @@ impl Chrome {
             .clone()
     }
 
-    /// Reserved shortcuts: handled before anything inside the window (a page included).
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let k = &event.keystroke;
+    /// Reserved shortcuts (contract, Trust: "the chrome sees input first"), called from the
+    /// keystroke interceptor installed in [`Chrome::new`]. Returns whether the key was used.
+    fn on_reserved_key(
+        &mut self,
+        k: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let m = &k.modifiers;
         let cmd = m.secondary(cx) && !m.alt && !m.shift;
         let key = k.key.as_str();
-        let handled = match (cmd, key) {
-            (true, "l") => {
-                self.open_command_bar(BarMode::Navigate, window, cx);
-                true
-            }
-            (true, "t") => {
-                self.open_command_bar(BarMode::NewTab, window, cx);
-                true
-            }
+        match (cmd, key) {
+            (true, "l") => self.open_command_bar(BarMode::Navigate, window, cx),
+            (true, "t") => self.open_command_bar(BarMode::NewTab, window, cx),
             (true, "w") => {
+                self.close_command_bar(window, cx);
                 if let Some(tab) = active_tab(&self.state) {
                     let tab_id = tab.id.clone();
                     self.send(Command::CloseTab { tab_id }, cx);
                 }
-                true
             }
             (true, "s") => {
                 let compact = !self.state.compact;
                 self.send(Command::SetCompact { compact }, cx);
-                true
             }
             (true, d) if d.len() == 1 && ('1'..='9').contains(&d.chars().next().unwrap_or('0')) => {
                 let index = d.parse::<usize>().unwrap_or(1) - 1;
                 if let Some(space) = self.state.spaces.get(index) {
                     let space_id = space.id.clone();
-                    self.instant_switch = space_id != self.state.active_space_id;
+                    if space_id != self.state.active_space_id {
+                        self.instant_switch = Some(space_id.clone());
+                    }
                     self.send(Command::ActivateSpace { space_id }, cx);
                 }
-                true
             }
-            (false, _) if self.bar.is_some() => self.on_bar_key(key, m.shift, window, cx),
-            (false, "tab") if !m.control && !m.alt => {
-                if m.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-                true
+            (false, _) if self.bar.is_some() && !m.control && !m.alt => {
+                return self.on_bar_key(key, m.shift, window, cx);
             }
-            _ => false,
-        };
-        if handled {
+            _ => return false,
+        }
+        true
+    }
+
+    /// Focus traversal (bubble phase, so a focused page gets Tab first once webviews exist).
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &event.keystroke.modifiers;
+        if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform {
+            if m.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
             cx.stop_propagation();
         }
     }
@@ -516,6 +540,7 @@ impl Chrome {
             .group(group.clone())
             .track_focus(&handle)
             .role(Role::Tab)
+            .aria_selected(active)
             .aria_label(title.clone())
             .h(px(row_height))
             .w_full()
@@ -614,6 +639,7 @@ impl Chrome {
                     .id(ElementId::Name(format!("pinned-{}", tab.id).into()))
                     .track_focus(&handle)
                     .role(Role::Tab)
+                    .aria_selected(active)
                     .aria_label(label)
                     .w(px(tile_w))
                     .h(px(t.size.pinned_tile_height))
@@ -767,6 +793,7 @@ impl Chrome {
                     .id(ElementId::Name(format!("space-{}", s.id).into()))
                     .track_focus(&handle)
                     .role(Role::Tab)
+                    .aria_selected(active)
                     .aria_label(label)
                     .size(px(t.size.icon_button))
                     .flex()
@@ -809,6 +836,10 @@ impl Chrome {
 
         div()
             .id("sidebar")
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.close_command_bar(window, cx)),
+            )
             .w(px(t.size.sidebar_width))
             .h_full()
             .flex_none()
@@ -977,6 +1008,7 @@ impl Chrome {
                 div()
                     .id(("suggestion", i))
                     .role(Role::ListBoxOption)
+                    .aria_selected(selected)
                     .aria_label(s.label.clone())
                     .h(px(t.size.row_height + 4.0))
                     .px(px(10.))
@@ -1058,7 +1090,13 @@ impl Chrome {
                                     .flex_none()
                                     .text_color(look.ink_3),
                             )
-                            .child(self.input.clone()),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(self.input.clone()),
+                            ),
                     )
                     .when(has_rows, |d| {
                         d.child(div().h(px(1.)).bg(look.line)).child(list)
@@ -1085,11 +1123,52 @@ impl Render for Chrome {
             .font_family(t.font.family.clone())
             .text_size(px(t.font.row))
             .text_color(t.color.ink_2)
-            .capture_key_down(cx.listener(Self::on_key_down))
+            .on_key_down(cx.listener(Self::on_key_down))
             .when(!self.state.compact, |d| d.child(self.sidebar(cx)))
             .child(self.card(cx));
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
             el.bg(Hsla::from(mix(from.into(), to.into(), delta)))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_long_address_scrolls_inside_the_bar(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = State::default();
+        let url = format!("https://example.com/{}", "a".repeat(300));
+        state
+            .apply(Command::NewTab {
+                input: Some(url.clone()),
+            })
+            .unwrap();
+        let (chrome, cx) =
+            cx.add_window_view(|window, cx| Chrome::new(state, Theme::default(), window, cx));
+        cx.simulate_keystrokes("ctrl-l");
+        cx.run_until_parked();
+        let input = chrome.read_with(cx, |chrome, _| chrome.input.clone());
+        let bar_width = px(Theme::default().size.command_bar_width);
+        input.read_with(cx, |input, _| {
+            assert_eq!(input.text(), url);
+            let bounds = input.last_bounds.expect("input painted");
+            let line = input.last_layout.as_ref().expect("input painted");
+            assert!(bounds.size.width < bar_width, "input box {bounds:?}");
+            assert!(line.width > bounds.size.width, "line fits: {}", line.width);
+            // The caret (end of the text) is inside the box.
+            let caret = line.x_for_index(input.text().len()) - input.scroll_x;
+            assert!(input.scroll_x > px(0.));
+            assert!(
+                caret >= px(0.) && caret <= bounds.size.width,
+                "caret at {caret}"
+            );
+        });
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+        input.read_with(cx, |input, _| assert_eq!(input.scroll_x, px(0.)));
     }
 }
