@@ -166,7 +166,8 @@ pub fn suggestions(
     {
         for tab in space.pinned.iter().chain(&space.tabs) {
             let matches = tab.id != current
-                && (tab.title.to_lowercase().contains(rest) || tab.url.to_lowercase().contains(rest));
+                && (tab.title.to_lowercase().contains(rest)
+                    || tab.url.to_lowercase().contains(rest));
             if matches {
                 let title = plain(
                     if tab.title.is_empty() {
@@ -395,16 +396,32 @@ mod tests {
                 .count();
             assert_eq!(n, 1, "{query}: {s:?}");
         }
-        let s = suggestions("split example", BarMode::Navigate, &state, &palette(), 200, 8);
-        assert!(s.iter().all(|s| !matches!(s.command, Command::Split { .. })));
+        let s = suggestions(
+            "split example",
+            BarMode::Navigate,
+            &state,
+            &palette(),
+            200,
+            8,
+        );
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.command, Command::Split { .. }))
+        );
         // Other words do not offer splitting.
         let s = suggestions("rust", BarMode::Navigate, &state, &palette(), 200, 8);
-        assert!(s.iter().all(|s| !matches!(s.command, Command::Split { .. })));
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.command, Command::Split { .. }))
+        );
         // Without an active tab there is nothing to split.
         let mut none = state_with_tabs();
         none.spaces[0].active_tab_id = None;
         let s = suggestions("split", BarMode::Navigate, &none, &palette(), 200, 8);
-        assert!(s.iter().all(|s| !matches!(s.command, Command::Split { .. })));
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.command, Command::Split { .. }))
+        );
     }
 
     #[test]
