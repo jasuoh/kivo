@@ -56,6 +56,8 @@ command_bar_width = 560.0
 command_bar_top = 0.18
 command_bar_rows = 8
 focus_ring = 2.0
+# Compact mode: the strip at the window's left edge that slides the sidebar in.
+compact_edge = 8.0
 title_max_chars = 200
 
 [radius]
@@ -70,3 +72,5 @@ space_fade_ms = 200
 # One turn of the loading spinner.
 spinner_ms = 700
 toast_ms = 4000
+# Compact mode: the sidebar overlay slides in and out (pointer only; ease-out quint).
+sidebar_slide_ms = 180
