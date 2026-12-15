@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use browser_chrome::{Chrome, Theme, in_memory};
 use browser_model::{Command, State};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 struct Harness<'a> {
     chrome: Entity<Chrome>,
@@ -142,6 +142,21 @@ async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
         assert_eq!(state.active_space_id, state.spaces[1].id);
     }
     h.cx.simulate_keystrokes("ctrl-1");
+    let second = h.state.borrow().spaces[1].id.clone();
+    assert_eq!(
+        h.user_commands(),
+        [
+            Command::NewSpace {
+                name: "Space 2".into(),
+                color: Theme::default().color.space_palette[1].clone(),
+                icon: browser_model::Icon::Work,
+            },
+            Command::ActivateSpace {
+                space_id: first.clone()
+            },
+        ]
+    );
+    assert_ne!(second, first);
     assert_eq!(h.state.borrow().active_space_id, first);
     let shown = h
         .chrome
@@ -168,5 +183,65 @@ async fn escape_closes_the_bar_without_a_command(cx: &mut TestAppContext) {
     h.cx.simulate_input("half typed");
     h.cx.simulate_keystrokes("escape");
     assert!(!h.bar_open());
+    assert_eq!(h.user_commands(), []);
+}
+
+#[gpui::test]
+async fn ctrl_s_toggles_compact_mode(cx: &mut TestAppContext) {
+    let h = open(State::default(), cx).await;
+    h.cx.simulate_keystrokes("ctrl-s");
+    assert_eq!(h.user_commands(), [Command::SetCompact { compact: true }]);
+    assert!(h.state.borrow().compact);
+}
+
+#[gpui::test]
+async fn ctrl_digit_beyond_the_spaces_does_nothing(cx: &mut TestAppContext) {
+    let h = open(State::default(), cx).await;
+    h.cx.simulate_keystrokes("ctrl-2 ctrl-9");
+    assert_eq!(h.user_commands(), []);
+}
+
+#[gpui::test]
+async fn ctrl_w_while_the_bar_is_open_closes_tab_and_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let active = h.state.borrow().spaces[0].active_tab_id.clone().unwrap();
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert!(!h.bar_open());
+    assert_eq!(h.user_commands(), [Command::CloseTab { tab_id: active }]);
+}
+
+/// The content card's rectangle as reported in `ContentBounds`.
+fn card(h: &Harness<'_>) -> (f32, f32, f32, f32) {
+    let sent = h.sent.borrow();
+    let Some(Command::ContentBounds {
+        x,
+        y,
+        width,
+        height,
+    }) = sent
+        .iter()
+        .rev()
+        .find(|c| matches!(c, Command::ContentBounds { .. }))
+    else {
+        panic!("no ContentBounds");
+    };
+    (*x as f32, *y as f32, *width as f32, *height as f32)
+}
+
+#[gpui::test]
+async fn clicking_outside_the_bar_closes_it(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    let (x, y, width, height) = card(&h);
+    // Below the bar, inside the card.
+    let below_bar = point(px(x + width / 2.0), px(y + height - 20.0));
+    // In the sidebar.
+    let sidebar = point(px(x / 2.0), px(y + height / 2.0));
+    for position in [below_bar, sidebar] {
+        h.cx.simulate_keystrokes("ctrl-t");
+        assert!(h.bar_open());
+        h.cx.simulate_click(position, Modifiers::none());
+        assert!(!h.bar_open(), "click at {position:?} left the bar open");
+    }
     assert_eq!(h.user_commands(), []);
 }
