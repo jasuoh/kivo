@@ -1,0 +1,11 @@
+[package]
+name = "spike-iced"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway spike for issue #25 (not a workspace member).
+[dependencies]
+cef-osr = { path = "../cef-osr" }
+iced = { version = "0.14", features = ["image", "tokio"] }
+tokio = { version = "1", features = ["sync"] }

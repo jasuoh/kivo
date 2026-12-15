@@ -1,0 +1,14 @@
+[package]
+name = "spike-gpui"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway spike for issue #25 (not a workspace member).
+[dependencies]
+cef-osr = { path = "../cef-osr" }
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["x11"] }  # without a backend feature GPUI silently runs headless
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+env_logger = "0.11"
