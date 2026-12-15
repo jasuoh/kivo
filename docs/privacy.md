@@ -20,7 +20,7 @@ the URLs compiled into `libcef.so`:
 | `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/`) | `--disable-component-update`, `browser.enable_spellchecking` |
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
-| `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`aim_eligibility_service.cc`; #49) | `AimServerRequestOnStartupEnabled` |
+| `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`components/omnibox/browser/aim_eligibility_service.cc`, likely: the path is compiled into `libcef.so`, the source file was not checked; #49) | `AimServerRequestOnStartupEnabled` |
 | `clients2.google.com` | network time query `/time/1/current` at startup (`network_time_tracker.cc`; #49) | `NetworkTimeServiceQuerying` |
 
 ## Switches
