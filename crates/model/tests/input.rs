@@ -190,6 +190,10 @@ fn output_is_always_http_https_or_about_blank() {
         "https://@",
         "x\njavascript:alert(1)",
         "JaVaScRiPt:alert(1)",
+        "HTTP:javascript:alert(1)",
+        "https:evil.org",
+        "https:\\\\evil.org",
+        "x.org\\@evil.org",
     ];
     for input in inputs {
         let out = resolve_input(input);
@@ -310,6 +314,36 @@ fn backslash_ends_the_host_like_in_chromium() {
     assert_eq!(
         resolve_input("https://x.org\\@evil.org"),
         "https://x.org/@evil.org"
+    );
+}
+
+#[test]
+fn http_scheme_without_two_slashes_or_with_empty_authority_becomes_a_search() {
+    assert_eq!(resolve_input("https:evil.org"), search("https%3Aevil.org"));
+    assert_eq!(
+        resolve_input("https:/evil.org"),
+        search("https%3A%2Fevil.org")
+    );
+    assert_eq!(
+        resolve_input("http:\\\\evil.org"),
+        search("http%3A%5C%5Cevil.org")
+    );
+    assert_eq!(resolve_input("https:///x"), search("https%3A%2F%2F%2Fx"));
+    assert_eq!(
+        resolve_input("https://\\x.org"),
+        search("https%3A%2F%2F%5Cx.org")
+    );
+    assert_eq!(
+        resolve_input("HTTP:javascript:alert(1)"),
+        search("HTTP%3Ajavascript%3Aalert%281%29")
+    );
+}
+
+#[test]
+fn bare_host_with_backslash_becomes_a_search() {
+    assert_eq!(
+        resolve_input("x.org\\@evil.org"),
+        search("x.org%5C%40evil.org")
     );
 }
 

@@ -9,9 +9,10 @@ pub const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 /// contract). URLs are parsed with the WHATWG URL Standard (the rules Chromium uses) and stored
 /// serialized, so the host the model sees is the host Chromium loads:
 /// - empty input → `about:blank`; `about:blank` stays;
-/// - an `http(s)://` URL that parses with a host and has no whitespace, control or spoofing
-///   characters (bidi controls, zero-width characters) is kept in serialized form (scheme and
-///   host lowercased, IDN hosts in punycode, default port dropped, `/` path added);
+/// - an `http(s)://` URL with a non-empty authority that parses with a host and has no
+///   whitespace, control or spoofing characters (bidi controls, zero-width characters) is kept in
+///   serialized form (scheme and host lowercased, IDN hosts in punycode, default port dropped, an
+///   empty path serialized as `/`, non-ASCII path, query and fragment percent-encoded);
 /// - a bare host such as `example.org/path` or `münchen.de` gets `https://` (`localhost`, IPv4
 ///   and bracketed IPv6 such as `[::1]:8080` get `http://`); a port above 65535 makes it a search;
 /// - anything else, including every other scheme, becomes a search with [`DEFAULT_SEARCH_URL`].
@@ -20,41 +21,46 @@ pub fn resolve_input(input: &str) -> String {
     if input.is_empty() || input.eq_ignore_ascii_case("about:blank") {
         return "about:blank".to_owned();
     }
-    if !has_unsafe_chars(input) {
-        for scheme in ["https", "http"] {
-            let prefix_len = scheme.len() + 3;
-            if input.len() > prefix_len
-                && input.is_char_boundary(prefix_len)
-                && input[..prefix_len].eq_ignore_ascii_case(&format!("{scheme}://"))
-            {
-                // `https:///x` is a typo, not the host `x`.
-                let empty_authority = input[prefix_len..].starts_with(['/', '\\']);
-                return (!empty_authority)
-                    .then(|| parse_http(input))
-                    .flatten()
-                    .unwrap_or_else(|| search_url(input));
-            }
-        }
-        if let Some(scheme) = bare_host_scheme(input)
-            && let Some(url) = parse_http(&format!("{scheme}://{input}"))
-        {
-            return url;
-        }
+    if has_http_prefix(input) {
+        return explicit_http(input).unwrap_or_else(|| search_url(input));
+    }
+    if !has_unsafe_chars(input)
+        && let Some(scheme) = bare_host_scheme(input)
+        && let Some(url) = parse_http(&format!("{scheme}://{input}"))
+    {
+        return url;
     }
     search_url(input)
 }
 
 /// A URL that did not come from [`resolve_input`] (a restored session) in serialized form, if it
-/// may be loaded: `about:blank`, or `http(s)` with a host and no whitespace, control or spoofing
-/// characters.
+/// may be loaded: `about:blank`, or an `http(s)://` URL that [`resolve_input`] would keep.
 pub(crate) fn loadable_url(url: &str) -> Option<String> {
     if url == "about:blank" {
         return Some(url.to_owned());
     }
-    if has_unsafe_chars(url) {
+    explicit_http(url)
+}
+
+/// Whether `s` starts with `http://` or `https://` (ASCII case-insensitive).
+fn has_http_prefix(s: &str) -> bool {
+    ["http://", "https://"].iter().any(|p| {
+        s.get(..p.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(p))
+    })
+}
+
+/// The serialized URL if `s` is an `http(s)://` URL with a non-empty authority (`https:///x` is
+/// a typo, not the host `x`), a host, and no whitespace, control or spoofing characters.
+fn explicit_http(s: &str) -> Option<String> {
+    if !has_http_prefix(s) || has_unsafe_chars(s) {
         return None;
     }
-    parse_http(url)
+    let rest = &s[s.find("//")? + 2..];
+    if rest.is_empty() || rest.starts_with(['/', '\\']) {
+        return None;
+    }
+    parse_http(s)
 }
 
 /// The serialized URL if `s` parses (WHATWG) as an `http(s)` URL with a non-empty host.
