@@ -821,6 +821,7 @@ dependencies = [
  "browser-chrome",
  "browser-hardening",
  "browser-model",
+ "browser-shield",
  "cef",
  "futures",
  "gpui",

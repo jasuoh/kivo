@@ -5,7 +5,7 @@
 //! Page data (URL, title, favicon, tooltip, status, dialogs, popups) only leaves through
 //! [`Event`]s, cleaned by [`crate::policy`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cef::*;
@@ -14,6 +14,8 @@ use gpui::CursorStyle;
 
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::OPEN_BROWSERS;
+use crate::shield;
+use browser_shield::Decision;
 
 /// What a webview reports to its owner. Everything here is untrusted page data, already
 /// cleaned: text is plain and capped, URLs passed the page-URL rule.
@@ -47,6 +49,8 @@ pub enum Event {
     /// `alert`, `confirm`, `prompt` or `beforeunload`: draw it tab-modal with the origin.
     /// Dropping every clone without answering cancels it.
     Dialog(JsDialog),
+    /// Requests the shield blocked on the current page so far; 0 when a new page starts.
+    BlockedCount(u32),
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
     Closed,
 }
@@ -84,6 +88,8 @@ pub(crate) struct Shared {
     rx: Mutex<Option<UnboundedReceiver<Msg>>>,
     focused: AtomicBool,
     fullscreen: AtomicBool,
+    /// Requests the shield blocked on the current page.
+    blocked: AtomicU32,
     /// [`Page::close`] was called; a browser CEF creates afterwards is closed right away.
     close_requested: AtomicBool,
     /// For a popup until CEF created it: the opener's channel and the popup URL.
@@ -121,6 +127,7 @@ impl Page {
             rx: Mutex::new(Some(rx)),
             focused: AtomicBool::new(false),
             fullscreen: AtomicBool::new(false),
+            blocked: AtomicU32::new(0),
             close_requested: AtomicBool::new(false),
             opener: Mutex::new(None),
         })
@@ -203,15 +210,17 @@ impl Page {
 
     /// Opens the full Chromium DevTools for this page in their own top-level window. CEF 158
     /// always builds DevTools as a Chrome-style browser, so the window is Chrome-style; every
-    /// other browser of ours is Alloy (decision 0001). DevTools get CEF's default client, so the
-    /// page rules below never apply to the `devtools:` UI itself.
+    /// other browser of ours is Alloy (decision 0001). The DevTools client opens nothing itself:
+    /// popups and links opened from the DevTools UI are refused (Trust: pages and tools never
+    /// open windows without the chrome).
     pub fn open_dev_tools(&self) {
         if let Some(host) = self.host() {
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::CHROME,
                 ..Default::default()
             };
-            host.show_dev_tools(Some(&window_info), None, None, None);
+            let mut client = DevToolsClient::new();
+            host.show_dev_tools(Some(&window_info), Some(&mut client), None, None);
         }
     }
 
@@ -828,6 +837,22 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            // The shield's cosmetic CSS for the new document.
+            let Some(frame) = frame.filter(|f| f.is_main() == 1) else {
+                return;
+            };
+            let url = CefString::from(&frame.url()).to_string();
+            if let Some(script) = shield::cosmetic_script(&url) {
+                frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -889,12 +914,12 @@ wrap_request_handler! {
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _request: Option<&mut Request>,
-            is_navigation: i32,
+            _is_navigation: i32,
             _is_download: i32,
-            _request_initiator: Option<&CefString>,
+            request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            (is_navigation == 1).then(NoExternalProtocols::new)
+            Some(PageResources::new(self.shared.clone(), text(request_initiator)))
         }
 
         fn auth_credentials(
@@ -955,18 +980,44 @@ wrap_request_handler! {
 }
 
 wrap_resource_request_handler! {
-    struct NoExternalProtocols;
+    struct PageResources {
+        shared: Arc<Shared>,
+        // Origin of the page that makes the request; empty for a navigation from the chrome.
+        initiator: String,
+    }
 
     impl ResourceRequestHandler {
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _request: Option<&mut Request>,
+            request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            // cef-rs's default for this method is 0, which is `RV_CANCEL`: say continue.
-            ReturnValue::CONTINUE
+            // Runs on CEF's IO thread for every request of the page: the shield decides.
+            let Some(request) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let kind = request.resource_type();
+            let url = CefString::from(&request.url()).to_string();
+            let shared = &self.shared;
+            if kind == ResourceType::MAIN_FRAME {
+                shared.blocked.store(0, Ordering::SeqCst);
+                shared.send(Event::BlockedCount(0));
+            }
+            let source = if kind == ResourceType::MAIN_FRAME { "" } else { &self.initiator };
+            match shield::check(&url, source, kind) {
+                Decision::Allow => ReturnValue::CONTINUE,
+                Decision::Redirect(clean) => {
+                    request.set_url(Some(&CefString::from(clean.as_str())));
+                    ReturnValue::CONTINUE
+                }
+                Decision::Block => {
+                    let count = shared.blocked.fetch_add(1, Ordering::SeqCst) + 1;
+                    shared.send(Event::BlockedCount(count));
+                    ReturnValue::CANCEL
+                }
+            }
         }
 
         fn on_protocol_execution(
@@ -1303,5 +1354,65 @@ mod tests {
         popup.close();
         assert!(closed(&page));
         assert!(popup.adopt().is_none());
+    }
+}
+
+// ---------------------------------------------------------------- DevTools
+
+wrap_client! {
+    // The client of the DevTools window: it opens nothing itself.
+    struct DevToolsClient;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(NoPopups::new())
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(NoNewTabs::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct NoPopups;
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            eprintln!("webview: DevTools popup refused: {}", text(target_url));
+            1
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct NoNewTabs;
+
+    impl RequestHandler {
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: i32,
+        ) -> i32 {
+            eprintln!("webview: DevTools link refused: {}", text(target_url));
+            1
+        }
     }
 }
