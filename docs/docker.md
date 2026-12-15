@@ -41,7 +41,9 @@ Everything big lives in `BROWSER_CACHE` (default `~/.cache/browser-dev`), bind-m
 of `Dockerfile` and `rust-toolchain.toml`, so a toolchain bump builds a new image on the next
 `make` run; remove old ones with `docker image prune` (or `podman image prune`).
 
-If your home directory has a small quota, put the cache on a bigger disk and pass it every time:
+If your home directory has a small quota, put the cache on a bigger disk and pass it every time
+(`BROWSER_CACHE` must be an absolute path: with a relative one the engine would create a named
+volume instead of mounting the directory, so `make` refuses it):
 
 ```bash
 make test BROWSER_CACHE=/goinfre/$USER/browser
@@ -54,8 +56,9 @@ move with `graphroot` in `~/.config/containers/storage.conf`.
 `make clean` deletes only what the Makefile created in `BROWSER_CACHE` (`home/`, `smoke-home/`,
 `cargo/`, `cef/`, `target/`) and the marker file `.browser-dev-cache`, then the directory itself if it
 is empty. Without the marker it refuses, and the Makefile writes the marker only into a new or
-empty directory (a non-empty one without it is refused), so a mistyped `BROWSER_CACHE` cannot
-delete other files.
+empty directory (a non-empty or unreadable one without it is refused), so a mistyped `BROWSER_CACHE`
+cannot delete other files. CI checks these rules with `ENGINE=true`, which needs no image:
+`make prepare ENGINE=true BROWSER_CACHE=/tmp/x` and `make clean ENGINE=true BROWSER_CACHE=/tmp/x`.
 
 ## Who owns the files
 
@@ -80,7 +83,9 @@ what lets it clear a stale lock after a killed run). On a Wayland desktop the wi
 KDE start on their own.
 
 The browser runs with `--no-sandbox`: Chromium's sandbox needs user namespaces or a setuid helper,
-which an unprivileged container does not get. Use the container for development only.
+which an unprivileged container does not get. It also shares the host IPC namespace (`--ipc=host`)
+and mounts your checkout read-write, so a compromised renderer could reach both. Use the container
+for development only and do not browse untrusted sites with `make run`.
 
 ## Troubleshooting
 
