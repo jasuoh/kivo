@@ -1,0 +1,1307 @@
+//! One windowless CEF browser and every CEF handler it needs. Handlers run on CEF's threads;
+//! they talk to GPUI only through the `Msg` channel and the latest frame behind a mutex.
+//!
+//! Trust (`docs/contracts/bridge.md`): every handler the contract names is set explicitly here.
+//! Page data (URL, title, favicon, tooltip, status, dialogs, popups) only leaves through
+//! [`Event`]s, cleaned by [`crate::policy`].
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use cef::*;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use gpui::CursorStyle;
+
+use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
+use crate::runtime::OPEN_BROWSERS;
+
+/// What a webview reports to its owner. Everything here is untrusted page data, already
+/// cleaned: text is plain and capped, URLs passed the page-URL rule.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// The main frame committed a new URL (the only address the chrome may show).
+    AddressChanged(String),
+    TitleChanged(String),
+    /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]).
+    FaviconChanged(Vec<u8>),
+    LoadingChanged {
+        loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    /// The page opened a window after a user gesture. `popup` holds the popup's own CEF browser
+    /// (so `window.opener` keeps working): adopt it and show it as a tab, never in a native
+    /// window, or close it. Unadopted, it is closed when the last clone is dropped.
+    Popup {
+        popup: Popup,
+        url: String,
+    },
+    /// A link the user asked to open elsewhere (middle click, Ctrl+click); no opener.
+    OpenInNewTab(String),
+    /// Tooltip text; empty hides it.
+    Tooltip(String),
+    /// Status text (link target on hover); empty hides it.
+    StatusMessage(String),
+    /// The page entered or left fullscreen; the chrome shows a notice while it is on.
+    FullscreenChanged(bool),
+    /// `alert`, `confirm`, `prompt` or `beforeunload`: draw it tab-modal with the origin.
+    /// Dropping every clone without answering cancels it.
+    Dialog(JsDialog),
+    /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
+    Closed,
+}
+
+/// Internal messages from CEF threads to the GPUI side.
+pub(crate) enum Msg {
+    Frame,
+    Cursor(CursorStyle),
+    Event(Event),
+}
+
+/// The latest composed frame in BGRA, device pixels.
+pub(crate) struct PaintedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Layers {
+    view: Option<(i32, i32, Vec<u8>)>,
+    /// `<select>` and other widgets CEF draws outside the page: rectangle in view pixels.
+    popup_rect: Option<Rect>,
+    popup: Option<(i32, i32, Vec<u8>)>,
+}
+
+pub(crate) struct Shared {
+    browser: Mutex<Option<Browser>>,
+    /// View size in logical pixels and the device scale factor.
+    size: Mutex<(i32, i32, f32)>,
+    layers: Mutex<Layers>,
+    frame: Mutex<Option<PaintedFrame>>,
+    frame_pending: AtomicBool,
+    tx: UnboundedSender<Msg>,
+    rx: Mutex<Option<UnboundedReceiver<Msg>>>,
+    focused: AtomicBool,
+    fullscreen: AtomicBool,
+    /// [`Page::close`] was called; a browser CEF creates afterwards is closed right away.
+    close_requested: AtomicBool,
+    /// For a popup until CEF created it: the opener's channel and the popup URL.
+    opener: Mutex<Option<(UnboundedSender<Msg>, String)>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn text(s: Option<&CefString>) -> String {
+    s.map(|s| s.to_string()).unwrap_or_default()
+}
+
+/// Handle to one CEF browser. Cheap to clone; every method may be called from any thread.
+#[derive(Clone)]
+pub struct Page(pub(crate) Arc<Shared>);
+
+impl std::fmt::Debug for Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Page({:?})", self.id())
+    }
+}
+
+impl Page {
+    fn new_shared(width: i32, height: i32, scale: f32) -> Arc<Shared> {
+        let (tx, rx) = unbounded();
+        Arc::new(Shared {
+            browser: Mutex::new(None),
+            size: Mutex::new((width.max(1), height.max(1), scale)),
+            layers: Mutex::new(Layers::default()),
+            frame: Mutex::new(None),
+            frame_pending: AtomicBool::new(false),
+            tx,
+            rx: Mutex::new(Some(rx)),
+            focused: AtomicBool::new(false),
+            fullscreen: AtomicBool::new(false),
+            close_requested: AtomicBool::new(false),
+            opener: Mutex::new(None),
+        })
+    }
+
+    /// Creates a windowless browser of `width`x`height` logical pixels loading `url`. A URL
+    /// that is not `http:`, `https:` or `about:blank` loads `about:blank` instead.
+    pub fn create(url: &str, width: i32, height: i32, scale: f32) -> Page {
+        let shared = Self::new_shared(width, height, scale);
+        let url = if policy::top_level_allowed(url) {
+            url
+        } else {
+            "about:blank"
+        };
+        let window_info = WindowInfo {
+            windowless_rendering_enabled: 1,
+            runtime_style: RuntimeStyle::ALLOY,
+            ..Default::default()
+        };
+        let mut client = PageClient::new(shared.clone());
+        let ok = browser_host_create_browser(
+            Some(&window_info),
+            Some(&mut client),
+            Some(&CefString::from(url)),
+            Some(&browser_settings()),
+            None,
+            None,
+        );
+        if ok != 1 {
+            eprintln!("webview: CEF refused to create a browser");
+        }
+        Page(shared)
+    }
+
+    /// CEF's browser id, once the browser exists.
+    pub fn id(&self) -> Option<i32> {
+        self.browser().map(|b| b.identifier())
+    }
+
+    fn browser(&self) -> Option<Browser> {
+        lock(&self.0.browser).clone()
+    }
+
+    fn host(&self) -> Option<BrowserHost> {
+        self.browser().and_then(|b| b.host())
+    }
+
+    /// Loads `url` in the main frame if it is `http:`, `https:` or `about:blank`; returns
+    /// whether it was accepted. Before CEF created the browser nothing is loaded.
+    pub fn load(&self, url: &str) -> bool {
+        if !policy::top_level_allowed(url) {
+            return false;
+        }
+        match self.browser().and_then(|b| b.main_frame()) {
+            Some(frame) => {
+                frame.load_url(Some(&CefString::from(url)));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn go_back(&self) {
+        if let Some(b) = self.browser() {
+            b.go_back();
+        }
+    }
+
+    pub fn go_forward(&self) {
+        if let Some(b) = self.browser() {
+            b.go_forward();
+        }
+    }
+
+    pub fn reload(&self) {
+        if let Some(b) = self.browser() {
+            b.reload();
+        }
+    }
+
+    /// Opens the full Chromium DevTools for this page in their own top-level window. CEF 158
+    /// always builds DevTools as a Chrome-style browser, so the window is Chrome-style; every
+    /// other browser of ours is Alloy (decision 0001). DevTools get CEF's default client, so the
+    /// page rules below never apply to the `devtools:` UI itself.
+    pub fn open_dev_tools(&self) {
+        if let Some(host) = self.host() {
+            let window_info = WindowInfo {
+                runtime_style: RuntimeStyle::CHROME,
+                ..Default::default()
+            };
+            host.show_dev_tools(Some(&window_info), None, None, None);
+        }
+    }
+
+    /// Destroys the browser without running `beforeunload` (a page cannot keep its tab open).
+    /// [`Event::Closed`] follows.
+    pub fn close(&self) {
+        self.0.close_requested.store(true, Ordering::SeqCst);
+        if let Some(host) = self.host() {
+            host.close_browser(1);
+        }
+    }
+
+    pub(crate) fn take_receiver(&self) -> Option<UnboundedReceiver<Msg>> {
+        lock(&self.0.rx).take()
+    }
+
+    pub(crate) fn take_frame(&self) -> Option<PaintedFrame> {
+        self.0.frame_pending.store(false, Ordering::SeqCst);
+        lock(&self.0.frame).take()
+    }
+
+    /// Tells CEF the view's size in logical pixels and the device scale factor.
+    pub(crate) fn resize(&self, width: i32, height: i32, scale: f32) {
+        let new = (width.max(1), height.max(1), scale);
+        let old = std::mem::replace(&mut *lock(&self.0.size), new);
+        if old != new
+            && let Some(host) = self.host()
+        {
+            if old.2 != new.2 {
+                host.notify_screen_info_changed();
+            }
+            host.was_resized();
+        }
+    }
+
+    pub(crate) fn set_focus(&self, focused: bool) {
+        self.0.focused.store(focused, Ordering::SeqCst);
+        if let Some(host) = self.host() {
+            host.set_focus(focused.into());
+        }
+    }
+
+    pub(crate) fn is_fullscreen(&self) -> bool {
+        self.0.fullscreen.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn exit_fullscreen(&self) {
+        if let Some(host) = self.host() {
+            host.exit_fullscreen(1);
+        }
+    }
+
+    pub(crate) fn mouse_move(&self, x: i32, y: i32, modifiers: u32, leave: bool) {
+        if let Some(host) = self.host() {
+            host.send_mouse_move_event(Some(&MouseEvent { x, y, modifiers }), leave.into());
+        }
+    }
+
+    pub(crate) fn mouse_click(
+        &self,
+        x: i32,
+        y: i32,
+        button: MouseButtonType,
+        up: bool,
+        clicks: i32,
+        modifiers: u32,
+    ) {
+        if let Some(host) = self.host() {
+            host.send_mouse_click_event(
+                Some(&MouseEvent { x, y, modifiers }),
+                button,
+                up.into(),
+                clicks,
+            );
+        }
+    }
+
+    pub(crate) fn wheel(&self, x: i32, y: i32, dx: i32, dy: i32, modifiers: u32) {
+        if let Some(host) = self.host() {
+            host.send_mouse_wheel_event(Some(&MouseEvent { x, y, modifiers }), dx, dy);
+        }
+    }
+
+    /// A key down or up with a Windows virtual-key code.
+    pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
+        self.send_key(KeyEvent {
+            type_: if down {
+                KeyEventType::RAWKEYDOWN
+            } else {
+                KeyEventType::KEYUP
+            },
+            modifiers,
+            windows_key_code,
+            ..Default::default()
+        });
+    }
+
+    /// Typed text: one `CHAR` event per UTF-16 unit.
+    pub(crate) fn chars(&self, text: &str, modifiers: u32) {
+        for unit in text.encode_utf16() {
+            self.send_key(KeyEvent {
+                type_: KeyEventType::CHAR,
+                modifiers,
+                windows_key_code: i32::from(unit),
+                character: unit,
+                unmodified_character: unit,
+                ..Default::default()
+            });
+        }
+    }
+
+    fn send_key(&self, event: KeyEvent) {
+        if let Some(host) = self.host() {
+            let event = KeyEvent {
+                size: std::mem::size_of::<sys::cef_key_event_t>(),
+                ..event
+            };
+            host.send_key_event(Some(&event));
+        }
+    }
+
+    pub(crate) fn ime_set_composition(&self, text: &str, selection: std::ops::Range<usize>) {
+        if let Some(host) = self.host() {
+            let selection = Range {
+                from: selection.start as u32,
+                to: selection.end as u32,
+            };
+            host.ime_set_composition(Some(&CefString::from(text)), None, None, Some(&selection));
+        }
+    }
+
+    pub(crate) fn ime_commit(&self, text: &str) {
+        if let Some(host) = self.host() {
+            host.ime_commit_text(Some(&CefString::from(text)), None, 0);
+        }
+    }
+
+    pub(crate) fn ime_finish(&self) {
+        if let Some(host) = self.host() {
+            host.ime_finish_composing_text(0);
+        }
+    }
+
+    pub(crate) fn ime_cancel(&self) {
+        if let Some(host) = self.host() {
+            host.ime_cancel_composition();
+        }
+    }
+}
+
+/// A popup page until its owner adopts it. Cheap to clone; when the last clone is dropped and
+/// nobody adopted the page, its browser is closed (fail closed: no invisible popups).
+#[derive(Clone)]
+pub struct Popup(Arc<PopupGuard>);
+
+struct PopupGuard(Mutex<Option<Page>>);
+
+impl Drop for PopupGuard {
+    fn drop(&mut self) {
+        if let Some(page) = lock(&self.0).take() {
+            page.close();
+        }
+    }
+}
+
+impl std::fmt::Debug for Popup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Popup({:?})", lock(&self.0.0).as_ref())
+    }
+}
+
+impl Popup {
+    pub(crate) fn new(page: Page) -> Self {
+        Self(Arc::new(PopupGuard(Mutex::new(Some(page)))))
+    }
+
+    /// Takes the page to show it (e.g. `WebView::from_page`); `None` if already adopted or
+    /// closed.
+    pub fn adopt(&self) -> Option<Page> {
+        lock(&self.0.0).take()
+    }
+
+    /// Closes the popup without showing it.
+    pub fn close(&self) {
+        if let Some(page) = self.adopt() {
+            page.close();
+        }
+    }
+}
+
+fn browser_settings() -> BrowserSettings {
+    BrowserSettings {
+        windowless_frame_rate: 60,
+        ..Default::default()
+    }
+}
+
+impl Shared {
+    fn send(&self, event: Event) {
+        let _ = self.tx.unbounded_send(Msg::Event(event));
+    }
+
+    /// Composes the view and the popup widget (clamped to the view) into the next frame.
+    fn publish(&self) {
+        let layers = lock(&self.layers);
+        let Some((w, h, view)) = &layers.view else {
+            return;
+        };
+        let mut bgra = view.clone();
+        if let (Some(rect), Some((pw, ph, popup))) = (&layers.popup_rect, &layers.popup) {
+            let scale = lock(&self.size).2;
+            let (x0, y0) = (
+                (rect.x as f32 * scale) as i32,
+                (rect.y as f32 * scale) as i32,
+            );
+            for row in 0..*ph {
+                let y = y0 + row;
+                if !(0..*h).contains(&y) {
+                    continue;
+                }
+                let x_start = x0.max(0);
+                let x_end = (x0 + pw).min(*w);
+                if x_start >= x_end {
+                    break;
+                }
+                let src = ((row * pw + (x_start - x0)) * 4) as usize;
+                let dst = ((y * w + x_start) * 4) as usize;
+                let len = ((x_end - x_start) * 4) as usize;
+                bgra[dst..dst + len].copy_from_slice(&popup[src..src + len]);
+            }
+        }
+        *lock(&self.frame) = Some(PaintedFrame {
+            width: *w as u32,
+            height: *h as u32,
+            bgra,
+        });
+        drop(layers);
+        if !self.frame_pending.swap(true, Ordering::SeqCst) {
+            let _ = self.tx.unbounded_send(Msg::Frame);
+        }
+    }
+}
+
+fn cursor_style(kind: CursorType) -> CursorStyle {
+    match kind {
+        CursorType::HAND => CursorStyle::PointingHand,
+        CursorType::IBEAM => CursorStyle::IBeam,
+        CursorType::VERTICALTEXT => CursorStyle::IBeamCursorForVerticalLayout,
+        CursorType::CROSS | CursorType::CELL => CursorStyle::Crosshair,
+        CursorType::EASTRESIZE => CursorStyle::ResizeRight,
+        CursorType::WESTRESIZE => CursorStyle::ResizeLeft,
+        CursorType::EASTWESTRESIZE => CursorStyle::ResizeLeftRight,
+        CursorType::NORTHRESIZE => CursorStyle::ResizeUp,
+        CursorType::SOUTHRESIZE => CursorStyle::ResizeDown,
+        CursorType::NORTHSOUTHRESIZE => CursorStyle::ResizeUpDown,
+        CursorType::NORTHWESTRESIZE
+        | CursorType::SOUTHEASTRESIZE
+        | CursorType::NORTHWESTSOUTHEASTRESIZE => CursorStyle::ResizeUpLeftDownRight,
+        CursorType::NORTHEASTRESIZE
+        | CursorType::SOUTHWESTRESIZE
+        | CursorType::NORTHEASTSOUTHWESTRESIZE => CursorStyle::ResizeUpRightDownLeft,
+        CursorType::COLUMNRESIZE => CursorStyle::ResizeColumn,
+        CursorType::ROWRESIZE => CursorStyle::ResizeRow,
+        CursorType::NOTALLOWED | CursorType::NODROP => CursorStyle::OperationNotAllowed,
+        CursorType::GRAB => CursorStyle::OpenHand,
+        CursorType::GRABBING | CursorType::MOVE => CursorStyle::ClosedHand,
+        CursorType::ALIAS => CursorStyle::DragLink,
+        CursorType::COPY => CursorStyle::DragCopy,
+        // Custom (page-supplied) cursors are never shown: they could fake chrome UI.
+        _ => CursorStyle::Arrow,
+    }
+}
+
+// ---------------------------------------------------------------- client
+
+wrap_client! {
+    pub(crate) struct PageClient {
+        shared: Arc<Shared>,
+    }
+
+    impl Client {
+        fn render_handler(&self) -> Option<RenderHandler> {
+            Some(PageRenderHandler::new(self.shared.clone()))
+        }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(PageLifeSpanHandler::new(self.shared.clone()))
+        }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(PageDisplayHandler::new(self.shared.clone()))
+        }
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(PageLoadHandler::new(self.shared.clone()))
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(PageRequestHandler::new(self.shared.clone()))
+        }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(PageJsDialogHandler::new(self.shared.clone()))
+        }
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(DenyPermissions::new())
+        }
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            Some(NoFileDialogs::new())
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(NoDownloads::new())
+        }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(NoContextMenu::new())
+        }
+        fn drag_handler(&self) -> Option<DragHandler> {
+            Some(NoDropIntoPage::new())
+        }
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(PageFocusHandler::new(self.shared.clone()))
+        }
+
+        fn on_process_message_received(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _source_process: ProcessId,
+            _message: Option<&mut ProcessMessage>,
+        ) -> i32 {
+            // Trust: no JavaScript-to-native bridge. Every renderer message is dropped unread.
+            1
+        }
+    }
+}
+
+// ---------------------------------------------------------------- rendering
+
+wrap_render_handler! {
+    struct PageRenderHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(rect) = rect {
+                let (width, height, _) = *lock(&self.shared.size);
+                *rect = Rect { x: 0, y: 0, width, height };
+            }
+        }
+
+        fn screen_info(
+            &self,
+            _browser: Option<&mut Browser>,
+            screen_info: Option<&mut ScreenInfo>,
+        ) -> i32 {
+            let Some(info) = screen_info else { return 0 };
+            let (width, height, scale) = *lock(&self.shared.size);
+            info.device_scale_factor = scale;
+            info.rect = Rect { x: 0, y: 0, width, height };
+            info.available_rect = info.rect.clone();
+            1
+        }
+
+        fn on_popup_show(&self, _browser: Option<&mut Browser>, show: i32) {
+            if show == 0 {
+                let mut layers = lock(&self.shared.layers);
+                layers.popup = None;
+                layers.popup_rect = None;
+                drop(layers);
+                self.shared.publish();
+            }
+        }
+
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            lock(&self.shared.layers).popup_rect = rect.cloned();
+        }
+
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            buffer: *const u8,
+            width: i32,
+            height: i32,
+        ) {
+            if buffer.is_null() || width <= 0 || height <= 0 {
+                return;
+            }
+            let len = width as usize * height as usize * 4;
+            // SAFETY: cef-rs hands over CEF's raw paint buffer; CEF guarantees it holds
+            // `width * height` BGRA pixels for the duration of this call. Copied right away.
+            #[allow(unsafe_code)]
+            let pixels = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
+            let mut layers = lock(&self.shared.layers);
+            if type_ == PaintElementType::POPUP {
+                layers.popup = Some((width, height, pixels));
+            } else {
+                layers.view = Some((width, height, pixels));
+            }
+            drop(layers);
+            self.shared.publish();
+        }
+
+        fn start_dragging(
+            &self,
+            _browser: Option<&mut Browser>,
+            _drag_data: Option<&mut DragData>,
+            _allowed_ops: DragOperationsMask,
+            _x: i32,
+            _y: i32,
+        ) -> i32 {
+            // Drags out of the page are not supported in M1: abort instead of CEF's default.
+            0
+        }
+    }
+}
+
+// ---------------------------------------------------------------- life span and popups
+
+wrap_life_span_handler! {
+    struct PageLifeSpanHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: i32,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+            _popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut i32>,
+        ) -> i32 {
+            let url = text(target_url);
+            let allowed = policy::popup_allowed(user_gesture == 1, &url);
+            let (Some(window_info), Some(client), true) = (window_info, client, allowed) else {
+                eprintln!("webview: popup blocked: {url}");
+                return 1;
+            };
+            // Keep CEF's popup browser (window.opener keeps working) but render it off-screen:
+            // it never gets a native window.
+            let (width, height, scale) = *lock(&self.shared.size);
+            let popup = Page::new_shared(width, height, scale);
+            *lock(&popup.opener) = Some((self.shared.tx.clone(), url));
+            window_info.windowless_rendering_enabled = 1;
+            window_info.runtime_style = RuntimeStyle::ALLOY;
+            *client = Some(PageClient::new(popup));
+            0
+        }
+
+        fn on_before_dev_tools_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _use_default_window: Option<&mut i32>,
+        ) {
+            // DevTools opened from inside DevTools: CEF's default Chrome-style window.
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser else { return };
+            if let Some(open) = lock(&OPEN_BROWSERS).as_mut() {
+                open.insert(browser.identifier(), browser.clone());
+            }
+            *lock(&self.shared.browser) = Some(browser.clone());
+            if self.shared.close_requested.load(Ordering::SeqCst) {
+                // Closed (or dropped unadopted) before CEF finished creating it.
+                if let Some(host) = browser.host() {
+                    host.close_browser(1);
+                }
+                return;
+            }
+            if let Some(host) = browser.host() {
+                host.was_resized();
+                host.set_focus(self.shared.focused.load(Ordering::SeqCst).into());
+            }
+            if let Some((opener, url)) = lock(&self.shared.opener).take() {
+                let popup = Popup::new(Page(self.shared.clone()));
+                let _ = opener.unbounded_send(Msg::Event(Event::Popup { popup, url }));
+            }
+        }
+
+        fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
+            // Windowless: let CEF destroy the browser; `on_before_close` reports it.
+            0
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            if let (Some(open), Some(browser)) = (lock(&OPEN_BROWSERS).as_mut(), browser) {
+                open.remove(&browser.identifier());
+            }
+            *lock(&self.shared.browser) = None;
+            self.shared.send(Event::Closed);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- display
+
+wrap_display_handler! {
+    struct PageDisplayHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl DisplayHandler {
+        fn on_address_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            url: Option<&CefString>,
+        ) {
+            if frame.is_some_and(|f| f.is_main() == 1) {
+                self.shared.send(Event::AddressChanged(text(url)));
+            }
+        }
+
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            let title = policy::plain_text(&text(title), TITLE_MAX_CHARS);
+            self.shared.send(Event::TitleChanged(title));
+        }
+
+        fn on_favicon_urlchange(
+            &self,
+            browser: Option<&mut Browser>,
+            icon_urls: Option<&mut CefStringList>,
+        ) {
+            let urls: Vec<String> = icon_urls.map(std::mem::take).into_iter().flatten().collect();
+            let Some(url) = urls.into_iter().find(|u| policy::page_url(u).is_some()) else {
+                return;
+            };
+            if let Some(host) = browser.and_then(|b| b.host()) {
+                let mut callback = FaviconCallback::new(self.shared.clone());
+                host.download_image(
+                    Some(&CefString::from(url.as_str())),
+                    1,
+                    FAVICON_MAX_EDGE,
+                    0,
+                    Some(&mut callback),
+                );
+            }
+        }
+
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+            let on = fullscreen == 1;
+            self.shared.fullscreen.store(on, Ordering::SeqCst);
+            self.shared.send(Event::FullscreenChanged(on));
+        }
+
+        fn on_tooltip(&self, _browser: Option<&mut Browser>, text: Option<&mut CefString>) -> i32 {
+            let tooltip = text.map(|t| t.to_string()).unwrap_or_default();
+            self.shared.send(Event::Tooltip(policy::plain_text(&tooltip, TEXT_MAX_CHARS)));
+            // Handled: CEF never shows a native tooltip.
+            1
+        }
+
+        fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
+            let status = policy::plain_text(&text(value), TEXT_MAX_CHARS);
+            self.shared.send(Event::StatusMessage(status));
+        }
+
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: std::os::raw::c_ulong,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> i32 {
+            let _ = self.shared.tx.unbounded_send(Msg::Cursor(cursor_style(type_)));
+            1
+        }
+    }
+}
+
+wrap_download_image_callback! {
+    struct FaviconCallback {
+        shared: Arc<Shared>,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            _http_status_code: i32,
+            image: Option<&mut Image>,
+        ) {
+            let Some(png) = image.and_then(|i| i.as_png(1.0, 1, None, None)) else {
+                return;
+            };
+            let size = png.size();
+            if size == 0 || size > FAVICON_MAX_BYTES {
+                return;
+            }
+            let mut bytes = vec![0u8; size];
+            if png.data(Some(&mut bytes), 0) == size {
+                self.shared.send(Event::FaviconChanged(bytes));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- loading and navigation
+
+wrap_load_handler! {
+    struct PageLoadHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            is_loading: i32,
+            can_go_back: i32,
+            can_go_forward: i32,
+        ) {
+            self.shared.send(Event::LoadingChanged {
+                loading: is_loading == 1,
+                can_go_back: can_go_back == 1,
+                can_go_forward: can_go_forward == 1,
+            });
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct PageRequestHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            let url = request
+                .map(|r| CefString::from(&r.url()).to_string())
+                .unwrap_or_default();
+            let main = frame.map(|f| f.is_main() == 1);
+            let allowed = policy::navigation_allowed(main, &url);
+            if !allowed {
+                eprintln!("webview: navigation cancelled (main frame: {main:?}): {url}");
+            }
+            (!allowed).into()
+        }
+
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            user_gesture: i32,
+        ) -> i32 {
+            if let (1, Some(url)) = (user_gesture, policy::page_url(&text(target_url))) {
+                self.shared.send(Event::OpenInNewTab(url));
+            }
+            // Always handled here: CEF never opens a tab or window itself.
+            1
+        }
+
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            is_navigation: i32,
+            _is_download: i32,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            (is_navigation == 1).then(NoExternalProtocols::new)
+        }
+
+        fn auth_credentials(
+            &self,
+            _browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            _is_proxy: i32,
+            _host: Option<&CefString>,
+            _port: i32,
+            _realm: Option<&CefString>,
+            _scheme: Option<&CefString>,
+            _callback: Option<&mut AuthCallback>,
+        ) -> i32 {
+            // No chrome prompt yet (M1): cancel instead of CEF's default.
+            eprintln!("webview: HTTP auth cancelled for {}", text(origin_url));
+            0
+        }
+
+        fn on_certificate_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cert_error: Errorcode,
+            request_url: Option<&CefString>,
+            _ssl_info: Option<&mut Sslinfo>,
+            _callback: Option<&mut Callback>,
+        ) -> i32 {
+            // Never bypassed: the request fails and Chromium shows its error page.
+            eprintln!("webview: certificate error for {}", text(request_url));
+            0
+        }
+
+        fn on_select_client_certificate(
+            &self,
+            _browser: Option<&mut Browser>,
+            _is_proxy: i32,
+            _host: Option<&CefString>,
+            _port: i32,
+            _certificates: Option<&[Option<X509Certificate>]>,
+            callback: Option<&mut SelectClientCertificateCallback>,
+        ) -> i32 {
+            // Continue without a client certificate; never pick one silently.
+            if let Some(callback) = callback {
+                callback.select(None);
+            }
+            1
+        }
+
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: i32,
+            _error_string: Option<&CefString>,
+        ) {
+            eprintln!("webview: renderer terminated ({status:?}, {error_code})");
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct NoExternalProtocols;
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            // cef-rs's default for this method is 0, which is `RV_CANCEL`: say continue.
+            ReturnValue::CONTINUE
+        }
+
+        fn on_protocol_execution(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            allow_os_execution: Option<&mut i32>,
+        ) {
+            // Trust: external protocols (mailto:, magnet:, ...) never reach the OS in M1.
+            if let Some(allow) = allow_os_execution {
+                *allow = 0;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- prompts
+
+/// The kind of a JavaScript dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogKind {
+    Alert,
+    Confirm,
+    Prompt,
+    /// "Leave site?" (`beforeunload`); `reload` says whether the page is being reloaded.
+    BeforeUnload {
+        reload: bool,
+    },
+}
+
+struct DialogReply(Mutex<Option<JsdialogCallback>>);
+
+impl DialogReply {
+    fn answer(&self, ok: bool, input: &str) {
+        if let Some(callback) = lock(&self.0).take() {
+            callback.cont(ok.into(), Some(&CefString::from(input)));
+        }
+    }
+}
+
+impl Drop for DialogReply {
+    fn drop(&mut self) {
+        self.answer(false, "");
+    }
+}
+
+/// A JavaScript dialog the chrome draws tab-modal. Answer once with [`JsDialog::accept`] or
+/// [`JsDialog::cancel`]; dropping every clone unanswered cancels it.
+#[derive(Clone)]
+pub struct JsDialog {
+    pub kind: DialogKind,
+    /// The page origin, to show with the dialog (empty for `beforeunload`).
+    pub origin: String,
+    pub message: String,
+    pub default_prompt: String,
+    reply: Arc<DialogReply>,
+}
+
+impl std::fmt::Debug for JsDialog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JsDialog")
+            .field("kind", &self.kind)
+            .field("origin", &self.origin)
+            .field("message", &self.message)
+            .finish_non_exhaustive()
+    }
+}
+
+impl JsDialog {
+    /// OK / Leave; `input` is the prompt's answer (ignored for other kinds).
+    pub fn accept(&self, input: &str) {
+        self.reply.answer(true, input);
+    }
+
+    /// Cancel / Stay.
+    pub fn cancel(&self) {
+        self.reply.answer(false, "");
+    }
+}
+
+wrap_jsdialog_handler! {
+    struct PageJsDialogHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            dialog_type: JsdialogType,
+            message_text: Option<&CefString>,
+            default_prompt_text: Option<&CefString>,
+            callback: Option<&mut JsdialogCallback>,
+            _suppress_message: Option<&mut i32>,
+        ) -> i32 {
+            let kind = match dialog_type {
+                JsdialogType::CONFIRM => DialogKind::Confirm,
+                JsdialogType::PROMPT => DialogKind::Prompt,
+                _ => DialogKind::Alert,
+            };
+            let Some(callback) = callback else { return 0 };
+            self.shared.send(Event::Dialog(JsDialog {
+                kind,
+                origin: text(origin_url),
+                message: policy::plain_text(&text(message_text), TEXT_MAX_CHARS),
+                default_prompt: policy::plain_text(&text(default_prompt_text), TEXT_MAX_CHARS),
+                reply: Arc::new(DialogReply(Mutex::new(Some(callback.clone())))),
+            }));
+            1
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_text: Option<&CefString>,
+            is_reload: i32,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> i32 {
+            let Some(callback) = callback else { return 0 };
+            self.shared.send(Event::Dialog(JsDialog {
+                kind: DialogKind::BeforeUnload { reload: is_reload == 1 },
+                origin: String::new(),
+                message: policy::plain_text(&text(message_text), TEXT_MAX_CHARS),
+                default_prompt: String::new(),
+                reply: Arc::new(DialogReply(Mutex::new(Some(callback.clone())))),
+            }));
+            1
+        }
+
+        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {}
+
+        fn on_dialog_closed(&self, _browser: Option<&mut Browser>) {}
+    }
+}
+
+wrap_permission_handler! {
+    struct DenyPermissions;
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            _requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> i32 {
+            // M1: camera, microphone and screen capture denied without a prompt.
+            eprintln!("webview: media access denied for {}", text(requesting_origin));
+            if let Some(callback) = callback {
+                callback.cancel();
+            }
+            1
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            _requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            // M1: every other permission (location, notifications, clipboard, MIDI, ...) denied.
+            eprintln!("webview: permission denied for {}", text(requesting_origin));
+            if let Some(callback) = callback {
+                callback.cont(PermissionRequestResult::DENY);
+            }
+            1
+        }
+
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+        }
+    }
+}
+
+wrap_dialog_handler! {
+    struct NoFileDialogs;
+
+    impl DialogHandler {
+        fn on_file_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _mode: FileDialogMode,
+            _title: Option<&CefString>,
+            _default_file_path: Option<&CefString>,
+            _accept_filters: Option<&mut CefStringList>,
+            _accept_extensions: Option<&mut CefStringList>,
+            _accept_descriptions: Option<&mut CefStringList>,
+            callback: Option<&mut FileDialogCallback>,
+        ) -> i32 {
+            // No chrome-owned file chooser yet (M1): cancel, never CEF's native dialog.
+            if let Some(callback) = callback {
+                callback.cancel();
+            }
+            1
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct NoDownloads;
+
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> i32 {
+            // No download UI yet (M1): refuse, so nothing is saved or opened behind the user.
+            eprintln!("webview: download refused: {}", text(url));
+            0
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _download_item: Option<&mut DownloadItem>,
+            _suggested_name: Option<&CefString>,
+            _callback: Option<&mut BeforeDownloadCallback>,
+        ) -> i32 {
+            // Not reached while `can_download` refuses; 0 cancels for Alloy browsers.
+            0
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    struct NoContextMenu;
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            // The chrome draws context menus (not in M1): CEF shows none.
+            if let Some(model) = model {
+                model.clear();
+            }
+        }
+
+        fn run_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            _model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> i32 {
+            if let Some(callback) = callback {
+                callback.cancel();
+            }
+            1
+        }
+    }
+}
+
+wrap_drag_handler! {
+    struct NoDropIntoPage;
+
+    impl DragHandler {
+        fn on_drag_enter(
+            &self,
+            _browser: Option<&mut Browser>,
+            _drag_data: Option<&mut DragData>,
+            _mask: DragOperationsMask,
+        ) -> i32 {
+            // Nothing is dropped into a page in M1 (chrome-internal data never).
+            1
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct PageFocusHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl FocusHandler {
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> i32 {
+            // Trust: only the chrome gives a page focus; a page's focus() or autofocus never
+            // takes it while the webview is not focused in the chrome.
+            (!self.shared.focused.load(Ordering::SeqCst)).into()
+        }
+
+        fn on_take_focus(&self, _browser: Option<&mut Browser>, _next: i32) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closed(page: &Page) -> bool {
+        page.0.close_requested.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn an_unadopted_popup_is_closed_when_the_last_clone_drops() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let popup = Popup::new(page.clone());
+        let clone = popup.clone();
+        drop(popup);
+        assert!(!closed(&page), "closed while a clone is alive");
+        drop(clone);
+        assert!(closed(&page));
+    }
+
+    #[test]
+    fn an_adopted_popup_stays_open() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let popup = Popup::new(page.clone());
+        let adopted = popup.adopt().expect("first adopt");
+        assert!(popup.adopt().is_none(), "adopted twice");
+        drop(popup);
+        assert!(!closed(&adopted));
+    }
+
+    #[test]
+    fn closing_a_popup_closes_its_page() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let popup = Popup::new(page.clone());
+        popup.close();
+        assert!(closed(&page));
+        assert!(popup.adopt().is_none());
+    }
+}

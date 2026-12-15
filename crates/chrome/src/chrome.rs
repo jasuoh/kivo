@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use browser_model::{Command, Icon, Space, Split, State, Tab};
 use gpui::{
-    Animation, AnimationExt, App, Bounds, BoxShadow, Context, CursorStyle, Div, DragMoveEvent,
-    ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, MouseMoveEvent, Pixels, Role, SharedString, Stateful, Subscription,
+    Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
+    DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Role, SharedString, Stateful, Subscription,
     Transformation, Window, canvas, div, ease_out_quint, percentage, point, prelude::*, px,
     relative, svg,
 };
@@ -29,6 +29,8 @@ pub struct Chrome {
     /// Focus handles of the focusable controls, by a stable key ("tab:<id>", "back", ...).
     handles: HashMap<String, FocusHandle>,
     content_bounds: Option<Bounds<Pixels>>,
+    /// The active tab's webview, drawn in the content card (`crates/webview`).
+    content: Option<AnyView>,
     fade: Fade,
     toast: Option<(String, u64)>,
     toast_generation: u64,
@@ -163,6 +165,7 @@ impl Chrome {
             bar: None,
             handles: HashMap::new(),
             content_bounds: None,
+            content: None,
             fade: Fade {
                 from: ground,
                 to: ground,
@@ -181,6 +184,13 @@ impl Chrome {
             tab_drag: false,
             _subscriptions: vec![subscription, interceptor],
         }
+    }
+
+    /// Shows `view` (the active tab's webview) in the content card, or the placeholder for
+    /// `None`. Chrome overlays (command bar, toast) stay above it and occlude its mouse input.
+    pub fn set_content(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+        self.content = view;
+        cx.notify();
     }
 
     pub fn state(&self) -> &State {
@@ -1397,7 +1407,7 @@ impl Chrome {
                     .flex()
                     .items_center()
                     .justify_center()
-                    // The slot `crates/webview` will fill; its bounds go out as `ContentBounds`.
+                    // The webview slot (`set_content`); its bounds go out as `ContentBounds`.
                     .child(
                         canvas(
                             move |bounds, _, cx| {
@@ -1408,7 +1418,12 @@ impl Chrome {
                         .absolute()
                         .size_full(),
                     )
-                    .child(body)
+                    // The webview (`set_content`) replaces the placeholder or split body; a
+                    // split with two webviews is wired by the app (#7).
+                    .when_some(self.content.clone(), |d, view| {
+                        d.child(div().absolute().inset_0().child(view))
+                    })
+                    .when(self.content.is_none(), |d| d.child(body))
                     .when_some(self.toast.clone(), |d, (message, _)| {
                         d.child(self.toast_view(message))
                     })
@@ -1429,6 +1444,7 @@ impl Chrome {
             .child(
                 div()
                     .id("toast")
+                    .occlude()
                     .role(Role::Alert)
                     .flex()
                     .items_center()
@@ -1512,6 +1528,7 @@ impl Chrome {
             .id("bar-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
             .flex()
             .flex_col()
             .items_center()

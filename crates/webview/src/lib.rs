@@ -1,0 +1,18 @@
+//! CEF browsers rendered off-screen and drawn as GPUI views (decision 0002, mode B).
+//!
+//! Start-up in `main`: [`run_subprocess`] first (every Chromium sub-process runs this binary),
+//! then [`initialize`] before the GPUI application starts and [`shutdown`] after it ended.
+//! [`WebView`] draws one page and forwards input; it emits [`Event`]s with the page's URL,
+//! title, favicon, loading state, popups and prompts. Trust rules: `docs/contracts/bridge.md`.
+
+pub mod keys;
+mod page;
+pub mod policy;
+mod profile;
+mod runtime;
+mod view;
+
+pub use page::{DialogKind, Event, JsDialog, Page, Popup};
+pub use profile::{PROFILE_DIR, create_private_dir, root_cache_path};
+pub use runtime::{InitError, initialize, initialize_with_profile, run_subprocess, shutdown};
+pub use view::WebView;

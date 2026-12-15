@@ -815,6 +815,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-webview"
+version = "0.1.0"
+dependencies = [
+ "browser-chrome",
+ "browser-hardening",
+ "browser-model",
+ "cef",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "smallvec",
+ "url",
+]
+
+[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
