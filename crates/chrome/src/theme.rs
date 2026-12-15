@@ -145,8 +145,30 @@ impl Theme {
             ("size.pinned_tile_height", s.pinned_tile_height),
             ("size.command_bar_width", s.command_bar_width),
         ];
-        if let Some((name, _)) = positive.iter().find(|(_, v)| v.is_nan() || *v <= 0.0) {
-            return Err(ThemeError(format!("{name} must be greater than 0")));
+        if let Some((name, _)) = positive.iter().find(|(_, v)| !v.is_finite() || *v <= 0.0) {
+            return Err(ThemeError(format!("{name} must be a finite number above 0")));
+        }
+        let r = &self.radius;
+        let non_negative = [
+            ("size.sidebar_padding", s.sidebar_padding),
+            ("size.row_gap", s.row_gap),
+            ("size.card_margin", s.card_margin),
+            ("size.pinned_gap", s.pinned_gap),
+            ("size.focus_ring", s.focus_ring),
+            ("radius.small", r.small),
+            ("radius.row", r.row),
+            ("radius.card", r.card),
+            ("radius.overlay", r.overlay),
+        ];
+        if let Some((name, _)) = non_negative.iter().find(|(_, v)| !v.is_finite() || *v < 0.0) {
+            return Err(ThemeError(format!("{name} must be a finite number, 0 or more")));
+        }
+        let m = &self.motion;
+        if m.space_fade_ms == 0 || m.spinner_ms == 0 || m.toast_ms == 0 {
+            return Err(ThemeError("motion durations must be above 0 ms".into()));
+        }
+        if self.font.family.trim().is_empty() {
+            return Err(ThemeError("font.family is empty".into()));
         }
         if s.pinned_columns == 0 || s.command_bar_rows == 0 || s.title_max_chars == 0 {
             return Err(ThemeError(
@@ -243,6 +265,24 @@ mod tests {
         assert!(Theme::from_toml(&text).is_err());
         let text = DEFAULT_THEME.replace("sidebar_width = 240.0", "sidebar_width = 0.0");
         assert!(Theme::from_toml(&text).is_err());
+    }
+
+    #[test]
+    fn non_finite_negative_and_zero_values_are_rejected() {
+        for (from, to) in [
+            ("row = 13.0", "row = inf"),
+            ("sidebar_width = 240.0", "sidebar_width = nan"),
+            ("card = 10.0", "card = -1.0"),
+            ("card_margin = 8.0", "card_margin = inf"),
+            ("spinner_ms = 700", "spinner_ms = 0"),
+            ("family = \".SystemUIFont\"", "family = \" \""),
+        ] {
+            assert!(DEFAULT_THEME.contains(from), "{from}");
+            let text = DEFAULT_THEME.replace(from, to);
+            assert!(Theme::from_toml(&text).is_err(), "{to} was accepted");
+        }
+        let text = DEFAULT_THEME.replace("card_margin = 8.0", "card_margin = 0.0");
+        assert!(Theme::from_toml(&text).is_ok());
     }
 
     #[test]
