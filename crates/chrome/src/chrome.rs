@@ -7,9 +7,9 @@ use browser_model::{Command, Icon, Space, Split, State, Tab};
 use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
     DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, Role, SharedString, Stateful, Subscription,
-    Transformation, Window, canvas, div, ease_out_quint, percentage, point, prelude::*, px,
-    relative, svg,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Role, SharedString,
+    Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, percentage, point,
+    prelude::*, px, relative, svg,
 };
 
 use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
@@ -29,8 +29,10 @@ pub struct Chrome {
     /// Focus handles of the focusable controls, by a stable key ("tab:<id>", "back", ...).
     handles: HashMap<String, FocusHandle>,
     content_bounds: Option<Bounds<Pixels>>,
-    /// The active tab's webview, drawn in the content card (`crates/webview`).
-    content: Option<AnyView>,
+    /// The pages (`crates/webview` views) by tab id; only the visible tabs' views are drawn.
+    views: HashMap<String, AnyView>,
+    /// The fullscreen notice and the generation of its timer.
+    fullscreen_notice: Option<u64>,
     fade: Fade,
     toast: Option<(String, u64)>,
     toast_generation: u64,
@@ -165,7 +167,8 @@ impl Chrome {
             bar: None,
             handles: HashMap::new(),
             content_bounds: None,
-            content: None,
+            views: HashMap::new(),
+            fullscreen_notice: None,
             fade: Fade {
                 from: ground,
                 to: ground,
@@ -186,10 +189,38 @@ impl Chrome {
         }
     }
 
-    /// Shows `view` (the active tab's webview) in the content card, or the placeholder for
-    /// `None`. Chrome overlays (command bar, toast) stay above it and occlude its mouse input.
-    pub fn set_content(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
-        self.content = view;
+    /// The pages to draw, by tab id. The active tab's view fills the content card; in split
+    /// view each side shows its own tab's view. A visible tab without a view shows a
+    /// placeholder; views of hidden tabs are not drawn. Chrome overlays (command bar, toast)
+    /// stay above the views and occlude their mouse input.
+    pub fn set_views(&mut self, views: HashMap<String, AnyView>, cx: &mut Context<Self>) {
+        self.views = views;
+        cx.notify();
+    }
+
+    /// The active page entered (`true`) or left fullscreen: entering shows a notice for the
+    /// toast duration (Trust: "Fullscreen shows a visible notice"); leaving hides it.
+    pub fn set_fullscreen(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.fullscreen_notice = None;
+            cx.notify();
+            return;
+        }
+        self.toast_generation += 1;
+        let generation = self.toast_generation;
+        self.fullscreen_notice = Some(generation);
+        let after = Duration::from_millis(self.theme.motion.toast_ms);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            this.update(cx, |this, cx| {
+                if this.fullscreen_notice == Some(generation) {
+                    this.fullscreen_notice = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -509,6 +540,13 @@ impl Chrome {
                 }
                 return true;
             }
+        }
+        // DevTools: F12 (any modifiers) or Ctrl+Shift+I.
+        let ctrl_shift = m.secondary(cx) && m.shift && !m.alt;
+        if key == "f12" || (ctrl_shift && key == "i") {
+            self.close_command_bar(window, cx);
+            self.send(Command::OpenDevTools, cx);
+            return true;
         }
         match (cmd, key) {
             (true, "l") => self.open_command_bar(BarMode::Navigate, window, cx),
@@ -1260,17 +1298,21 @@ impl Chrome {
                 .flex()
                 .items_center()
                 .justify_center()
-                .px(px(16.))
-                .when(!is_active, |d| d.opacity(0.7))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        if !is_active {
-                            this.send(Command::ActivateTab { tab_id: id.clone() }, cx)
-                        }
-                    }),
-                )
-                .child(self.placeholder(tab.as_ref()))
+                .relative()
+                // Capture phase: the page in the slot takes the click itself (it stops the
+                // bubble phase), and a click on the inactive side also activates its tab.
+                .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if !is_active && e.button == MouseButton::Left {
+                        this.send(Command::ActivateTab { tab_id: id.clone() }, cx)
+                    }
+                }))
+                .map(|d| match self.views.get(tab_id) {
+                    Some(view) => d.child(div().absolute().inset_0().child(view.clone())),
+                    None => d
+                        .px(px(16.))
+                        .when(!is_active, |d| d.opacity(0.7))
+                        .child(self.placeholder(tab.as_ref())),
+                })
         };
         let left = slot("split-left", &split.left, ratio);
         let right = slot("split-right", &split.right, 1.0 - ratio);
@@ -1287,6 +1329,8 @@ impl Chrome {
             .group("split-divider")
             .track_focus(&handle)
             .role(Role::Splitter)
+            // Clicks on the divider never reach the pages beneath it.
+            .occlude()
             .aria_label("Resize split view")
             .aria_numeric_value((ratio * 100.0).round())
             .absolute()
@@ -1374,9 +1418,15 @@ impl Chrome {
             .split
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
-        let body = match &split {
-            Some(split) => self.split_view(split, cx).into_any_element(),
-            None => self.placeholder(active_tab(&self.state)).into_any_element(),
+        let tab = active_tab(&self.state);
+        let body = match (&split, tab.and_then(|t| self.views.get(&t.id))) {
+            (Some(split), _) => self.split_view(split, cx).into_any_element(),
+            (None, Some(view)) => div()
+                .absolute()
+                .inset_0()
+                .child(view.clone())
+                .into_any_element(),
+            (None, None) => self.placeholder(tab).into_any_element(),
         };
         div()
             .id("card")
@@ -1407,7 +1457,7 @@ impl Chrome {
                     .flex()
                     .items_center()
                     .justify_center()
-                    // The webview slot (`set_content`); its bounds go out as `ContentBounds`.
+                    // The pages' area (`set_views`); its bounds go out as `ContentBounds`.
                     .child(
                         canvas(
                             move |bounds, _, cx| {
@@ -1418,16 +1468,42 @@ impl Chrome {
                         .absolute()
                         .size_full(),
                     )
-                    // The webview (`set_content`) replaces the placeholder or split body; a
-                    // split with two webviews is wired by the app (#7).
-                    .when_some(self.content.clone(), |d, view| {
-                        d.child(div().absolute().inset_0().child(view))
+                    .child(body)
+                    .when(self.fullscreen_notice.is_some(), |d| {
+                        d.child(self.fullscreen_notice_view())
                     })
-                    .when(self.content.is_none(), |d| d.child(body))
                     .when_some(self.toast.clone(), |d, (message, _)| {
                         d.child(self.toast_view(message))
                     })
                     .when(self.bar.is_some(), |d| d.child(self.command_bar(cx))),
+            )
+    }
+
+    fn fullscreen_notice_view(&self) -> impl IntoElement {
+        let t = &self.theme;
+        let look = self.look();
+        div()
+            .absolute()
+            .top(px(16.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("fullscreen-notice")
+                    .debug_selector(|| "fullscreen-notice".into())
+                    .occlude()
+                    .role(Role::Status)
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(t.radius.overlay))
+                    .bg(t.color.overlay)
+                    .border_1()
+                    .border_color(look.line)
+                    .text_size(px(t.font.caption))
+                    .text_color(look.ink)
+                    .child("The page is in full screen. Press Esc to exit."),
             )
     }
 
@@ -1444,6 +1520,7 @@ impl Chrome {
             .child(
                 div()
                     .id("toast")
+                    .debug_selector(|| "toast".into())
                     .occlude()
                     .role(Role::Alert)
                     .flex()
