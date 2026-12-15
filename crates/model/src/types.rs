@@ -30,7 +30,9 @@ pub struct Space {
     pub split: Option<Split>,
 }
 
-/// One tab. `favicon` is `None` or a `data:` URL.
+/// One tab. `url` is `about:blank` or a serialized (WHATWG) `http(s)` URL with a host.
+/// `favicon` is `None` or a `data:image/` URL. A favicon is only ever drawn as an image (decoded
+/// to pixels); it is never loaded or rendered as a document, so an SVG favicon cannot run script.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
