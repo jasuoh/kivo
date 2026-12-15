@@ -174,6 +174,22 @@ fn output_is_always_http_https_or_about_blank() {
         "https://\u{0}x.org",
         "http://x.org\njavascript:x",
         "\\\\evil.org\\share",
+        "  javascript:alert(1)",
+        "\tjavascript:alert(1)",
+        "http:/x",
+        "[::1]",
+        "[::1]:8080/x",
+        "user@host",
+        "user@host.org",
+        "münchen.de",
+        "example.org:99999",
+        "[evil",
+        "https://example.org/\u{202E}gpj.exe",
+        "example.org\u{200B}",
+        "https://:80",
+        "https://@",
+        "x\njavascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
     ];
     for input in inputs {
         let out = resolve_input(input);
@@ -186,4 +202,85 @@ fn output_is_always_http_https_or_about_blank() {
             "{input:?} -> {out:?}"
         );
     }
+}
+
+#[test]
+fn ipv6_hosts_in_brackets_get_http() {
+    assert_eq!(resolve_input("[::1]"), "http://[::1]");
+    assert_eq!(resolve_input("[::1]:8080/x"), "http://[::1]:8080/x");
+    assert_eq!(resolve_input("[2001:db8::1]/a"), "http://[2001:db8::1]/a");
+}
+
+#[test]
+fn invalid_bracketed_hosts_become_a_search() {
+    assert_eq!(resolve_input("[::1"), search("%5B%3A%3A1"));
+    assert_eq!(resolve_input("[not-ip]"), search("%5Bnot-ip%5D"));
+    assert_eq!(resolve_input("[::1]x"), search("%5B%3A%3A1%5Dx"));
+}
+
+#[test]
+fn idn_hosts_without_scheme_get_https() {
+    assert_eq!(resolve_input("münchen.de"), "https://münchen.de");
+    assert_eq!(resolve_input("пример.рф/путь"), "https://пример.рф/путь");
+}
+
+#[test]
+fn ports_above_65535_become_a_search() {
+    assert_eq!(
+        resolve_input("example.org:65535"),
+        "https://example.org:65535"
+    );
+    assert_eq!(
+        resolve_input("example.org:65536"),
+        search("example.org%3A65536")
+    );
+    assert_eq!(
+        resolve_input("localhost:99999"),
+        search("localhost%3A99999")
+    );
+}
+
+#[test]
+fn bidi_and_zero_width_characters_make_it_a_search() {
+    for c in [
+        '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+        '\u{2068}', '\u{2069}', '\u{200E}', '\u{200F}', '\u{200B}', '\u{200C}', '\u{200D}',
+        '\u{FEFF}',
+    ] {
+        for input in [
+            format!("https://example.org/{c}gpj.exe"),
+            format!("example{c}.org"),
+        ] {
+            let out = resolve_input(&input);
+            assert!(out.starts_with(DEFAULT_SEARCH_URL), "{input:?} -> {out:?}");
+        }
+    }
+    assert_eq!(
+        resolve_input("https://example.org/\u{202E}gpj.exe"),
+        search("https%3A%2F%2Fexample.org%2F%E2%80%AEgpj.exe")
+    );
+}
+
+#[test]
+fn http_url_without_host_after_userinfo_and_port_becomes_a_search() {
+    assert_eq!(resolve_input("https://:80"), search("https%3A%2F%2F%3A80"));
+    assert_eq!(resolve_input("https://@"), search("https%3A%2F%2F%40"));
+    assert_eq!(
+        resolve_input("https://u@:80/x"),
+        search("https%3A%2F%2Fu%40%3A80%2Fx")
+    );
+    assert_eq!(resolve_input("https://u@x.org:80/"), "https://u@x.org:80/");
+    assert_eq!(resolve_input("http://[::1]:80/"), "http://[::1]:80/");
+}
+
+#[test]
+fn javascript_after_a_newline_or_in_mixed_case_becomes_a_search() {
+    assert_eq!(
+        resolve_input("x\njavascript:alert(1)"),
+        search("x%0Ajavascript%3Aalert%281%29")
+    );
+    assert_eq!(
+        resolve_input("JaVaScRiPt:alert(1)"),
+        search("JaVaScRiPt%3Aalert%281%29")
+    );
 }

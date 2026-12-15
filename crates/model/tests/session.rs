@@ -1,13 +1,27 @@
 use std::fs;
 use std::path::PathBuf;
 
-use browser_model::{Command, State};
+use browser_model::{Command, Icon, Space, Split, State, Tab};
 
-/// A fresh, empty directory under the system temp dir.
-fn temp_dir() -> PathBuf {
+/// A fresh, empty directory under the system temp dir, removed again on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_dir() -> TempDir {
     let dir = std::env::temp_dir().join(format!("browser-model-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
-    dir
+    TempDir(dir)
 }
 
 fn sample_state() -> State {
@@ -23,7 +37,8 @@ fn sample_state() -> State {
 
 #[test]
 fn save_then_load_round_trips() {
-    let path = temp_dir().join("session.json");
+    let dir = temp_dir();
+    let path = dir.join("session.json");
     let state = sample_state();
     state.save(&path).unwrap();
     assert_eq!(State::load(&path).unwrap(), state);
@@ -38,7 +53,7 @@ fn save_writes_json_and_leaves_no_temp_file() {
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["compact"], true);
-    let names: Vec<_> = fs::read_dir(&dir)
+    let names: Vec<_> = fs::read_dir(&dir.0)
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
@@ -47,7 +62,8 @@ fn save_writes_json_and_leaves_no_temp_file() {
 
 #[test]
 fn missing_file_loads_the_default_state() {
-    let path = temp_dir().join("session.json");
+    let dir = temp_dir();
+    let path = dir.join("session.json");
     let state = State::load(&path).unwrap();
     assert_eq!(state.spaces.len(), 1);
     assert_eq!(state.spaces[0].name, "Personal");
@@ -96,5 +112,263 @@ fn non_utf8_file_counts_as_corrupt() {
     assert_eq!(
         fs::read(dir.join("session.json.bak")).unwrap(),
         [0xff, 0xfe, 0x00]
+    );
+}
+
+fn tab(id: &str, url: &str) -> Tab {
+    Tab {
+        id: id.into(),
+        url: url.into(),
+        title: id.into(),
+        favicon: None,
+        loading: false,
+    }
+}
+
+fn space(id: &str, pinned: Vec<Tab>, tabs: Vec<Tab>) -> Space {
+    Space {
+        id: id.into(),
+        name: id.into(),
+        color: "#112233".into(),
+        icon: Icon::Home,
+        pinned,
+        tabs,
+        active_tab_id: None,
+        split: None,
+    }
+}
+
+/// Writes `state` to a session file without going through `save`, then loads it.
+fn round_trip(state: &State) -> State {
+    let dir = temp_dir();
+    let path = dir.join("session.json");
+    fs::write(&path, serde_json::to_string(state).unwrap()).unwrap();
+    State::load(&path).unwrap()
+}
+
+fn state_with(spaces: Vec<Space>) -> State {
+    State {
+        active_space_id: spaces[0].id.clone(),
+        spaces,
+        ..State::default()
+    }
+}
+
+#[test]
+fn restored_tab_urls_other_than_http_https_or_about_blank_become_about_blank() {
+    let urls = [
+        "https://example.org/",
+        "http://example.org/a",
+        "about:blank",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "data:text/html,x",
+        "chrome://settings",
+        "devtools://devtools",
+        "view-source:https://example.org",
+        "about:config",
+        "https://",
+        "http://x.org/\njavascript:x",
+        "https://example.org/\u{202E}gpj.exe",
+        "https://:80",
+        "https://@",
+        " https://example.org",
+        "",
+    ];
+    let tabs = urls
+        .iter()
+        .enumerate()
+        .map(|(i, url)| tab(&format!("t{i}"), url))
+        .collect();
+    let loaded = round_trip(&state_with(vec![space(
+        "s",
+        vec![tab("p", "file:///x")],
+        tabs,
+    )]));
+    let got: Vec<&str> = loaded.spaces[0]
+        .tabs
+        .iter()
+        .map(|t| t.url.as_str())
+        .collect();
+    let mut want = vec!["about:blank"; urls.len()];
+    want[..3].copy_from_slice(&[
+        "https://example.org/",
+        "http://example.org/a",
+        "about:blank",
+    ]);
+    assert_eq!(got, want);
+    assert_eq!(loaded.spaces[0].pinned[0].url, "about:blank");
+}
+
+#[test]
+fn restored_stale_active_tab_and_split_are_cleared() {
+    let mut s = space(
+        "s",
+        vec![],
+        vec![tab("a", "about:blank"), tab("b", "about:blank")],
+    );
+    s.active_tab_id = Some("gone".into());
+    s.split = Some(Split {
+        left: "a".into(),
+        right: "gone".into(),
+        ratio: 0.5,
+    });
+    let loaded = round_trip(&state_with(vec![s]));
+    assert_eq!(
+        loaded.spaces[0].active_tab_id.as_deref(),
+        Some("a"),
+        "falls back to the first tab"
+    );
+    assert_eq!(loaded.spaces[0].split, None);
+}
+
+#[test]
+fn restored_valid_active_tab_and_split_stay() {
+    let mut s = space(
+        "s",
+        vec![tab("a", "about:blank")],
+        vec![tab("b", "about:blank")],
+    );
+    s.active_tab_id = Some("a".into());
+    s.split = Some(Split {
+        left: "a".into(),
+        right: "b".into(),
+        ratio: 0.3,
+    });
+    let state = state_with(vec![s]);
+    assert_eq!(round_trip(&state), state);
+}
+
+#[test]
+fn restored_invalid_split_is_cleared_and_ratio_clamped() {
+    let mut same = space("s1", vec![], vec![tab("a", "about:blank")]);
+    same.split = Some(Split {
+        left: "a".into(),
+        right: "a".into(),
+        ratio: 0.5,
+    });
+    let mut wide = space(
+        "s2",
+        vec![],
+        vec![tab("b", "about:blank"), tab("c", "about:blank")],
+    );
+    wide.split = Some(Split {
+        left: "b".into(),
+        right: "c".into(),
+        ratio: 5.0,
+    });
+    let loaded = round_trip(&state_with(vec![same, wide]));
+    assert_eq!(loaded.spaces[0].split, None);
+    assert_eq!(loaded.spaces[1].split.as_ref().unwrap().ratio, 0.8);
+}
+
+#[test]
+fn restored_duplicate_ids_are_dropped_keeping_the_first() {
+    let first = space(
+        "s",
+        vec![tab("a", "https://a.org/")],
+        vec![tab("b", "about:blank")],
+    );
+    let dup_space = space("s", vec![], vec![tab("x", "about:blank")]);
+    let other = space(
+        "o",
+        vec![],
+        vec![
+            tab("a", "https://dup.org/"),
+            tab("c", "about:blank"),
+            tab("c", "about:blank"),
+        ],
+    );
+    let loaded = round_trip(&state_with(vec![first, dup_space, other]));
+    let ids: Vec<&str> = loaded.spaces.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["s", "o"]);
+    assert_eq!(loaded.spaces[0].pinned[0].url, "https://a.org/");
+    let other_tabs: Vec<&str> = loaded.spaces[1]
+        .tabs
+        .iter()
+        .map(|t| t.id.as_str())
+        .collect();
+    assert_eq!(other_tabs, ["c"]);
+}
+
+#[test]
+fn restored_invalid_colour_falls_back_to_the_default() {
+    let mut s = space("s", vec![], vec![]);
+    s.color = "red".into();
+    let loaded = round_trip(&state_with(vec![s]));
+    assert_eq!(loaded.spaces[0].color, State::default().spaces[0].color);
+}
+
+#[test]
+fn restored_upper_case_scheme_survives() {
+    let state = state_with(vec![space("s", vec![], vec![tab("a", "HTTPS://x.org")])]);
+    let loaded = round_trip(&state);
+    assert_eq!(loaded.spaces[0].tabs[0].url, "HTTPS://x.org");
+}
+
+#[test]
+fn restored_duplicate_tab_ids_within_one_space_are_dropped() {
+    let s = space(
+        "s",
+        vec![tab("a", "https://pinned.org/")],
+        vec![
+            tab("a", "https://tab.org/"),
+            tab("b", "about:blank"),
+            tab("b", "about:blank"),
+        ],
+    );
+    let loaded = round_trip(&state_with(vec![s]));
+    let s = &loaded.spaces[0];
+    assert_eq!(s.pinned.len(), 1);
+    assert_eq!(s.pinned[0].url, "https://pinned.org/");
+    let tabs: Vec<&str> = s.tabs.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(tabs, ["b"]);
+}
+
+#[test]
+fn restored_space_with_tabs_but_no_active_tab_activates_the_first() {
+    let pinned_first = space(
+        "s1",
+        vec![tab("p", "about:blank")],
+        vec![tab("t", "about:blank")],
+    );
+    let tabs_only = space(
+        "s2",
+        vec![],
+        vec![tab("u", "about:blank"), tab("v", "about:blank")],
+    );
+    let empty = space("s3", vec![], vec![]);
+    let loaded = round_trip(&state_with(vec![pinned_first, tabs_only, empty]));
+    assert_eq!(loaded.spaces[0].active_tab_id.as_deref(), Some("p"));
+    assert_eq!(loaded.spaces[1].active_tab_id.as_deref(), Some("u"));
+    assert_eq!(loaded.spaces[2].active_tab_id, None);
+}
+
+#[test]
+fn restored_favicon_that_is_not_a_data_image_url_is_dropped() {
+    let favicons = [
+        Some("data:image/png;base64,AAAA"),
+        Some("https://evil.org/f.ico"),
+        Some("data:text/html,<b>x</b>"),
+        Some("javascript:alert(1)"),
+        None,
+    ];
+    let tabs = favicons
+        .iter()
+        .enumerate()
+        .map(|(i, f)| Tab {
+            favicon: f.map(Into::into),
+            ..tab(&format!("t{i}"), "about:blank")
+        })
+        .collect();
+    let loaded = round_trip(&state_with(vec![space("s", vec![], tabs)]));
+    let got: Vec<Option<&str>> = loaded.spaces[0]
+        .tabs
+        .iter()
+        .map(|t| t.favicon.as_deref())
+        .collect();
+    assert_eq!(
+        got,
+        [Some("data:image/png;base64,AAAA"), None, None, None, None]
     );
 }

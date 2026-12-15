@@ -1,10 +1,13 @@
 //! Persisting the state as the session file (JSON).
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::apply::{DEFAULT_COLOR, check_color};
+use crate::input::is_loadable_url;
 use crate::types::State;
 
 impl State {
@@ -14,12 +17,18 @@ impl State {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
         file.sync_all()?;
+        // The parent directory is not fsynced after the rename, so a crash right after a save
+        // may bring back the previous session file. That is acceptable: it is complete, only
+        // one change older.
         fs::rename(&tmp, path)
     }
 
     /// Reads the state from `path`. A missing file gives the default state. A corrupt file
     /// (not valid JSON, no spaces, or an unknown active space) gives the default state too and
     /// is moved to `<path>.bak`. Other I/O errors are returned.
+    ///
+    /// The file is not trusted: stale references, duplicate ids, invalid colours and tab URLs
+    /// that are not `http(s)` or `about:blank` are repaired (see `sanitize`).
     pub fn load(path: &Path) -> io::Result<State> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
@@ -28,10 +37,69 @@ impl State {
             Err(e) => return Err(e),
         };
         match serde_json::from_str::<State>(&text) {
-            Ok(state) if state.spaces.iter().any(|s| s.id == state.active_space_id) => Ok(state),
+            Ok(mut state) if state.spaces.iter().any(|s| s.id == state.active_space_id) => {
+                state.sanitize();
+                Ok(state)
+            }
             _ => {
                 fs::rename(path, with_suffix(path, ".bak"))?;
                 Ok(State::default())
+            }
+        }
+    }
+}
+
+impl State {
+    /// Repairs a restored state so that it holds what `apply` would allow:
+    /// - spaces and tabs with an id seen before are dropped (the first one wins);
+    /// - a tab URL that is not `http(s)` or `about:blank` becomes `about:blank` (trust rule);
+    /// - an invalid space colour becomes the default colour;
+    /// - a favicon that is not a `data:image/` URL is dropped;
+    /// - an active tab that is not in its space is replaced by the first tab of
+    ///   `pinned ++ tabs` (or none if the space is empty);
+    /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
+    ///   its ratio is clamped to 0.2–0.8.
+    fn sanitize(&mut self) {
+        let mut space_ids = HashSet::new();
+        self.spaces.retain(|s| space_ids.insert(s.id.clone()));
+        let mut tab_ids = HashSet::new();
+        for space in &mut self.spaces {
+            for list in [&mut space.pinned, &mut space.tabs] {
+                list.retain(|t| tab_ids.insert(t.id.clone()));
+                for tab in list.iter_mut() {
+                    if !is_loadable_url(&tab.url) {
+                        tab.url = "about:blank".into();
+                    }
+                    if tab
+                        .favicon
+                        .as_deref()
+                        .is_some_and(|f| !f.starts_with("data:image/"))
+                    {
+                        tab.favicon = None;
+                    }
+                }
+            }
+            if check_color(&space.color).is_err() {
+                space.color = DEFAULT_COLOR.into();
+            }
+            let has = |id: &str| space.pinned.iter().chain(&space.tabs).any(|t| t.id == id);
+            if !space.active_tab_id.as_deref().is_some_and(has) {
+                space.active_tab_id = space
+                    .pinned
+                    .iter()
+                    .chain(&space.tabs)
+                    .next()
+                    .map(|t| t.id.clone());
+            }
+            let split_ok = space.split.as_ref().is_some_and(|s| {
+                has(&s.left) && has(&s.right) && s.left != s.right && s.ratio.is_finite()
+            });
+            if split_ok {
+                if let Some(split) = &mut space.split {
+                    split.ratio = split.ratio.clamp(0.2, 0.8);
+                }
+            } else {
+                space.split = None;
             }
         }
     }
