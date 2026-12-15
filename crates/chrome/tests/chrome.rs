@@ -489,8 +489,9 @@ async fn dragging_the_divider_sends_the_ratio(cx: &mut TestAppContext) {
         )
     };
 
-    // Grabbed 10 px right of the gap's centre, over the right slot: still the divider.
-    let grab = point(divider.center().x + px(10.), divider.center().y);
+    // Grabbed 10 px left of the gap's centre, over the inactive left slot (b, on the right,
+    // is active): still the divider, and the slot beneath does not get activated.
+    let grab = point(divider.center().x - px(10.), divider.center().y);
     h.start_drag(grab);
     assert!(
         h.cx.debug_bounds("pin-zone").is_none(),
@@ -517,13 +518,21 @@ async fn dragging_the_divider_sends_the_ratio(cx: &mut TestAppContext) {
 
     // Keyboard: a click focuses the divider, arrows move it by 5 %.
     let divider = h.bounds("split-divider");
-    h.cx.simulate_click(divider.center(), Modifiers::none());
+    let over_left = point(divider.center().x - px(10.), divider.center().y);
+    h.cx.simulate_click(over_left, Modifiers::none());
     h.cx.simulate_keystrokes("left");
     assert!(
         (last_ratio(&h) - 0.75).abs() < 1e-9,
         "{:?}",
         h.user_commands()
     );
+    // Grabbing and clicking the divider only ever resized the split.
+    let commands = h.user_commands();
+    assert!(
+        commands.iter().all(|c| matches!(c, Command::Split { .. })),
+        "{commands:?}"
+    );
+    assert_eq!(h.state.borrow().spaces[0].active_tab_id.as_ref(), Some(&b));
 }
 
 fn move_tab(tab: &str, space: &str, index: usize, pinned: bool) -> Command {

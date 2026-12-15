@@ -1292,6 +1292,15 @@ impl Chrome {
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(look.ring))
             .on_drag(DraggedDivider, |_, _, _, cx| cx.new(|_| NoPreview))
+            // The hit area overlaps both slots: their mouse-down (ActivateTab) must not fire.
+            // Stopping it also skips GPUI's focus-on-click, so focus here.
+            .on_mouse_down(MouseButton::Left, {
+                let handle = handle.clone();
+                move |_, window, cx| {
+                    window.focus(&handle, cx);
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                 let step = match e.keystroke.key.as_str() {
                     "left" => -SPLIT_STEP,
