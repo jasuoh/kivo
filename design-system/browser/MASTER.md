@@ -1,0 +1,116 @@
+# Design system: browser chrome
+
+> Ported from the Svelte draft of issue #5 (which started from `ui-ux-pro-max` and was adapted:
+> kept its checklist of SVG icons, visible focus, reduced motion and 4.5:1 text contrast;
+> replaced palette, type and style). Art direction follows the app-screen rules of
+> `taste-skill` (colour on data, not on chrome; flat surfaces; navigation recedes) and the
+> motion rules of `emil-design-eng`. The chrome is native Rust on GPUI (decision 0002).
+>
+> **Every value below is a token in the default theme file
+> [`crates/chrome/themes/default.toml`](../../crates/chrome/themes/default.toml).** Components
+> read tokens only; no colour or size is written into a component. Page-specific deviations go
+> into `design-system/browser/pages/<page>.md`; this file wins otherwise.
+
+## Principles
+
+1. **Dark-first and calm.** One dark ground; colour comes only from the active space.
+2. **The page is the hero.** The web page sits in a floating rounded card; the sidebar is part of
+   the ground, not a separate panel. No borders between sidebar and ground.
+3. **Navigation recedes.** Active tab = a neutral light fill and brighter text, never a coloured pill.
+4. **Keyboard-first.** Everything the mouse does has a shortcut or a keyboard path; frequent
+   keyboard actions never animate.
+5. **Patterns, not brands.** Vertical tabs, spaces, compact mode and a command bar are common
+   patterns; we never copy another browser's name, logo, icons or artwork.
+
+## Colour (`[color]`)
+
+| Token | Default | Use |
+|---|---|---|
+| space colour | from `State` (`#rrggbb`) | ground tint, space icon, focus ring, cursor |
+| `base`, `ground_tint` | `#0e0f11`, 0.14 | ground = `base` mixed with the space colour by `ground_tint` (sRGB mix): window and sidebar |
+| `ink` | `#ededf0` | primary text, active tab title |
+| `ink_2` | `#b4b5bb` | tab titles, icons at rest |
+| `ink_3` | `#8b8d94` | hints, captions, URLs (≥ 4.5:1 on the ground) |
+| `fill_hover` | white 6 % | hover on rows and icon buttons, pinned tiles at rest |
+| `fill_active` | white 11 % | active tab, selected suggestion, letter tiles |
+| `line` | white 8 % | the only divider and the card/overlay edge; 1 px |
+| `card` | `#17181b` | content card (behind the page) |
+| `overlay` | `#1d1e22` | command bar, toast |
+| `focus_white` | 0.4 | focus ring = space colour mixed with white |
+| `danger` | `#f0766a` | error toast marker only |
+| `shadow` | black 35 % | the one shadow level of the card and the command bar |
+| `space_palette` | teal `#4f9d8a`, amber `#d0894b`, blue `#5b8def`, rose `#c46b8f`, olive `#8a9a5b`, violet `#9a7fe0`, sky `#5aa9c9`, ochre `#c9a04a` | the "new space" cycle; users may pick any `#rrggbb` |
+
+Saturated colour covers under 5 % of the chrome's pixels: the ground tint, the space icon and
+the focus ring.
+
+## Typography (`[font]`)
+
+No bundled or downloaded fonts: `family = ".SystemUIFont"` (the platform UI font).
+
+| Role | Token | Size | Weight |
+|---|---|---|---|
+| Tab title, rows | `row` | 13 px | 400 (active 500) |
+| Space name, captions, toast | `caption` | 12 px | 500 |
+| Command bar input | `input` | 15 px | 400 |
+| Counters, details, letter tiles | `small` | 11 px | 500 |
+
+Sentence case everywhere; no uppercase labels. Titles truncate with an ellipsis, never wrap.
+Page-supplied text is plain text: control and bidi characters removed, at most
+`title_max_chars` (200) characters.
+
+## Spacing, size and shape (`[size]`, `[radius]`)
+
+- 4 px grid: 2, 4, 6, 8, 12, 16, 24.
+- Sidebar `sidebar_width` 240 px, `sidebar_padding` 8 px. Tab rows `row_height` 32 px with
+  `row_gap` 2 px, `favicon` 16 px, 8 px between favicon and title. Icon buttons `icon_button`
+  28 × 28 px with `icon` 16 px icons.
+- Content card: `card_margin` 8 px from the window edges (0 on the sidebar side, the sidebar
+  padding gives the gap), `radius.card` 10 px, 1 px `line` edge, one shadow (0 8 px 24 px `shadow`).
+  The card is the slot of the web view; its inner bounds are sent as `ContentBounds`.
+- Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 10 (cards, pinned
+  tiles), `overlay` 12 (command bar, toast).
+- Pinned tabs: a `pinned_columns` (3) column grid of `pinned_tile_height` 40 px tiles,
+  `pinned_gap` 6 px, favicon centred.
+- Command bar: `command_bar_width` 560 px, centred over the card, its top at
+  `command_bar_top` (18 %) of the card height, at most `command_bar_rows` (8) suggestions.
+
+## Icons
+
+One set, drawn by us as SVG in `crates/chrome/icons/` and compiled into the binary: 24 × 24
+viewBox shown at 16 px, 1.75 stroke, round caps and joins, tinted by the text colour. No emoji,
+no icon fonts, no remote images. Without a decoded favicon a tab shows a tile with the first
+letter of its host.
+
+## Motion (`[motion]`)
+
+GPUI has no CSS transitions; hover and active fills change instantly. What moves:
+
+- Space switch: the ground colour cross-fades `space_fade_ms` (300 ms) with ease-out (quint).
+  A new switch starts from the colour currently shown, so it is interruptible.
+- Loading: a spinner arc replaces the favicon, one turn per `spinner_ms` (900 ms), linear.
+- Command bar: **no** open or close animation (opened by keyboard many times a day).
+- Toast: appears without animation, disappears after `toast_ms` (4 s).
+- **Reduced motion:** the app's reduce-motion setting (`App::set_reduce_motion`, demo flag
+  `--reduce-motion`) shows every animation in its static state: no cross-fade, a still,
+  dimmed spinner arc.
+- No bounces, no scale on press, nothing longer than 300 ms.
+
+## Interaction and accessibility
+
+- Visible focus ring on every focusable control (keyboard focus only): a 2 px (`focus_ring`)
+  ring in the focus colour drawn just outside the element.
+- Tab moves through all controls (Shift+Tab back); Enter or Space activates; on a tab row
+  ↑/↓ move and Delete closes.
+- Command bar: ↑/↓ (or Tab) choose a suggestion, Enter runs it, Esc closes; focus returns to
+  where it was. Clicking outside closes it.
+- Every control has an accessible role and name (GPUI AccessKit: `role`, `aria_label`).
+- Hit areas ≥ 28 px.
+- Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
+  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+1..9 (space).
+
+## Anti-patterns
+
+Purple gradients, glassmorphism stacks, neumorphic shadows, coloured active pills, emoji icons,
+uppercase section labels, more than one shadow level per surface, downloaded fonts, animations
+on keyboard actions, colours or sizes written into components.
