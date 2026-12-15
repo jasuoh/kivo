@@ -245,3 +245,57 @@ async fn clicking_outside_the_bar_closes_it(cx: &mut TestAppContext) {
     }
     assert_eq!(h.user_commands(), []);
 }
+
+fn tab_ids(h: &Harness<'_>) -> Vec<String> {
+    let state = h.state.borrow();
+    let space = &state.spaces[0];
+    space.pinned.iter().chain(&space.tabs).map(|t| t.id.clone()).collect()
+}
+
+fn activate(id: &str) -> Command {
+    Command::ActivateTab { tab_id: id.into() }
+}
+
+#[gpui::test]
+async fn ctrl_tab_and_ctrl_page_keys_cycle_through_the_tabs(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["a.example", "b.example", "c.example"]), cx).await;
+    let ids = tab_ids(&h);
+    // The last opened tab (c) is active; Ctrl+Tab wraps to the first.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    h.cx.simulate_keystrokes("ctrl-shift-tab");
+    h.cx.simulate_keystrokes("ctrl-pageup");
+    h.cx.simulate_keystrokes("ctrl-pagedown");
+    assert_eq!(
+        h.user_commands(),
+        [
+            activate(&ids[0]),
+            activate(&ids[2]),
+            activate(&ids[1]),
+            activate(&ids[2]),
+        ]
+    );
+}
+
+#[gpui::test]
+async fn ctrl_tab_without_tabs_is_still_reserved(cx: &mut TestAppContext) {
+    let h = open(State::default(), cx).await;
+    h.cx.simulate_keystrokes("ctrl-tab ctrl-pagedown");
+    assert_eq!(h.user_commands(), []);
+}
+
+#[gpui::test]
+async fn tab_keeps_focus_in_the_open_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    h.cx.simulate_keystrokes("ctrl-t");
+    h.cx.simulate_keystrokes("tab shift-tab tab");
+    assert!(h.bar_open());
+    // Typing still goes into the bar.
+    h.cx.simulate_input("example.org");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(
+        h.user_commands(),
+        [Command::NewTab {
+            input: Some("example.org".into())
+        }]
+    );
+}

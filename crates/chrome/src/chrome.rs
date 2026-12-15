@@ -32,6 +32,7 @@ pub struct Chrome {
     toast: Option<(String, u64)>,
     toast_generation: u64,
     /// Space a keyboard switch (Ctrl+1..9) is heading to: shown without the cross-fade.
+    /// Cleared by the next state update, whether or not the switch landed.
     instant_switch: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -132,9 +133,8 @@ impl Chrome {
             let colors = input_colors(&self.theme, &new_color);
             self.input.update(cx, |input, _| input.colors = colors);
         }
-        if self.state.active_space_id != state.active_space_id {
-            self.instant_switch = None;
-        }
+        // Used once: a switch that never lands must not make a later one instant.
+        self.instant_switch = None;
         self.state = state;
         let live: std::collections::HashSet<String> = self
             .state
@@ -272,6 +272,22 @@ impl Chrome {
         let m = &k.modifiers;
         let cmd = m.secondary(cx) && !m.alt && !m.shift;
         let key = k.key.as_str();
+        // Ctrl+Tab / Ctrl+PgDn: next tab; Ctrl+Shift+Tab / Ctrl+PgUp: previous (Ctrl on every
+        // platform, like other browsers).
+        if m.control && !m.alt && !m.platform {
+            let step = match (key, m.shift) {
+                ("tab", false) | ("pagedown", false) => Some(1),
+                ("tab", true) | ("pageup", false) => Some(-1),
+                _ => None,
+            };
+            if let Some(step) = step {
+                self.close_command_bar(window, cx);
+                if let Some(tab_id) = neighbour_tab(&self.state, step) {
+                    self.send(Command::ActivateTab { tab_id }, cx);
+                }
+                return true;
+            }
+        }
         match (cmd, key) {
             (true, "l") => self.open_command_bar(BarMode::Navigate, window, cx),
             (true, "t") => self.open_command_bar(BarMode::NewTab, window, cx),
@@ -336,7 +352,9 @@ impl Chrome {
             }
             "down" if count > 0 => bar.selected = (bar.selected + 1) % count,
             "up" if count > 0 => bar.selected = (bar.selected + count - 1) % count,
-            "tab" if count > 0 => {
+            // Tab never leaves the bar, even without rows: focus must not move behind it.
+            "tab" if count == 0 => {}
+            "tab" => {
                 bar.selected = if shift {
                     (bar.selected + count - 1) % count
                 } else {
@@ -375,6 +393,26 @@ fn active_tab(state: &State) -> Option<&Tab> {
     let space = active_space(state);
     let id = space.active_tab_id.as_deref()?;
     space.pinned.iter().chain(&space.tabs).find(|t| t.id == id)
+}
+
+/// The tab `step` places after (or before, if negative) the active one in the active space,
+/// wrapping around; the first tab if none is active.
+fn neighbour_tab(state: &State, step: isize) -> Option<String> {
+    let space = active_space(state);
+    let order: Vec<&Tab> = space.pinned.iter().chain(&space.tabs).collect();
+    let len = order.len() as isize;
+    if len == 0 {
+        return None;
+    }
+    let next = match space
+        .active_tab_id
+        .as_deref()
+        .and_then(|id| order.iter().position(|t| t.id == id))
+    {
+        Some(i) => (i as isize + step).rem_euclid(len),
+        None => 0,
+    };
+    Some(order[next as usize].id.clone())
 }
 
 fn input_colors(theme: &Theme, space_color: &str) -> InputColors {
@@ -1170,5 +1208,29 @@ mod tests {
         cx.simulate_keystrokes("home");
         cx.run_until_parked();
         input.read_with(cx, |input, _| assert_eq!(input.scroll_x, px(0.)));
+    }
+
+    #[gpui::test]
+    fn a_lost_keyboard_switch_does_not_skip_the_next_fade(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = State::default();
+        state
+            .apply(Command::NewSpace {
+                name: "Work".into(),
+                color: "#5b8def".into(),
+                icon: Icon::Work,
+            })
+            .unwrap();
+        let (chrome, cx) = cx.add_window_view({
+            let state = state.clone();
+            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+        });
+        // Nobody applies the commands: the ActivateSpace from Ctrl+1 never lands.
+        cx.simulate_keystrokes("ctrl-1");
+        let pending = chrome.read_with(cx, |chrome, _| chrome.instant_switch.clone());
+        assert_eq!(pending, Some(state.spaces[0].id.clone()));
+        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
+        let pending = chrome.read_with(cx, |chrome, _| chrome.instant_switch.clone());
+        assert_eq!(pending, None);
     }
 }
