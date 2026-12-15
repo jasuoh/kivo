@@ -26,3 +26,15 @@ Format:
 - **Prevent:** when `main` has moved since a PR's last CI run, merge `origin/main` into the branch
   and run the whole-repository test command (AGENTS.md section 2) before merging, not only the
   PR's own crate.
+
+## 2026-12-15 – Every CEF `set_preference` failed silently
+
+- **Symptom:** `set_preference` returned 0 with an empty error for every hardening preference,
+  although `has_preference` and `can_set_preference` returned 1; none of them took effect (#49).
+- **Cause:** cef-rs `CefString::default()` converts to a null `cef_string_t*`. Passed as the
+  `string_byref` error out-parameter, it makes CEF's C-to-C++ wrapper return 0 without calling
+  `SetPreference` at all.
+- **Fix:** #52 passes a pointer to a real, empty `cef_string_t` (`call_with_error` in
+  `crates/webview/src/runtime.rs`) and reads every preference back after setting it.
+- **Prevent:** never pass `CefString::default()` as a CEF out-parameter; the test
+  `error_out_parameter_is_never_null_and_is_read_back` guards `call_with_error`.

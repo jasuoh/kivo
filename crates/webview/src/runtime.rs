@@ -184,15 +184,25 @@ fn call_with_error(call: impl FnOnce(&mut CefString) -> i32) -> Result<(), Strin
     if ok == 1 { Ok(()) } else { Err(message) }
 }
 
-/// A CEF value holding `value`.
-fn pref_value(value: PrefValue) -> cef::Value {
-    let v = cef::value_create().expect("cef_value_create");
+/// A CEF value holding `value`, or `None` if CEF could not create one.
+fn pref_value(value: PrefValue) -> Option<cef::Value> {
+    let v = cef::value_create()?;
     match value {
         PrefValue::Bool(b) => v.set_bool(b.into()),
         PrefValue::Int(i) => v.set_int(i),
         PrefValue::Str(s) => v.set_string(Some(&CefString::from(s))),
     };
-    v
+    Some(v)
+}
+
+/// `value` written like a [`PrefValue`] (`Bool(true)`, `Int(2)`, `Str("x")`), other types by name.
+fn describe(value: &cef::Value) -> String {
+    match value.get_type() {
+        ValueType::BOOL => format!("Bool({})", value.bool() == 1),
+        ValueType::INT => format!("Int({})", value.int()),
+        ValueType::STRING => format!("Str({:?})", CefString::from(&value.string()).to_string()),
+        other => format!("{other:?}"),
+    }
 }
 
 /// Whether `value` has the type and value of `expected`.
@@ -204,6 +214,27 @@ fn value_matches(value: &cef::Value, expected: PrefValue) -> bool {
             value.get_type() == ValueType::STRING
                 && CefString::from(&value.string()).to_string() == s
         }
+    }
+}
+
+/// Judges one preference after setting it (`set`) and reading it back (`read`): `Ok` if it holds
+/// `expected`, with a line to log when setting it failed anyway (another store such as a
+/// command-line switch holds the value), `Err` with a line to log if it does not hold it.
+fn pref_outcome(
+    name: &str,
+    expected: PrefValue,
+    set: Result<(), String>,
+    read: Option<&cef::Value>,
+) -> Result<Option<String>, String> {
+    match (read, set) {
+        (Some(read), set) if value_matches(read, expected) => Ok(set
+            .err()
+            .map(|e| format!("webview: preference {name} held by another store: {e}"))),
+        (read, set) => Err(format!(
+            "webview: preference {name} not applied ({}): reads back as {}, not {expected:?}",
+            set.err().unwrap_or_else(|| "set".into()),
+            read.map_or_else(|| "nothing".into(), describe),
+        )),
     }
 }
 
@@ -226,22 +257,29 @@ fn apply_prefs(profile: Option<cef::RequestContext>) {
             );
             continue;
         };
+        // A panic here would unwind into CEF's C callback and abort the browser: log and skip.
+        let Some(mut value) = pref_value(pref.value) else {
+            eprintln!(
+                "webview: cannot set preference {}: CEF could not create a value",
+                pref.name
+            );
+            continue;
+        };
         let name = CefString::from(pref.name);
-        let mut value = pref_value(pref.value);
         // A pref a switch already set (command-line pref store) is not user modifiable: setting
         // it fails, yet it holds the value. The read-back decides.
         let set = call_with_error(|error| {
             manager.set_preference(Some(&name), Some(&mut value), Some(error))
         });
-        match manager.preference(Some(&name)) {
-            Some(read) if value_matches(&read, pref.value) => applied += 1,
-            read => eprintln!(
-                "webview: preference {} not applied ({}): reads back as type {:?}, not {:?}",
-                pref.name,
-                set.err().unwrap_or_else(|| "set".into()),
-                read.map(|v| v.get_type()),
-                pref.value
-            ),
+        let read = manager.preference(Some(&name));
+        match pref_outcome(pref.name, pref.value, set, read.as_ref()) {
+            Ok(note) => {
+                applied += 1;
+                if let Some(note) = note {
+                    eprintln!("{note}");
+                }
+            }
+            Err(line) => eprintln!("{line}"),
         }
     }
     eprintln!(
@@ -338,21 +376,50 @@ mod tests {
             PrefValue::Str("default_public_interface_only"),
         ] {
             assert!(
-                value_matches(&pref_value(expected), expected),
+                value_matches(&pref_value(expected).expect("value"), expected),
                 "{expected:?}"
             );
         }
         assert!(!value_matches(
-            &pref_value(PrefValue::Bool(true)),
+            &pref_value(PrefValue::Bool(true)).expect("value"),
             PrefValue::Bool(false)
         ));
         assert!(!value_matches(
-            &pref_value(PrefValue::Int(0)),
+            &pref_value(PrefValue::Int(0)).expect("value"),
             PrefValue::Bool(false)
         ));
         assert!(!value_matches(
-            &pref_value(PrefValue::Str("a")),
+            &pref_value(PrefValue::Str("a")).expect("value"),
             PrefValue::Str("b")
         ));
+    }
+
+    #[test]
+    fn pref_outcome_logs_set_errors_and_the_value_read_back() {
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        let name = "net.network_prediction_options";
+        let want = PrefValue::Int(2);
+        let same = pref_value(want).expect("value");
+        let other = pref_value(PrefValue::Str("x")).expect("value");
+        assert_eq!(pref_outcome(name, want, Ok(()), Some(&same)), Ok(None));
+        // Set failed, but another store (a switch) holds the value: applied, error still logged.
+        assert_eq!(
+            pref_outcome(name, want, Err("not user modifiable".into()), Some(&same)),
+            Ok(Some(format!(
+                "webview: preference {name} held by another store: not user modifiable"
+            )))
+        );
+        assert_eq!(
+            pref_outcome(name, want, Err("denied".into()), Some(&other)),
+            Err(format!(
+                "webview: preference {name} not applied (denied): reads back as Str(\"x\"), not Int(2)"
+            ))
+        );
+        assert_eq!(
+            pref_outcome(name, want, Ok(()), None),
+            Err(format!(
+                "webview: preference {name} not applied (set): reads back as nothing, not Int(2)"
+            ))
+        );
     }
 }
