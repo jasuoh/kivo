@@ -29,8 +29,8 @@ Format:
 
 ## 2026-12-15 – Every CEF `set_preference` failed silently
 
-- **Symptom:** none of the hardening preferences took effect (#49): a fresh profile still sent
-  startup requests to Google, and `set_preference` returned 0 with an empty error message.
+- **Symptom:** `set_preference` returned 0 with an empty error for every hardening preference,
+  although `has_preference` and `can_set_preference` returned 1; none of them took effect (#49).
 - **Cause:** cef-rs `CefString::default()` converts to a null `cef_string_t*`. Passed as the
   `string_byref` error out-parameter, it makes CEF's C-to-C++ wrapper return 0 without calling
   `SetPreference` at all.
