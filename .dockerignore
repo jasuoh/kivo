@@ -1,0 +1,3 @@
+# The image only needs the toolchain pin; everything else is bind-mounted at run time.
+*
+!rust-toolchain.toml
