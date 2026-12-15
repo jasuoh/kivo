@@ -11,6 +11,8 @@ Xvfb for headless runs.
 - One container engine, any of:
   - Docker, rootless or rootful through the `docker` group;
   - Podman, rootless.
+- An x86-64 machine: the image installs the x86-64 build of rustup (its sha256 is pinned in the
+  `Dockerfile`).
 - About 6 GB of free disk for the cache (CEF, cargo registry, target dir) plus about 2 GB for the image.
 
 `ENGINE` defaults to `docker` if it is installed, else `podman`; set `ENGINE=podman` to choose.
@@ -19,7 +21,7 @@ Xvfb for headless runs.
 
 ```bash
 make            # list the targets
-make image      # build the dev image (a few minutes, once)
+make image      # build the dev image (a few minutes; other targets build it when missing)
 make test       # cargo fmt --check, clippy -D warnings, cargo test
 make smoke      # headless start under Xvfb, screenshot in .playwright-cli/docker-smoke.png
 make run        # the browser window on your desktop
@@ -27,25 +29,31 @@ make run        # the browser window on your desktop
 
 The first `make test` downloads CEF (about 340 MB, 1 GB unpacked) into the cache; later runs reuse
 it. Other targets: `make lint`, `make fmt`, `make build` (release build of `browser-app`),
-`make shell` (a shell in the container) and `make clean` (delete the cache).
+`make shell` (a shell in the container) and `make clean` (delete the cache, see below).
 Pass arguments to the browser with `ARGS`, e.g. `make run ARGS=https://example.org`.
 
 ## The cache and small home quotas
 
-Everything big lives in `CACHE` (default `~/.cache/browser-dev`), bind-mounted into the container:
+Everything big lives in `BROWSER_CACHE` (default `~/.cache/browser-dev`), bind-mounted into the container:
 `cargo/` (cargo home), `cef/` (`CEF_PATH`), `target/` (separate from a host `target/`) and
-`home/` (`HOME` in the container, holds the browser profile). The image itself contains only the
-toolchain and system packages.
+`home/` (`HOME` in the container, holds the browser profile; `make smoke` uses its own
+`smoke-home/`). The image itself contains only the toolchain and system packages. Its tag is a hash
+of `Dockerfile` and `rust-toolchain.toml`, so a toolchain bump builds a new image on the next
+`make` run; remove old ones with `docker image prune` (or `podman image prune`).
 
 If your home directory has a small quota, put the cache on a bigger disk and pass it every time:
 
 ```bash
-make test CACHE=/goinfre/$USER/browser
+make test BROWSER_CACHE=/goinfre/$USER/browser
 ```
 
-or export it once per shell: `export CACHE=/goinfre/$USER/browser`. Docker and Podman keep
+or export it once per shell: `export BROWSER_CACHE=/goinfre/$USER/browser`. Docker and Podman keep
 images in their own storage; for rootless Podman that is `~/.local/share/containers`, which you can
 move with `graphroot` in `~/.config/containers/storage.conf`.
+
+`make clean` deletes only what the Makefile created in `BROWSER_CACHE` (`home/`, `smoke-home/`,
+`cargo/`, `cef/`, `target/`) and the marker file `.browser-dev-cache`, then the directory itself if it
+is empty. Without the marker it refuses, so a mistyped `BROWSER_CACHE` cannot delete other files.
 
 ## Who owns the files
 
@@ -64,7 +72,9 @@ The Makefile detects which one you have (`make` prints it). To force a mapping, 
 
 `make run` mounts `/tmp/.X11-unix` and your Xauthority file (`$XAUTHORITY`, else `~/.Xauthority`)
 into the container, passes `DISPLAY` and shares the host IPC namespace so Chromium can use shared
-memory with the X server. On a Wayland desktop the window opens through XWayland, which GNOME and
+memory with the X server. Run one `make run` per cache at a time: all containers use the hostname
+`browser-dev`, so Chromium cannot detect a second instance on the same profile (the fixed hostname is
+what lets it clear a stale lock after a killed run). On a Wayland desktop the window opens through XWayland, which GNOME and
 KDE start on their own.
 
 The browser runs with `--no-sandbox`: Chromium's sandbox needs user namespaces or a setuid helper,
@@ -76,7 +86,7 @@ which an unprivileged container does not get. Use the container for development 
 |---|---|
 | `permission denied while trying to connect to the Docker daemon socket` | you are not in the `docker` group: ask an admin, or use rootless Podman (`ENGINE=podman`) |
 | `make run`: `Authorization required` or `cannot open display` | check `echo $DISPLAY $XAUTHORITY` in the same shell; on Wayland check that XWayland runs (`ls /tmp/.X11-unix`) |
-| `No space left on device` | move the cache (`CACHE=...`), run `make clean`, prune old images (`docker image prune`) |
+| `No space left on device` | move the cache (`BROWSER_CACHE=...`), run `make clean`, prune old images (`docker image prune`) |
 | Files in the checkout owned by another user | an engine was not detected correctly: set `USER_FLAGS` (see above) and report it |
 | Behind a proxy | pass it through, e.g. `BUILD_FLAGS='--build-arg HTTPS_PROXY=...'` and `RUN_FLAGS='-e HTTPS_PROXY=...'` |
 | `make run` shows a blank area left of the page | the chrome UI is not built: the image has no Node; build `ui/` on a machine with Node (`npm run build --prefix ui`) |

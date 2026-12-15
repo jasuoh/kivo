@@ -55,18 +55,18 @@ RUN apt-get update \
 # At run time CARGO_HOME points into the cache; rustup and the toolchain stay here.
 ENV RUSTUP_HOME=/opt/rustup \
     PATH=/opt/cargo/bin:$PATH
+# x86_64 only. Update both together: sha256 of rustup-init for x86_64-unknown-linux-gnu.
 ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 COPY rust-toolchain.toml /opt/toolchain/rust-toolchain.toml
 RUN curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init \
         "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
-    && curl --proto '=https' --tlsv1.2 -sSf -o /tmp/rustup-init.sha256 \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init.sha256" \
-    && echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum -c - \
+    && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
     && chmod +x /tmp/rustup-init \
     && CARGO_HOME=/opt/cargo /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
     && cd /opt/toolchain \
     && CARGO_HOME=/opt/cargo rustup toolchain install \
     && CARGO_HOME=/opt/cargo rustup default "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" \
-    && rm /tmp/rustup-init /tmp/rustup-init.sha256 \
+    && rm /tmp/rustup-init \
     && chmod -R a+rX /opt/rustup /opt/cargo \
     && rustc --version && cargo clippy --version && cargo fmt --version
