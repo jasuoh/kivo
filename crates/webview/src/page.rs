@@ -5,7 +5,8 @@
 //! Page data (URL, title, favicon, tooltip, status, dialogs, popups) only leaves through
 //! [`Event`]s, cleaned by [`crate::policy`].
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cef::*;
@@ -49,7 +50,8 @@ pub enum Event {
     /// `alert`, `confirm`, `prompt` or `beforeunload`: draw it tab-modal with the origin.
     /// Dropping every clone without answering cancels it.
     Dialog(JsDialog),
-    /// Requests the shield blocked on the current page so far; 0 when a new page starts.
+    /// Distinct requests the shield blocked on the current page so far; 0 when a new page
+    /// starts.
     BlockedCount(u32),
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
     Closed,
@@ -88,8 +90,8 @@ pub(crate) struct Shared {
     rx: Mutex<Option<UnboundedReceiver<Msg>>>,
     focused: AtomicBool,
     fullscreen: AtomicBool,
-    /// Requests the shield blocked on the current page.
-    blocked: AtomicU32,
+    /// URLs the shield blocked on the current page.
+    blocked: Mutex<HashSet<String>>,
     /// [`Page::close`] was called; a browser CEF creates afterwards is closed right away.
     close_requested: AtomicBool,
     /// For a popup until CEF created it: the opener's channel and the popup URL.
@@ -127,7 +129,7 @@ impl Page {
             rx: Mutex::new(Some(rx)),
             focused: AtomicBool::new(false),
             fullscreen: AtomicBool::new(false),
-            blocked: AtomicU32::new(0),
+            blocked: Mutex::new(HashSet::new()),
             close_requested: AtomicBool::new(false),
             opener: Mutex::new(None),
         })
@@ -267,10 +269,10 @@ impl Page {
         self.0.fullscreen.load(Ordering::SeqCst)
     }
 
+    /// Leaves browser fullscreen. CEF takes this only on its UI thread (GPUI runs on another one).
     pub(crate) fn exit_fullscreen(&self) {
-        if let Some(host) = self.host() {
-            host.exit_fullscreen(1);
-        }
+        let mut task = ExitFullscreen::new(self.0.clone());
+        post_task(ThreadId::UI, Some(&mut task));
     }
 
     pub(crate) fn mouse_move(&self, x: i32, y: i32, modifiers: u32, leave: bool) {
@@ -1002,7 +1004,7 @@ wrap_resource_request_handler! {
             let url = CefString::from(&request.url()).to_string();
             let shared = &self.shared;
             if kind == ResourceType::MAIN_FRAME {
-                shared.blocked.store(0, Ordering::SeqCst);
+                lock(&shared.blocked).clear();
                 shared.send(Event::BlockedCount(0));
             }
             let source = if kind == ResourceType::MAIN_FRAME { "" } else { &self.initiator };
@@ -1013,8 +1015,11 @@ wrap_resource_request_handler! {
                     ReturnValue::CONTINUE
                 }
                 Decision::Block => {
-                    let count = shared.blocked.fetch_add(1, Ordering::SeqCst) + 1;
-                    shared.send(Event::BlockedCount(count));
+                    // Chromium asks again for a blocked image: count each URL once per page.
+                    let mut blocked = lock(&shared.blocked);
+                    if blocked.insert(url) {
+                        shared.send(Event::BlockedCount(blocked.len() as u32));
+                    }
                     ReturnValue::CANCEL
                 }
             }
@@ -1354,6 +1359,21 @@ mod tests {
         popup.close();
         assert!(closed(&page));
         assert!(popup.adopt().is_none());
+    }
+}
+
+wrap_task! {
+    struct ExitFullscreen {
+        shared: Arc<Shared>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(host) = lock(&self.shared.browser).as_ref().and_then(|b| b.host()) {
+                // The view keeps its size: the page is drawn in its card either way.
+                host.exit_fullscreen(0);
+            }
+        }
     }
 }
 
