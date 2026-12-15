@@ -48,9 +48,12 @@ impl Render for Probe {
     }
 }
 
+/// A probe and what it saw.
+type Probed = (Entity<Probe>, Rc<RefCell<Seen>>);
+
 struct Harness<'a> {
     chrome: Entity<Chrome>,
-    probes: Vec<(Entity<Probe>, Rc<RefCell<Seen>>)>,
+    probes: Vec<Probed>,
     card: Bounds<Pixels>,
     sent: Rc<RefCell<Vec<Command>>>,
     tab_ids: Vec<String>,
@@ -84,7 +87,7 @@ async fn open<'a>(cx: &'a mut TestAppContext, urls: &[&str], split: bool) -> Har
             .unwrap();
     }
     let names = ["probe-0", "probe-1", "probe-2"];
-    let probes: Rc<RefCell<Vec<(Entity<Probe>, Rc<RefCell<Seen>>)>>> = Rc::default();
+    let probes: Rc<RefCell<Vec<Probed>>> = Rc::default();
     let bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::default();
     let sent: Rc<RefCell<Vec<Command>>> = Rc::default();
     let (probes_in, bounds_in, sent_in, ids) = (
