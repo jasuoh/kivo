@@ -8,7 +8,8 @@ use gpui::{
     Animation, AnimationExt, App, Bounds, BoxShadow, Context, CursorStyle, Div, DragMoveEvent,
     ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
     MouseButton, MouseMoveEvent, Pixels, Role, SharedString, Stateful, Subscription,
-    Transformation, Window, canvas, div, ease_out_quint, percentage, point, prelude::*, px, svg,
+    Transformation, Window, canvas, div, ease_out_quint, percentage, point, prelude::*, px,
+    relative, svg,
 };
 
 use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
@@ -36,6 +37,8 @@ pub struct Chrome {
     instant_switch: Option<String>,
     /// Compact mode: the sidebar overlay that slides in from the left edge.
     peek: Peek,
+    /// Whether the drag in progress (if any) is a tab, not the split view divider.
+    tab_drag: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -175,6 +178,7 @@ impl Chrome {
                 started: Instant::now(),
                 generation: 0,
             },
+            tab_drag: false,
             _subscriptions: vec![subscription, interceptor],
         }
     }
@@ -286,18 +290,28 @@ impl Chrome {
 
     /// Compact mode: the pointer at the left edge slides the sidebar in; moving away from it
     /// (not while a tab is dragged out of it) slides it out.
-    fn on_pointer_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    ///
+    /// Moves over the overlay never get here (it occludes the root), so any move outside the
+    /// edge strip and the overlay's rectangle (its margins included) closes it.
+    fn on_pointer_move(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         if !self.state.compact {
             return;
         }
-        let x = f32::from(event.position.x);
+        let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
         let size = &self.theme.size;
+        let height = f32::from(window.viewport_size().height);
+        let margin = size.card_margin;
+        let over_overlay = x <= size.sidebar_width + margin && y >= margin && y <= height - margin;
         if x <= size.compact_edge {
             self.set_peek(true, cx);
-        } else if self.peek.open
-            && x > size.sidebar_width + size.card_margin
-            && !cx.has_active_drag()
-        {
+        } else if !over_overlay && !cx.has_active_drag() {
+            self.set_peek(false, cx);
+        }
+    }
+
+    /// The pointer left the window: the overlay slides out (not while a tab is dragged).
+    fn on_pointer_exit(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_active_drag() {
             self.set_peek(false, cx);
         }
     }
@@ -353,7 +367,7 @@ impl Chrome {
     }
 
     /// Makes an element a drag source for `tab`.
-    fn draggable(&self, el: Stateful<Div>, tab: &Tab) -> Stateful<Div> {
+    fn draggable(&self, el: Stateful<Div>, tab: &Tab, cx: &mut Context<Self>) -> Stateful<Div> {
         let label: SharedString = plain(
             if tab.title.is_empty() {
                 &tab.url
@@ -364,11 +378,13 @@ impl Chrome {
         )
         .into();
         let (look, theme) = (self.look(), self.theme.clone());
+        let this = cx.entity().downgrade();
         el.on_drag(
             DraggedTab {
                 tab_id: tab.id.clone(),
             },
             move |_, _, _, cx| {
+                this.update(cx, |this, _| this.tab_drag = true).ok();
                 let (label, theme) = (label.clone(), theme.clone());
                 cx.new(|_| TabPreview { label, look, theme })
             },
@@ -777,7 +793,7 @@ impl Chrome {
         let (activate_id, close_id, key_id) = (tab.id.clone(), tab.id.clone(), tab.id.clone());
         let (own_id, space_id) = (tab.id.clone(), self.state.active_space_id.clone());
         let row = div().id(ElementId::Name(format!("tab-{}", tab.id).into()));
-        self.draggable(row, tab)
+        self.draggable(row, tab, cx)
             .debug_selector(|| format!("tab-row-{index}"))
             // Dropped on a row, a tab takes that row's place.
             .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(look.active))
@@ -879,26 +895,6 @@ impl Chrome {
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                 this.drop_tab(dragged, grid_space.clone(), end, true, cx)
             }));
-        if space.pinned.is_empty() {
-            // Shown only while a tab is dragged: drop here to pin.
-            return grid.child(
-                div()
-                    .id("pin-zone")
-                    .debug_selector(|| "pin-zone".into())
-                    .w_full()
-                    .h(px(t.size.pinned_tile_height))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(t.radius.card))
-                    .border_1()
-                    .border_color(look.line)
-                    .text_size(px(t.font.caption))
-                    .text_color(look.ink_3)
-                    .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(look.hover))
-                    .child("Drop here to pin"),
-            );
-        }
         for (index, tab) in space.pinned.iter().enumerate() {
             let active = space.active_tab_id.as_deref() == Some(tab.id.as_str());
             let handle = self.handle(format!("tab:{}", tab.id), cx);
@@ -915,7 +911,7 @@ impl Chrome {
             let favicon = self.favicon(tab, ElementId::Name(format!("spin-{}", tab.id).into()), cx);
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             grid = grid.child(
-                self.draggable(tile, tab)
+                self.draggable(tile, tab, cx)
                     .debug_selector(|| format!("pinned-{index}"))
                     .drag_over::<DraggedTab>(move |s, _, _, _| s.border_color(look.ring))
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
@@ -996,7 +992,35 @@ impl Chrome {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.send(Command::SetShield { enabled: !enabled }, cx)
             }));
+        // With nothing pinned, a tab drag shows a pin drop zone over the navigation row (the
+        // row is no drop target), so nothing below it moves under the pointer.
+        let pin_zone =
+            (space.pinned.is_empty() && self.tab_drag && cx.has_active_drag()).then(|| {
+                let space_id = space.id.clone();
+                div()
+                    .id("pin-zone")
+                    .debug_selector(|| "pin-zone".into())
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(t.radius.small))
+                    .bg(t.color.overlay)
+                    .border_1()
+                    .border_color(look.line)
+                    .text_size(px(t.font.caption))
+                    .text_color(look.ink_3)
+                    .drag_over::<DraggedTab>(move |s, _, _, _| {
+                        s.bg(look.active).text_color(look.ink)
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                        this.drop_tab(dragged, space_id.clone(), 0, true, cx)
+                    }))
+                    .child("Drop here to pin")
+            });
         let nav = div()
+            .relative()
             .flex()
             .items_center()
             .gap(px(2.))
@@ -1004,7 +1028,8 @@ impl Chrome {
             .child(forward)
             .child(reload)
             .child(div().flex_1())
-            .child(shield_button);
+            .child(shield_button)
+            .children(pin_zone);
 
         let mut tabs = div()
             .id("tabs")
@@ -1142,7 +1167,7 @@ impl Chrome {
             .gap(px(t.size.sidebar_padding))
             .p(px(t.size.sidebar_padding))
             .child(nav)
-            .when(!space.pinned.is_empty() || cx.has_active_drag(), |d| {
+            .when(!space.pinned.is_empty(), |d| {
                 d.child(self.pinned_grid(&space, cx))
             })
             .child(space_title)
@@ -1241,23 +1266,29 @@ impl Chrome {
         let right = slot("split-right", &split.right, 1.0 - ratio);
         let handle = self.handle("divider", cx);
         let ratio = split.ratio;
+        // The hit area is `icon_button` wide (MASTER.md: hit areas >= 28 px), centred on the
+        // 8 px gap and drawn above both slots; the gap's left edge is at (W - gap) * ratio.
+        let hit = t.size.icon_button.max(SPLIT_GAP);
+        let r = split.ratio as f32;
+        let offset = SPLIT_GAP / 2.0 - SPLIT_GAP * r - hit / 2.0;
         let divider = div()
             .id("split-divider")
             .debug_selector(|| "split-divider".into())
+            .group("split-divider")
             .track_focus(&handle)
             .role(Role::Splitter)
             .aria_label("Resize split view")
             .aria_numeric_value((ratio * 100.0).round())
-            .w(px(SPLIT_GAP))
-            .flex_none()
-            .h_full()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(offset))
+            .w(px(hit))
             .flex()
-            .items_center()
             .justify_center()
             .cursor(CursorStyle::ResizeLeftRight)
-            .bg(look.line)
-            .hover(move |s| s.bg(look.active))
-            .border(px(look.ring_width / 2.0))
+            .rounded(px(t.radius.small))
+            .border(px(look.ring_width))
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(look.ring))
             .on_drag(DraggedDivider, |_, _, _, cx| cx.new(|_| NoPreview))
@@ -1272,11 +1303,29 @@ impl Chrome {
             }))
             .child(
                 div()
-                    .w(px(2.))
-                    .h(px(t.size.row_height))
-                    .rounded_full()
-                    .bg(look.ink_3),
+                    .w(px(SPLIT_GAP))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(look.line)
+                    .group_hover("split-divider", move |s| s.bg(look.active))
+                    .child(
+                        div()
+                            .w(px(2.))
+                            .h(px(t.size.row_height))
+                            .rounded_full()
+                            .bg(look.ink_3),
+                    ),
             );
+        // A zero-width anchor at `ratio` of the width; the divider hangs from it.
+        let anchor = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(r))
+            .w(px(0.))
+            .child(divider);
         div()
             .id("split")
             .absolute()
@@ -1288,8 +1337,9 @@ impl Chrome {
                 }),
             )
             .child(left)
-            .child(divider)
+            .child(div().w(px(SPLIT_GAP)).flex_none())
             .child(right)
+            .child(anchor)
     }
 
     fn card(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1298,7 +1348,13 @@ impl Chrome {
         let shadow_color: Hsla = t.color.shadow.into();
         let margin = t.size.card_margin;
         let entity = cx.entity();
-        let split = active_space(&self.state).split.clone();
+        // The split shows while one of its tabs is active; any other tab shows alone (the
+        // split stays stored, so going back to one of its tabs shows it again).
+        let active = active_space(&self.state).active_tab_id.as_deref();
+        let split = active_space(&self.state)
+            .split
+            .clone()
+            .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let body = match &split {
             Some(split) => self.split_view(split, cx).into_any_element(),
             None => self.placeholder(active_tab(&self.state)).into_any_element(),
@@ -1538,6 +1594,7 @@ impl Chrome {
             .w(px(width))
             // Pointer events over the overlay never reach the page beneath.
             .occlude()
+            .on_mouse_exit(cx.listener(|this, _, _, cx| this.on_pointer_exit(cx)))
             .rounded(px(t.radius.card))
             .bg(self.current_ground())
             .border_1()
@@ -1564,6 +1621,9 @@ impl Chrome {
 
 impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.tab_drag = false;
+        }
         let overlay = self.sidebar_overlay(window, cx);
         let t = &self.theme;
         let (from, to) = (self.fade.from, self.fade.to);
@@ -1581,9 +1641,10 @@ impl Render for Chrome {
             .text_size(px(t.font.row))
             .text_color(t.color.ink_2)
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_move(
-                cx.listener(|this, e: &MouseMoveEvent, _, cx| this.on_pointer_move(e, cx)),
-            )
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                this.on_pointer_move(e, window, cx)
+            }))
+            .on_mouse_exit(cx.listener(|this, _, _, cx| this.on_pointer_exit(cx)))
             .when(!self.state.compact, |d| d.child(self.sidebar(cx)))
             .child(self.card(cx))
             .children(overlay);

@@ -197,10 +197,12 @@ pub fn suggestions(
     out
 }
 
-/// For a lowercase query that asks for split view ("spl", "split", "split with ex", "split ex"),
+/// For a lowercase query that asks for split view (at least "spl": "split", "split with ex",
+/// "split ex"),
 /// the words that filter the tabs; `None` for any other query.
 fn split_query(needle: &str) -> Option<&str> {
-    if needle.is_empty() {
+    // "s" and "sp" match too much; "spl" is where the intent shows.
+    if needle.len() < 3 {
         return None;
     }
     if "split with".starts_with(needle) {
@@ -408,7 +410,15 @@ mod tests {
             s.iter()
                 .all(|s| !matches!(s.command, Command::Split { .. }))
         );
-        // Other words do not offer splitting.
+        // Too short, or other words: no split rows.
+        for query in ["s", "sp"] {
+            let s = suggestions(query, BarMode::Navigate, &state, &palette(), 200, 8);
+            assert!(
+                s.iter()
+                    .all(|s| !matches!(s.command, Command::Split { .. })),
+                "{query}"
+            );
+        }
         let s = suggestions("rust", BarMode::Navigate, &state, &palette(), 200, 8);
         assert!(
             s.iter()

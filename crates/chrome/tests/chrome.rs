@@ -7,8 +7,8 @@ use browser_chrome::{Chrome, Theme, in_memory};
 use browser_model::Split;
 use browser_model::{Command, State};
 use gpui::{
-    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px,
+    AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseExitEvent, Pixels, Point,
+    TestAppContext, VisualTestContext, point, px,
 };
 
 struct Harness<'a> {
@@ -391,6 +391,22 @@ async fn in_compact_mode_the_sidebar_slides_in_at_the_left_edge(cx: &mut TestApp
 
     h.move_to(point(px(x + width / 2.0), px(y + height / 2.0)));
     assert!(!h.overlay_open());
+
+    // Leaving through the top margin, above the overlay, closes it too.
+    h.move_to(point(px(1.), px(y + height / 2.0)));
+    assert!(h.overlay_open());
+    h.move_to(point(px(100.), px(2.)));
+    assert!(!h.overlay_open());
+
+    // So does leaving the window.
+    h.move_to(point(px(1.), px(y + height / 2.0)));
+    assert!(h.overlay_open());
+    h.cx.simulate_event(MouseExitEvent {
+        position: point(px(-5.), px(y + height / 2.0)),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    });
+    assert!(!h.overlay_open());
 }
 
 #[gpui::test]
@@ -465,6 +481,7 @@ async fn dragging_the_divider_sends_the_ratio(cx: &mut TestAppContext) {
     let (x, y, width, height) = card(&h);
     let gap = 8.0;
     let divider = h.bounds("split-divider");
+    assert!(divider.size.width >= px(28.), "{divider:?}");
     let at = |ratio: f32| {
         point(
             px(x + (width - gap) * ratio + gap / 2.0),
@@ -472,7 +489,14 @@ async fn dragging_the_divider_sends_the_ratio(cx: &mut TestAppContext) {
         )
     };
 
-    h.drag(divider.center(), at(0.3));
+    // Grabbed 10 px right of the gap's centre, over the right slot: still the divider.
+    let grab = point(divider.center().x + px(10.), divider.center().y);
+    h.start_drag(grab);
+    assert!(
+        h.cx.debug_bounds("pin-zone").is_none(),
+        "the pin zone is for tabs only"
+    );
+    h.finish_drag(at(0.3));
     assert!(
         (last_ratio(&h) - 0.3).abs() < 0.01,
         "{:?}",
@@ -520,10 +544,15 @@ async fn dragging_a_tab_onto_another_reorders(cx: &mut TestAppContext) {
     .await;
     let ids = tab_ids(&h);
     let space = h.state.borrow().spaces[0].id.clone();
-    // Rows are read once the drag has started: the pin drop zone then shows above them.
-    let from = h.bounds("tab-row-2").center();
+    let (from, to) = (
+        h.bounds("tab-row-2").center(),
+        h.bounds("tab-row-0").center(),
+    );
+    let rows = h.bounds("tab-row-0");
     h.start_drag(from);
-    let to = h.bounds("tab-row-0").center();
+    // The pin drop zone does not move the rows under the pointer.
+    assert!(h.cx.debug_bounds("pin-zone").is_some());
+    assert_eq!(h.bounds("tab-row-0"), rows);
     h.finish_drag(to);
     assert_eq!(h.user_commands(), [move_tab(&ids[2], &space, 0, false)]);
     assert_eq!(
@@ -532,10 +561,11 @@ async fn dragging_a_tab_onto_another_reorders(cx: &mut TestAppContext) {
     );
 
     // Down the list: the dragged tab takes the target's place.
-    let from = h.bounds("tab-row-0").center();
-    h.start_drag(from);
-    let to = h.bounds("tab-row-2").center();
-    h.finish_drag(to);
+    let (from, to) = (
+        h.bounds("tab-row-0").center(),
+        h.bounds("tab-row-2").center(),
+    );
+    h.drag(from, to);
     assert_eq!(h.user_commands()[1], move_tab(&ids[2], &space, 2, false));
     assert_eq!(
         tab_ids(&h),
@@ -615,4 +645,32 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
     let state = h.state.borrow();
     assert_eq!(state.spaces[1].tabs[1].id, ids[0]);
     assert_eq!(state.spaces[0].tabs.len(), 1);
+}
+
+#[gpui::test]
+async fn a_tab_outside_the_split_shows_alone(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example", "c.example"]);
+    let space = &state.spaces[0];
+    let (a, b, c) = (
+        space.tabs[0].id.clone(),
+        space.tabs[1].id.clone(),
+        space.tabs[2].id.clone(),
+    );
+    state.apply(split(&a, &b, 0.5)).unwrap();
+    state.apply(activate(&b)).unwrap();
+    let h = open(state, cx).await;
+    assert!(h.cx.debug_bounds("split-left").is_some());
+
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(h.user_commands(), [activate(&c)]);
+    assert!(h.cx.debug_bounds("split-left").is_none(), "c shows alone");
+    assert!(
+        h.state.borrow().spaces[0].split.is_some(),
+        "the split is kept"
+    );
+
+    // Back to a split tab: the split shows again.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(h.user_commands()[1], activate(&a));
+    assert!(h.cx.debug_bounds("split-left").is_some());
 }
