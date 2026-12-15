@@ -1,3 +1,4 @@
+# GPUI 0.3 uses std::mem::DropGuard, stable only since a newer Rust than the repo pin (1.97).
 [toolchain]
-channel = "stable"
+channel = "1.100"
 profile = "minimal"
