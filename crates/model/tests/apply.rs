@@ -580,3 +580,92 @@ fn tab_mut_finds_tabs_in_any_space_for_engine_updates() {
     assert_eq!(state.spaces[0].tabs[0].title, "A");
     assert!(state.tab_mut("nope").is_none());
 }
+
+#[test]
+fn closing_the_only_tab_leaves_an_empty_space_without_active_tab() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    assert_eq!(
+        state.apply(Command::CloseTab { tab_id: a.clone() }),
+        Ok(Effect::Closed { tab_ids: vec![a] })
+    );
+    assert!(active(&state).tabs.is_empty() && active(&state).pinned.is_empty());
+    assert_eq!(active(&state).active_tab_id, None);
+}
+
+#[test]
+fn deleting_a_non_active_space_keeps_the_active_space() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    let work = new_space(&mut state, "Work");
+    let b = new_tab(&mut state, "b.org");
+    state
+        .apply(Command::ActivateSpace {
+            space_id: personal.clone(),
+        })
+        .unwrap();
+    assert_eq!(
+        state.apply(Command::DeleteSpace { space_id: work }),
+        Ok(Effect::Closed { tab_ids: vec![b] })
+    );
+    assert_eq!(state.active_space_id, personal);
+    assert_eq!(active(&state).active_tab_id, Some(a));
+}
+
+#[test]
+fn moving_a_pinned_tab_to_another_space() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    move_tab(&mut state, &a, &personal, 0, true);
+    let work = new_space(&mut state, "Work");
+    move_tab(&mut state, &a, &work, 0, true);
+    let p = space(&state, &personal);
+    assert!(p.pinned.is_empty());
+    assert_eq!(ids(&p.tabs), [b.as_str()]);
+    assert_eq!(ids(&space(&state, &work).pinned), [a.as_str()]);
+}
+
+#[test]
+fn moving_a_tab_into_a_space_without_active_tab_activates_it_there() {
+    let mut state = State::default();
+    let personal = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    let work = new_space(&mut state, "Work");
+    move_tab(&mut state, &a, &work, 0, false);
+    assert_eq!(space(&state, &work).active_tab_id, Some(a.clone()));
+    assert_eq!(space(&state, &personal).active_tab_id, None);
+    // A space that already has an active tab keeps it.
+    let c = new_tab(&mut state, "c.org");
+    move_tab(&mut state, &a, &personal, 0, false);
+    assert_eq!(space(&state, &personal).active_tab_id, Some(a.clone()));
+    move_tab(&mut state, &a, &work, 0, false);
+    assert_eq!(space(&state, &work).active_tab_id, Some(c));
+}
+
+#[test]
+fn content_bounds_must_be_finite_and_non_negative() {
+    let mut state = State::default();
+    let bounds = |x, y, width, height| Command::ContentBounds {
+        x,
+        y,
+        width,
+        height,
+    };
+    for c in [
+        bounds(f64::NAN, 0.0, 1.0, 1.0),
+        bounds(0.0, f64::INFINITY, 1.0, 1.0),
+        bounds(0.0, 0.0, f64::NEG_INFINITY, 1.0),
+        bounds(0.0, 0.0, 1.0, f64::NAN),
+        bounds(-1.0, 0.0, 1.0, 1.0),
+        bounds(0.0, -0.5, 1.0, 1.0),
+        bounds(0.0, 0.0, -1.0, 1.0),
+        bounds(0.0, 0.0, 1.0, -1.0),
+    ] {
+        assert_eq!(state.apply(c), Err(ModelError::InvalidBounds));
+    }
+    assert!(state.apply(bounds(0.0, 0.0, 0.0, 0.0)).is_ok());
+    assert!(!ModelError::InvalidBounds.to_string().is_empty());
+}

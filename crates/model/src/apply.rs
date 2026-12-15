@@ -8,17 +8,17 @@ use crate::types::{Command, Icon, ShieldState, Space, Split, State, Tab};
 /// What the app has to do after [`State::apply`] succeeded.
 ///
 /// Every effect except the engine-only ones (`GoBack`, `GoForward`, `Reload`, `OpenDevTools`,
-/// `ContentBounds`) means: send the current state to the UI.
+/// `ContentBounds`) means: the state changed, re-render the chrome.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// Send the current state to the UI.
+    /// Re-render the chrome from the current state.
     SendState,
-    /// Load `url` in the tab (create its view if it has none), then send the state.
+    /// Load `url` in the tab (create its view if it has none), then re-render the chrome.
     Load {
         tab_id: String,
         url: String,
     },
-    /// These tabs were removed: destroy their views, then send the state.
+    /// These tabs were removed: destroy their views, then re-render the chrome.
     Closed {
         tab_ids: Vec<String>,
     },
@@ -34,7 +34,7 @@ pub enum Effect {
     OpenDevTools {
         tab_id: String,
     },
-    /// Lay the content views out in this rectangle (CSS px, relative to the window).
+    /// Lay the content views out in this rectangle (logical pixels, relative to the window).
     ContentBounds {
         x: f64,
         y: f64,
@@ -52,6 +52,7 @@ pub enum ModelError {
     NoActiveTab,
     InvalidColor(String),
     InvalidSplit(String),
+    InvalidBounds,
 }
 
 impl fmt::Display for ModelError {
@@ -63,11 +64,15 @@ impl fmt::Display for ModelError {
             Self::NoActiveTab => write!(f, "There is no active tab."),
             Self::InvalidColor(c) => write!(f, "{c:?} is not a #rrggbb colour."),
             Self::InvalidSplit(why) => write!(f, "Invalid split view: {why}."),
+            Self::InvalidBounds => write!(f, "Content bounds must be finite and not negative."),
         }
     }
 }
 
 impl std::error::Error for ModelError {}
+
+/// Colour of the default space, and of restored spaces whose colour is invalid.
+pub(crate) const DEFAULT_COLOR: &str = "#7c6cf2";
 
 impl Default for State {
     /// One space "Personal" with no tabs.
@@ -75,7 +80,7 @@ impl Default for State {
         let space = Space {
             id: new_id(),
             name: "Personal".into(),
-            color: "#7c6cf2".into(),
+            color: DEFAULT_COLOR.into(),
             icon: Icon::Home,
             pinned: Vec::new(),
             tabs: Vec::new(),
@@ -95,7 +100,7 @@ impl Default for State {
 }
 
 impl State {
-    /// Applies one UI command. On error the state is unchanged.
+    /// Applies one chrome command. On error the state is unchanged.
     pub fn apply(&mut self, command: Command) -> Result<Effect, ModelError> {
         match command {
             Command::Ready => Ok(Effect::SendState),
@@ -157,7 +162,7 @@ impl State {
                     &mut target.tabs
                 };
                 list.insert(index.min(list.len()), tab);
-                if from == to && was_active {
+                if (from == to && was_active) || target.active_tab_id.is_none() {
                     target.active_tab_id = Some(tab_id);
                 }
                 Ok(Effect::SendState)
@@ -275,12 +280,20 @@ impl State {
                 y,
                 width,
                 height,
-            } => Ok(Effect::ContentBounds {
-                x,
-                y,
-                width,
-                height,
-            }),
+            } => {
+                if [x, y, width, height]
+                    .iter()
+                    .any(|v| !v.is_finite() || *v < 0.0)
+                {
+                    return Err(ModelError::InvalidBounds);
+                }
+                Ok(Effect::ContentBounds {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+            }
         }
     }
 
@@ -372,7 +385,7 @@ fn after_removal(space: &mut Space, tab_id: &str, pos: usize) {
     }
 }
 
-fn check_color(color: &str) -> Result<(), ModelError> {
+pub(crate) fn check_color(color: &str) -> Result<(), ModelError> {
     let ok = color.len() == 7
         && color.starts_with('#')
         && color[1..].bytes().all(|b| b.is_ascii_hexdigit());
