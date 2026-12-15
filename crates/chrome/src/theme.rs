@@ -1,0 +1,265 @@
+//! The theme: every colour, size, radius and duration the chrome draws with, loaded from a
+//! TOML data file (`themes/default.toml`). Themes are data, never code.
+
+use std::fmt;
+
+use gpui::{Hsla, Rgba};
+use serde::Deserialize;
+
+/// The built-in default theme file.
+pub const DEFAULT_THEME: &str = include_str!("../themes/default.toml");
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theme {
+    pub name: String,
+    pub color: Colors,
+    pub font: Fonts,
+    pub size: Sizes,
+    pub radius: Radii,
+    pub motion: Motion,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Colors {
+    pub base: Rgba,
+    pub ground_tint: f32,
+    pub ink: Rgba,
+    pub ink_2: Rgba,
+    pub ink_3: Rgba,
+    pub fill_hover: Rgba,
+    pub fill_active: Rgba,
+    pub line: Rgba,
+    pub card: Rgba,
+    pub overlay: Rgba,
+    pub focus_white: f32,
+    pub danger: Rgba,
+    pub shadow: Rgba,
+    pub space_palette: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fonts {
+    pub family: String,
+    pub row: f32,
+    pub caption: f32,
+    pub input: f32,
+    pub small: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sizes {
+    pub sidebar_width: f32,
+    pub sidebar_padding: f32,
+    pub row_height: f32,
+    pub row_gap: f32,
+    pub icon_button: f32,
+    pub icon: f32,
+    pub favicon: f32,
+    pub card_margin: f32,
+    pub pinned_columns: usize,
+    pub pinned_tile_height: f32,
+    pub pinned_gap: f32,
+    pub command_bar_width: f32,
+    pub command_bar_top: f32,
+    pub command_bar_rows: usize,
+    pub focus_ring: f32,
+    pub title_max_chars: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Radii {
+    pub small: f32,
+    pub row: f32,
+    pub card: f32,
+    pub overlay: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Motion {
+    pub space_fade_ms: u64,
+    pub spinner_ms: u64,
+    pub toast_ms: u64,
+}
+
+/// A theme file that cannot be used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeError(pub String);
+
+impl fmt::Display for ThemeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid theme: {}", self.0)
+    }
+}
+
+impl std::error::Error for ThemeError {}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::from_toml(DEFAULT_THEME).expect("the built-in theme is valid")
+    }
+}
+
+impl Theme {
+    /// Parses and validates a theme file.
+    pub fn from_toml(text: &str) -> Result<Self, ThemeError> {
+        let theme: Theme = toml::from_str(text).map_err(|e| ThemeError(e.to_string()))?;
+        theme.validate()?;
+        Ok(theme)
+    }
+
+    fn validate(&self) -> Result<(), ThemeError> {
+        let c = &self.color;
+        for (name, v) in [
+            ("ground_tint", c.ground_tint),
+            ("focus_white", c.focus_white),
+        ] {
+            if !(0.0..=1.0).contains(&v) {
+                return Err(ThemeError(format!("color.{name} must be in 0..=1")));
+            }
+        }
+        if c.space_palette.is_empty() {
+            return Err(ThemeError("color.space_palette is empty".into()));
+        }
+        if let Some(bad) = c.space_palette.iter().find(|s| parse_hex(s).is_none()) {
+            return Err(ThemeError(format!(
+                "color.space_palette entry {bad:?} is not #rrggbb"
+            )));
+        }
+        let s = &self.size;
+        let positive = [
+            ("font.row", self.font.row),
+            ("font.caption", self.font.caption),
+            ("font.input", self.font.input),
+            ("font.small", self.font.small),
+            ("size.sidebar_width", s.sidebar_width),
+            ("size.row_height", s.row_height),
+            ("size.icon_button", s.icon_button),
+            ("size.icon", s.icon),
+            ("size.favicon", s.favicon),
+            ("size.pinned_tile_height", s.pinned_tile_height),
+            ("size.command_bar_width", s.command_bar_width),
+        ];
+        if let Some((name, _)) = positive.iter().find(|(_, v)| !(*v > 0.0)) {
+            return Err(ThemeError(format!("{name} must be greater than 0")));
+        }
+        if s.pinned_columns == 0 || s.command_bar_rows == 0 || s.title_max_chars == 0 {
+            return Err(ThemeError(
+                "size.pinned_columns, command_bar_rows and title_max_chars must be at least 1"
+                    .into(),
+            ));
+        }
+        if !(0.0..=1.0).contains(&s.command_bar_top) {
+            return Err(ThemeError("size.command_bar_top must be in 0..=1".into()));
+        }
+        Ok(())
+    }
+
+    /// The window ground for a space colour: `base` tinted by the space colour.
+    /// An invalid space colour (never produced by the model) gives the untinted base.
+    pub fn ground(&self, space_color: &str) -> Hsla {
+        match parse_hex(space_color) {
+            Some(space) => mix(self.color.base, space, self.color.ground_tint).into(),
+            None => self.color.base.into(),
+        }
+    }
+
+    /// The focus ring colour for a space colour.
+    pub fn focus(&self, space_color: &str) -> Hsla {
+        let space = parse_hex(space_color).unwrap_or(self.color.ink);
+        let white = Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        };
+        mix(space, white, self.color.focus_white).into()
+    }
+
+    /// The space colour itself, for dots and icons.
+    pub fn space(&self, space_color: &str) -> Hsla {
+        parse_hex(space_color).unwrap_or(self.color.ink_2).into()
+    }
+}
+
+/// Parses a strict `#rrggbb` colour.
+pub fn parse_hex(s: &str) -> Option<Rgba> {
+    let hex = s.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = u32::from_str_radix(hex, 16).ok()?;
+    Some(gpui::rgb(v))
+}
+
+/// Linear mix in sRGB: `t = 0` gives `a`, `t = 1` gives `b`.
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Rgba {
+        r: l(a.r, b.r),
+        g: l(a.g, b.g),
+        b: l(a.b, b.b),
+        a: l(a.a, b.a),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_theme_loads() {
+        let theme = Theme::default();
+        assert_eq!(theme.name, "Default dark");
+        assert_eq!(theme.size.sidebar_width, 240.0);
+        assert_eq!(theme.color.space_palette.len(), 8);
+        assert_eq!(theme.color.ink, gpui::rgb(0xededf0));
+        assert_eq!(theme.color.fill_hover, gpui::rgba(0xffffff0f));
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected() {
+        let text = DEFAULT_THEME.replace("[radius]", "[radius]\nweird = 1.0");
+        assert!(Theme::from_toml(&text).is_err());
+    }
+
+    #[test]
+    fn bad_colours_are_rejected() {
+        let text = DEFAULT_THEME.replace("ink = \"#ededf0\"", "ink = \"red\"");
+        assert!(Theme::from_toml(&text).is_err());
+        let text = DEFAULT_THEME.replace("\"#4f9d8a\"", "\"#4f9d8a80\"");
+        let err = Theme::from_toml(&text).unwrap_err();
+        assert!(err.to_string().contains("space_palette"), "{err}");
+    }
+
+    #[test]
+    fn out_of_range_values_are_rejected() {
+        let text = DEFAULT_THEME.replace("ground_tint = 0.14", "ground_tint = 1.5");
+        assert!(Theme::from_toml(&text).is_err());
+        let text = DEFAULT_THEME.replace("sidebar_width = 240.0", "sidebar_width = 0.0");
+        assert!(Theme::from_toml(&text).is_err());
+    }
+
+    #[test]
+    fn ground_is_base_tinted_by_the_space() {
+        let theme = Theme::default();
+        let base: Hsla = theme.color.base.into();
+        assert_eq!(theme.ground("not a colour"), base);
+        let tinted = Rgba::from(theme.ground("#ffffff"));
+        let expected = 0x0e as f32 / 255.0 * 0.86 + 0.14;
+        assert!((tinted.r - expected).abs() < 1e-3, "{tinted:?}");
+    }
+
+    #[test]
+    fn parse_hex_is_strict() {
+        assert_eq!(parse_hex("#102030"), Some(gpui::rgb(0x102030)));
+        assert_eq!(parse_hex("102030"), None);
+        assert_eq!(parse_hex("#10203"), None);
+        assert_eq!(parse_hex("#1020zz"), None);
+    }
+}
