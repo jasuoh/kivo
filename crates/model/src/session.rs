@@ -54,7 +54,9 @@ impl State {
     /// - spaces and tabs with an id seen before are dropped (the first one wins);
     /// - a tab URL that is not `http(s)` or `about:blank` becomes `about:blank` (trust rule);
     /// - an invalid space colour becomes the default colour;
-    /// - an active tab that is not in its space is cleared;
+    /// - a favicon that is not a `data:image/` URL is dropped;
+    /// - an active tab that is not in its space is replaced by the first tab of
+    ///   `pinned ++ tabs` (or none if the space is empty);
     /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
     ///   its ratio is clamped to 0.2–0.8.
     fn sanitize(&mut self) {
@@ -64,16 +66,30 @@ impl State {
         for space in &mut self.spaces {
             for list in [&mut space.pinned, &mut space.tabs] {
                 list.retain(|t| tab_ids.insert(t.id.clone()));
-                for tab in list.iter_mut().filter(|t| !is_loadable_url(&t.url)) {
-                    tab.url = "about:blank".into();
+                for tab in list.iter_mut() {
+                    if !is_loadable_url(&tab.url) {
+                        tab.url = "about:blank".into();
+                    }
+                    if tab
+                        .favicon
+                        .as_deref()
+                        .is_some_and(|f| !f.starts_with("data:image/"))
+                    {
+                        tab.favicon = None;
+                    }
                 }
             }
             if check_color(&space.color).is_err() {
                 space.color = DEFAULT_COLOR.into();
             }
             let has = |id: &str| space.pinned.iter().chain(&space.tabs).any(|t| t.id == id);
-            if space.active_tab_id.as_deref().is_some_and(|id| !has(id)) {
-                space.active_tab_id = None;
+            if !space.active_tab_id.as_deref().is_some_and(has) {
+                space.active_tab_id = space
+                    .pinned
+                    .iter()
+                    .chain(&space.tabs)
+                    .next()
+                    .map(|t| t.id.clone());
             }
             let split_ok = space.split.as_ref().is_some_and(|s| {
                 has(&s.left) && has(&s.right) && s.left != s.right && s.ratio.is_finite()

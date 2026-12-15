@@ -169,6 +169,9 @@ fn restored_tab_urls_other_than_http_https_or_about_blank_become_about_blank() {
         "about:config",
         "https://",
         "http://x.org/\njavascript:x",
+        "https://example.org/\u{202E}gpj.exe",
+        "https://:80",
+        "https://@",
         " https://example.org",
         "",
     ];
@@ -211,7 +214,11 @@ fn restored_stale_active_tab_and_split_are_cleared() {
         ratio: 0.5,
     });
     let loaded = round_trip(&state_with(vec![s]));
-    assert_eq!(loaded.spaces[0].active_tab_id, None);
+    assert_eq!(
+        loaded.spaces[0].active_tab_id.as_deref(),
+        Some("a"),
+        "falls back to the first tab"
+    );
     assert_eq!(loaded.spaces[0].split, None);
 }
 
@@ -290,4 +297,78 @@ fn restored_invalid_colour_falls_back_to_the_default() {
     s.color = "red".into();
     let loaded = round_trip(&state_with(vec![s]));
     assert_eq!(loaded.spaces[0].color, State::default().spaces[0].color);
+}
+
+#[test]
+fn restored_upper_case_scheme_survives() {
+    let state = state_with(vec![space("s", vec![], vec![tab("a", "HTTPS://x.org")])]);
+    let loaded = round_trip(&state);
+    assert_eq!(loaded.spaces[0].tabs[0].url, "HTTPS://x.org");
+}
+
+#[test]
+fn restored_duplicate_tab_ids_within_one_space_are_dropped() {
+    let s = space(
+        "s",
+        vec![tab("a", "https://pinned.org/")],
+        vec![
+            tab("a", "https://tab.org/"),
+            tab("b", "about:blank"),
+            tab("b", "about:blank"),
+        ],
+    );
+    let loaded = round_trip(&state_with(vec![s]));
+    let s = &loaded.spaces[0];
+    assert_eq!(s.pinned.len(), 1);
+    assert_eq!(s.pinned[0].url, "https://pinned.org/");
+    let tabs: Vec<&str> = s.tabs.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(tabs, ["b"]);
+}
+
+#[test]
+fn restored_space_with_tabs_but_no_active_tab_activates_the_first() {
+    let pinned_first = space(
+        "s1",
+        vec![tab("p", "about:blank")],
+        vec![tab("t", "about:blank")],
+    );
+    let tabs_only = space(
+        "s2",
+        vec![],
+        vec![tab("u", "about:blank"), tab("v", "about:blank")],
+    );
+    let empty = space("s3", vec![], vec![]);
+    let loaded = round_trip(&state_with(vec![pinned_first, tabs_only, empty]));
+    assert_eq!(loaded.spaces[0].active_tab_id.as_deref(), Some("p"));
+    assert_eq!(loaded.spaces[1].active_tab_id.as_deref(), Some("u"));
+    assert_eq!(loaded.spaces[2].active_tab_id, None);
+}
+
+#[test]
+fn restored_favicon_that_is_not_a_data_image_url_is_dropped() {
+    let favicons = [
+        Some("data:image/png;base64,AAAA"),
+        Some("https://evil.org/f.ico"),
+        Some("data:text/html,<b>x</b>"),
+        Some("javascript:alert(1)"),
+        None,
+    ];
+    let tabs = favicons
+        .iter()
+        .enumerate()
+        .map(|(i, f)| Tab {
+            favicon: f.map(Into::into),
+            ..tab(&format!("t{i}"), "about:blank")
+        })
+        .collect();
+    let loaded = round_trip(&state_with(vec![space("s", vec![], tabs)]));
+    let got: Vec<Option<&str>> = loaded.spaces[0]
+        .tabs
+        .iter()
+        .map(|t| t.favicon.as_deref())
+        .collect();
+    assert_eq!(
+        got,
+        [Some("data:image/png;base64,AAAA"), None, None, None, None]
+    );
 }
