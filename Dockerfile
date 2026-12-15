@@ -10,7 +10,8 @@ FROM ${BASE}
 ARG DEBIAN_FRONTEND=noninteractive
 
 # Build tools for cef-dll-sys (cmake, ninja, C++), the CEF runtime libraries, fonts,
-# Xvfb + ImageMagick for `make smoke`.
+# Xvfb + ImageMagick for `make smoke`, and for GPUI (crates/chrome): xkbcommon/xcb and
+# fontconfig headers, Vulkan loader and Mesa's software Vulkan driver (lavapipe) for Xvfb.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bzip2 \
@@ -30,20 +31,27 @@ RUN apt-get update \
         libcups2t64 \
         libdbus-1-3 \
         libexpat1 \
+        libfontconfig-dev \
+        libfreetype-dev \
         libgbm1 \
         libglib2.0-0t64 \
         libnspr4 \
         libnss3 \
         libpango-1.0-0 \
+        libvulkan1 \
         libx11-6 \
+        libx11-xcb-dev \
         libxcb1 \
         libxcomposite1 \
         libxdamage1 \
         libxext6 \
         libxfixes3 \
+        libxkbcommon-dev \
+        libxkbcommon-x11-dev \
         libxkbcommon0 \
         libxrandr2 \
         make \
+        mesa-vulkan-drivers \
         ninja-build \
         pkg-config \
         procps \
