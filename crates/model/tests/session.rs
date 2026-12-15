@@ -174,6 +174,10 @@ fn restored_tab_urls_other_than_http_https_or_about_blank_become_about_blank() {
         "https://@",
         " https://example.org",
         "",
+        "https://\\",
+        "https://[x",
+        "https://[::1]junk",
+        "https://x.org:99999",
     ];
     let tabs = urls
         .iter()
@@ -300,10 +304,10 @@ fn restored_invalid_colour_falls_back_to_the_default() {
 }
 
 #[test]
-fn restored_upper_case_scheme_survives() {
+fn restored_upper_case_scheme_survives_serialized() {
     let state = state_with(vec![space("s", vec![], vec![tab("a", "HTTPS://x.org")])]);
     let loaded = round_trip(&state);
-    assert_eq!(loaded.spaces[0].tabs[0].url, "HTTPS://x.org");
+    assert_eq!(loaded.spaces[0].tabs[0].url, "https://x.org/");
 }
 
 #[test]
@@ -348,6 +352,7 @@ fn restored_space_with_tabs_but_no_active_tab_activates_the_first() {
 fn restored_favicon_that_is_not_a_data_image_url_is_dropped() {
     let favicons = [
         Some("data:image/png;base64,AAAA"),
+        Some("DATA:Image/png;base64,AAAA"),
         Some("https://evil.org/f.ico"),
         Some("data:text/html,<b>x</b>"),
         Some("javascript:alert(1)"),
@@ -369,6 +374,35 @@ fn restored_favicon_that_is_not_a_data_image_url_is_dropped() {
         .collect();
     assert_eq!(
         got,
-        [Some("data:image/png;base64,AAAA"), None, None, None, None]
+        [
+            Some("data:image/png;base64,AAAA"),
+            Some("DATA:Image/png;base64,AAAA"),
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn restored_url_is_stored_serialized_with_the_host_chromium_loads() {
+    let state = state_with(vec![space(
+        "s",
+        vec![],
+        vec![
+            tab("a", "https://x.org\\@evil.org"),
+            tab("b", "https://münchen.de"),
+        ],
+    )]);
+    let loaded = round_trip(&state);
+    let got: Vec<&str> = loaded.spaces[0]
+        .tabs
+        .iter()
+        .map(|t| t.url.as_str())
+        .collect();
+    assert_eq!(
+        got,
+        ["https://x.org/@evil.org", "https://xn--mnchen-3ya.de/"]
     );
 }

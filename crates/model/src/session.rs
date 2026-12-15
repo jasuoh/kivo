@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::apply::{DEFAULT_COLOR, check_color};
-use crate::input::is_loadable_url;
+use crate::input::loadable_url;
 use crate::types::State;
 
 impl State {
@@ -52,9 +52,10 @@ impl State {
 impl State {
     /// Repairs a restored state so that it holds what `apply` would allow:
     /// - spaces and tabs with an id seen before are dropped (the first one wins);
-    /// - a tab URL that is not `http(s)` or `about:blank` becomes `about:blank` (trust rule);
+    /// - a tab URL that is not `http(s)` with a host (WHATWG parsing) or `about:blank` becomes
+    ///   `about:blank` (trust rule); a valid one is stored serialized;
     /// - an invalid space colour becomes the default colour;
-    /// - a favicon that is not a `data:image/` URL is dropped;
+    /// - a favicon that is not a `data:image/` URL (ASCII case-insensitive) is dropped;
     /// - an active tab that is not in its space is replaced by the first tab of
     ///   `pinned ++ tabs` (or none if the space is empty);
     /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
@@ -67,14 +68,11 @@ impl State {
             for list in [&mut space.pinned, &mut space.tabs] {
                 list.retain(|t| tab_ids.insert(t.id.clone()));
                 for tab in list.iter_mut() {
-                    if !is_loadable_url(&tab.url) {
-                        tab.url = "about:blank".into();
-                    }
-                    if tab
-                        .favicon
-                        .as_deref()
-                        .is_some_and(|f| !f.starts_with("data:image/"))
-                    {
+                    tab.url = loadable_url(&tab.url).unwrap_or_else(|| "about:blank".into());
+                    if tab.favicon.as_deref().is_some_and(|f| {
+                        !f.get(..11)
+                            .is_some_and(|p| p.eq_ignore_ascii_case("data:image/"))
+                    }) {
                         tab.favicon = None;
                     }
                 }

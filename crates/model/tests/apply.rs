@@ -103,7 +103,7 @@ fn new_tab_resolves_input_and_appends() {
     let b = new_tab(&mut state, "javascript:alert(1)");
     let s = active(&state);
     assert_eq!(ids(&s.tabs), [a.as_str(), b.as_str()]);
-    assert_eq!(s.tabs[0].url, "https://example.org");
+    assert_eq!(s.tabs[0].url, "https://example.org/");
     assert_eq!(s.tabs[1].url, resolve_input("javascript:alert(1)"));
     assert!(s.tabs[1].url.starts_with("https://duckduckgo.com/"));
     assert_eq!(s.active_tab_id.as_deref(), Some(b.as_str()));
@@ -123,11 +123,11 @@ fn navigate_loads_in_the_active_tab() {
         effect,
         Effect::Load {
             tab_id: t.clone(),
-            url: "https://rust-lang.org".into()
+            url: "https://rust-lang.org/".into()
         }
     );
     assert_eq!(active(&state).tabs.len(), 1);
-    assert_eq!(active(&state).tabs[0].url, "https://rust-lang.org");
+    assert_eq!(active(&state).tabs[0].url, "https://rust-lang.org/");
 }
 
 #[test]

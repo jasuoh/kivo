@@ -6,10 +6,12 @@ pub const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 /// Resolves user input from `navigate`/`newTab` to a loadable URL.
 ///
 /// The result is always an `http:`/`https:` URL or `about:blank` (trust rule of the bridge
-/// contract):
+/// contract). URLs are parsed with the WHATWG URL Standard (the rules Chromium uses) and stored
+/// serialized, so the host the model sees is the host Chromium loads:
 /// - empty input → `about:blank`; `about:blank` stays;
-/// - an `http(s)://` URL with a host (after userinfo and port) and no whitespace, control or
-///   spoofing characters (bidi controls, zero-width characters) stays (scheme lowercased);
+/// - an `http(s)://` URL that parses with a host and has no whitespace, control or spoofing
+///   characters (bidi controls, zero-width characters) is kept in serialized form (scheme and
+///   host lowercased, IDN hosts in punycode, default port dropped, `/` path added);
 /// - a bare host such as `example.org/path` or `münchen.de` gets `https://` (`localhost`, IPv4
 ///   and bracketed IPv6 such as `[::1]:8080` get `http://`); a port above 65535 makes it a search;
 /// - anything else, including every other scheme, becomes a search with [`DEFAULT_SEARCH_URL`].
@@ -25,36 +27,41 @@ pub fn resolve_input(input: &str) -> String {
                 && input.is_char_boundary(prefix_len)
                 && input[..prefix_len].eq_ignore_ascii_case(&format!("{scheme}://"))
             {
-                let rest = &input[prefix_len..];
-                return if has_host(authority(rest)) {
-                    format!("{scheme}://{rest}")
-                } else {
-                    search_url(input)
-                };
+                // `https:///x` is a typo, not the host `x`.
+                let empty_authority = input[prefix_len..].starts_with(['/', '\\']);
+                return (!empty_authority)
+                    .then(|| parse_http(input))
+                    .flatten()
+                    .unwrap_or_else(|| search_url(input));
             }
         }
-        if let Some(scheme) = bare_host_scheme(input) {
-            return format!("{scheme}://{input}");
+        if let Some(scheme) = bare_host_scheme(input)
+            && let Some(url) = parse_http(&format!("{scheme}://{input}"))
+        {
+            return url;
         }
     }
     search_url(input)
 }
 
-/// Whether a URL that did not come from [`resolve_input`] (a restored session) may be loaded:
-/// `about:blank`, or `http(s)://` with a host and no whitespace, control or spoofing characters.
-pub(crate) fn is_loadable_url(url: &str) -> bool {
+/// A URL that did not come from [`resolve_input`] (a restored session) in serialized form, if it
+/// may be loaded: `about:blank`, or `http(s)` with a host and no whitespace, control or spoofing
+/// characters.
+pub(crate) fn loadable_url(url: &str) -> Option<String> {
     if url == "about:blank" {
-        return true;
+        return Some(url.to_owned());
     }
     if has_unsafe_chars(url) {
-        return false;
+        return None;
     }
-    ["https://", "http://"].iter().any(|prefix| {
-        url.len() > prefix.len()
-            && url.is_char_boundary(prefix.len())
-            && url[..prefix.len()].eq_ignore_ascii_case(prefix)
-            && has_host(authority(&url[prefix.len()..]))
-    })
+    parse_http(url)
+}
+
+/// The serialized URL if `s` parses (WHATWG) as an `http(s)` URL with a non-empty host.
+fn parse_http(s: &str) -> Option<String> {
+    let url = url::Url::parse(s).ok()?;
+    let has_host = url.host_str().is_some_and(|h| !h.is_empty());
+    (matches!(url.scheme(), "http" | "https") && has_host).then(|| url.into())
 }
 
 /// Whitespace, control characters, and the invisible format characters that can make a URL look
@@ -66,17 +73,6 @@ fn has_unsafe_chars(s: &str) -> bool {
             || c.is_control()
             || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
     })
-}
-
-/// Whether the authority has a non-empty host once userinfo (`user@`) and port (`:80`) are gone.
-fn has_host(authority: &str) -> bool {
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if host_port.starts_with('[') {
-        host_port.split_once(']').map_or(host_port, |(h, _)| h)
-    } else {
-        host_port.rsplit_once(':').map_or(host_port, |(h, _)| h)
-    };
-    !host.trim_start_matches('[').is_empty()
 }
 
 fn authority(rest: &str) -> &str {

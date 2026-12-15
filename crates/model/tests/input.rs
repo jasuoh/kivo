@@ -21,7 +21,7 @@ fn valid_http_and_https_urls_stay() {
     );
     assert_eq!(
         resolve_input("  https://rust-lang.org  "),
-        "https://rust-lang.org"
+        "https://rust-lang.org/"
     );
 }
 
@@ -46,20 +46,20 @@ fn empty_input_is_about_blank() {
 
 #[test]
 fn bare_domain_gets_https() {
-    assert_eq!(resolve_input("example.org"), "https://example.org");
+    assert_eq!(resolve_input("example.org"), "https://example.org/");
     assert_eq!(
         resolve_input("docs.rs/serde/latest?x=1"),
         "https://docs.rs/serde/latest?x=1"
     );
     assert_eq!(
         resolve_input("example.org:8443"),
-        "https://example.org:8443"
+        "https://example.org:8443/"
     );
 }
 
 #[test]
 fn localhost_and_ipv4_get_http() {
-    assert_eq!(resolve_input("localhost:5173"), "http://localhost:5173");
+    assert_eq!(resolve_input("localhost:5173"), "http://localhost:5173/");
     assert_eq!(resolve_input("127.0.0.1:8080/x"), "http://127.0.0.1:8080/x");
 }
 
@@ -206,7 +206,7 @@ fn output_is_always_http_https_or_about_blank() {
 
 #[test]
 fn ipv6_hosts_in_brackets_get_http() {
-    assert_eq!(resolve_input("[::1]"), "http://[::1]");
+    assert_eq!(resolve_input("[::1]"), "http://[::1]/");
     assert_eq!(resolve_input("[::1]:8080/x"), "http://[::1]:8080/x");
     assert_eq!(resolve_input("[2001:db8::1]/a"), "http://[2001:db8::1]/a");
 }
@@ -220,15 +220,18 @@ fn invalid_bracketed_hosts_become_a_search() {
 
 #[test]
 fn idn_hosts_without_scheme_get_https() {
-    assert_eq!(resolve_input("münchen.de"), "https://münchen.de");
-    assert_eq!(resolve_input("пример.рф/путь"), "https://пример.рф/путь");
+    assert_eq!(resolve_input("münchen.de"), "https://xn--mnchen-3ya.de/");
+    assert_eq!(
+        resolve_input("пример.рф/путь"),
+        "https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C"
+    );
 }
 
 #[test]
 fn ports_above_65535_become_a_search() {
     assert_eq!(
         resolve_input("example.org:65535"),
-        "https://example.org:65535"
+        "https://example.org:65535/"
     );
     assert_eq!(
         resolve_input("example.org:65536"),
@@ -270,7 +273,7 @@ fn http_url_without_host_after_userinfo_and_port_becomes_a_search() {
         search("https%3A%2F%2Fu%40%3A80%2Fx")
     );
     assert_eq!(resolve_input("https://u@x.org:80/"), "https://u@x.org:80/");
-    assert_eq!(resolve_input("http://[::1]:80/"), "http://[::1]:80/");
+    assert_eq!(resolve_input("http://[::1]:80/"), "http://[::1]/");
 }
 
 #[test]
@@ -282,5 +285,43 @@ fn javascript_after_a_newline_or_in_mixed_case_becomes_a_search() {
     assert_eq!(
         resolve_input("JaVaScRiPt:alert(1)"),
         search("JaVaScRiPt%3Aalert%281%29")
+    );
+}
+
+// WHATWG parsing (the rules Chromium uses): the stored URL is the serialized one, so the model's
+// idea of the host is the host Chromium loads.
+
+#[test]
+fn http_urls_that_whatwg_rejects_become_a_search() {
+    assert_eq!(resolve_input("https://\\"), search("https%3A%2F%2F%5C"));
+    assert_eq!(resolve_input("https://[x"), search("https%3A%2F%2F%5Bx"));
+    assert_eq!(
+        resolve_input("https://[::1]junk"),
+        search("https%3A%2F%2F%5B%3A%3A1%5Djunk")
+    );
+    assert_eq!(
+        resolve_input("https://x.org:99999"),
+        search("https%3A%2F%2Fx.org%3A99999")
+    );
+}
+
+#[test]
+fn backslash_ends_the_host_like_in_chromium() {
+    assert_eq!(
+        resolve_input("https://x.org\\@evil.org"),
+        "https://x.org/@evil.org"
+    );
+}
+
+#[test]
+fn http_urls_are_stored_serialized() {
+    assert_eq!(resolve_input("HTTPS://EXAMPLE.org"), "https://example.org/");
+    assert_eq!(
+        resolve_input("https://example.org:443/"),
+        "https://example.org/"
+    );
+    assert_eq!(
+        resolve_input("https://münchen.de/ä"),
+        "https://xn--mnchen-3ya.de/%C3%A4"
     );
 }
