@@ -113,7 +113,7 @@ async fn command_bar_navigates_to_a_typed_url(cx: &mut TestAppContext) {
     );
     assert!(!h.bar_open());
     let state = h.state.borrow();
-    assert_eq!(state.spaces[0].tabs[0].url, "https://rust-lang.org");
+    assert_eq!(state.spaces[0].tabs[0].url, "https://rust-lang.org/");
 }
 
 #[gpui::test]
@@ -176,7 +176,7 @@ async fn ctrl_w_closes_the_active_tab(cx: &mut TestAppContext) {
     assert_eq!(h.user_commands(), [Command::CloseTab { tab_id: active }]);
     let state = h.state.borrow();
     assert_eq!(state.spaces[0].tabs.len(), 1);
-    assert_eq!(state.spaces[0].tabs[0].url, "https://a.example");
+    assert_eq!(state.spaces[0].tabs[0].url, "https://a.example/");
 }
 
 #[gpui::test]
