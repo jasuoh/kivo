@@ -45,7 +45,7 @@ CONTAINER = $(ENGINE) run --rm --init $(TTY) $(USER_FLAGS) \
 
 # Headless start under Xvfb: pass if browser-app still runs after SMOKE_SECONDS or exited 0.
 SMOKE_SCRIPT = cargo build -p browser-app || exit 1; \
-	Xvfb :99 -screen 0 1280x800x24 -nolisten tcp & xvfb=$$!; export DISPLAY=:99; \
+	Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & xvfb=$$!; export DISPLAY=:99; \
 	for i in $$(seq 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.1; done; \
 	"$$CARGO_TARGET_DIR/debug/browser-app" --no-sandbox $(ARGS) & app=$$!; \
 	for i in $$(seq $(SMOKE_SECONDS)); do kill -0 $$app 2>/dev/null || break; sleep 1; done; \
