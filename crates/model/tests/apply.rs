@@ -669,3 +669,99 @@ fn content_bounds_must_be_finite_and_non_negative() {
     assert!(state.apply(bounds(0.0, 0.0, 0.0, 0.0)).is_ok());
     assert!(!ModelError::InvalidBounds.to_string().is_empty());
 }
+
+#[test]
+fn a_page_tab_opens_right_after_its_opener_in_the_openers_space() {
+    let mut state = State::default();
+    let first = new_tab(&mut state, "a.example");
+    let opener = new_tab(&mut state, "b.example");
+    let last = new_tab(&mut state, "c.example");
+    let home = state.active_space_id.clone();
+    new_space(&mut state, "Work");
+
+    let id = state
+        .open_page_tab(&opener, "https://popup.example/x", true)
+        .expect("opened");
+    let space = space(&state, &home);
+    let ids: Vec<&str> = space.tabs.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [first.as_str(), opener.as_str(), id.as_str(), last.as_str()]
+    );
+    assert_eq!(space.tabs[2].url, "https://popup.example/x");
+    assert_eq!(space.active_tab_id.as_deref(), Some(id.as_str()));
+    assert_eq!(
+        state.active_space_id, home,
+        "activating shows the opener's space"
+    );
+}
+
+#[test]
+fn a_background_page_tab_keeps_the_active_tab() {
+    let mut state = State::default();
+    let opener = new_tab(&mut state, "a.example");
+    let id = state
+        .open_page_tab(&opener, "https://b.example/", false)
+        .unwrap();
+    assert_eq!(state.spaces[0].tabs[1].id, id);
+    assert_eq!(
+        state.spaces[0].active_tab_id.as_deref(),
+        Some(opener.as_str())
+    );
+}
+
+#[test]
+fn a_page_tab_from_a_pinned_opener_goes_first_in_the_tab_list() {
+    let mut state = State::default();
+    let opener = new_tab(&mut state, "a.example");
+    let other = new_tab(&mut state, "b.example");
+    let home = state.active_space_id.clone();
+    move_tab(&mut state, &opener, &home, 0, true);
+    let id = state
+        .open_page_tab(&opener, "https://c.example/", true)
+        .unwrap();
+    let ids: Vec<&str> = state.spaces[0].tabs.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, [id.as_str(), other.as_str()]);
+}
+
+#[test]
+fn page_supplied_urls_are_never_searched_or_stored_unchecked() {
+    let mut state = State::default();
+    let opener = new_tab(&mut state, "a.example");
+    for url in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "not a url",
+        "data:text/html,x",
+    ] {
+        assert_eq!(state.open_page_tab(&opener, url, true), None, "{url}");
+    }
+    assert_eq!(
+        state.open_page_tab("nope", "https://b.example/", true),
+        None
+    );
+    assert_eq!(state.spaces[0].tabs.len(), 1);
+    // Stored serialized: IDN hosts in punycode.
+    let id = state
+        .open_page_tab(&opener, "https://bücher.example/", true)
+        .unwrap();
+    let tab = state.tab_mut(&id).unwrap();
+    assert_eq!(tab.url, "https://xn--bcher-kva.example/");
+}
+
+#[test]
+fn loadable_url_serializes_page_addresses() {
+    assert_eq!(
+        browser_model::loadable_url("https://Bücher.example/a b"),
+        None,
+        "whitespace is refused"
+    );
+    assert_eq!(
+        browser_model::loadable_url("https://Bücher.example/a"),
+        Some("https://xn--bcher-kva.example/a".into())
+    );
+    assert_eq!(
+        browser_model::loadable_url("chrome-error://chromewebdata/"),
+        None
+    );
+}

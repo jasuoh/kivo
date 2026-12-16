@@ -683,3 +683,28 @@ async fn a_tab_outside_the_split_shows_alone(cx: &mut TestAppContext) {
     assert_eq!(h.user_commands()[1], activate(&a));
     assert!(h.cx.debug_bounds("split-left").is_some());
 }
+
+#[gpui::test]
+async fn f12_and_ctrl_shift_i_open_devtools(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["example.com"]), cx).await;
+    h.cx.simulate_keystrokes("f12");
+    h.cx.simulate_keystrokes("ctrl-shift-i");
+    assert_eq!(
+        h.user_commands(),
+        [Command::OpenDevTools, Command::OpenDevTools]
+    );
+}
+
+#[gpui::test]
+async fn a_fullscreen_page_gets_a_notice(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["example.com"]), cx).await;
+    assert!(h.cx.debug_bounds("fullscreen-notice").is_none());
+    h.chrome
+        .update(h.cx, |chrome, cx| chrome.set_fullscreen(true, cx));
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds("fullscreen-notice").is_some());
+    h.chrome
+        .update(h.cx, |chrome, cx| chrome.set_fullscreen(false, cx));
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds("fullscreen-notice").is_none());
+}

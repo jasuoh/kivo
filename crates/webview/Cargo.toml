@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 browser-hardening = { version = "0.1.0", path = "../hardening" }
+browser-shield = { version = "0.1.0", path = "../shield" }
 cef = "=158.1.1"
 # Event channel from CEF's UI thread to GPUI's main thread; already in the tree through gpui.
 futures = "0.3.34"

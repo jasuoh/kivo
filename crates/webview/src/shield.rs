@@ -1,0 +1,180 @@
+//! Ad and tracker blocking in the page handlers (`crates/shield`): one shield for every page,
+//! checked on CEF's IO thread for each request, and the cosmetic CSS injected on page load.
+
+use std::sync::RwLock;
+
+use browser_shield::{Decision, Shield};
+use cef::ResourceType;
+
+static SHIELD: RwLock<Option<Shield>> = RwLock::new(None);
+
+/// Installs the shield every page uses from now on. Without one nothing is blocked.
+pub fn set_shield(shield: Shield) {
+    *SHIELD.write().unwrap_or_else(|e| e.into_inner()) = Some(shield);
+}
+
+/// Turns blocking on or off for the whole browser (the chrome's shield button).
+pub fn set_shield_enabled(enabled: bool) {
+    if let Some(shield) = SHIELD.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        shield.set_enabled(enabled);
+    }
+}
+
+/// The decision for one request. `source_url` is the page that makes it; empty for a main-frame
+/// navigation, which is then checked against itself (first party).
+pub(crate) fn check(url: &str, source_url: &str, kind: ResourceType) -> Decision {
+    let guard = SHIELD.read().unwrap_or_else(|e| e.into_inner());
+    let Some(shield) = guard.as_ref() else {
+        return Decision::Allow;
+    };
+    let source = if source_url.is_empty() {
+        url
+    } else {
+        source_url
+    };
+    shield.check(url, source, request_type(kind))
+}
+
+/// JavaScript that adds the shield's cosmetic CSS for `url` as a `<style>` element, or `None`
+/// when there is nothing to hide. App-to-page only: the script reports nothing back.
+pub(crate) fn cosmetic_script(url: &str) -> Option<String> {
+    let css = SHIELD
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|s| s.cosmetic_css(url))
+        .unwrap_or_default();
+    if css.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "(()=>{{const s=document.createElement('style');s.textContent={};\
+         const add=()=>(document.head||document.documentElement).appendChild(s);\
+         document.documentElement?add():document.addEventListener('DOMContentLoaded',add,{{once:true}});}})();",
+        js_string(&css)
+    ))
+}
+
+/// `text` as a JavaScript string literal.
+fn js_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '<' => out.push_str("\\u003c"),
+            c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The `adblock` request type for a CEF resource type.
+fn request_type(kind: ResourceType) -> &'static str {
+    match kind {
+        ResourceType::MAIN_FRAME | ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME => "document",
+        ResourceType::SUB_FRAME | ResourceType::NAVIGATION_PRELOAD_SUB_FRAME => "subdocument",
+        ResourceType::STYLESHEET => "stylesheet",
+        ResourceType::SCRIPT | ResourceType::WORKER | ResourceType::SHARED_WORKER => "script",
+        ResourceType::IMAGE | ResourceType::FAVICON => "image",
+        ResourceType::FONT_RESOURCE => "font",
+        ResourceType::OBJECT | ResourceType::PLUGIN_RESOURCE => "object",
+        ResourceType::MEDIA => "media",
+        ResourceType::XHR => "xmlhttprequest",
+        ResourceType::PING => "ping",
+        ResourceType::CSP_REPORT => "csp_report",
+        _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Shield {
+        let list = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/sample/filters/sample.txt"
+        ))
+        .unwrap();
+        Shield::from_lists(&[list])
+    }
+
+    #[test]
+    fn checks_requests_and_builds_the_cosmetic_script() {
+        // One test owns the global shield: tests run in parallel.
+        let page = "https://news.example.org/";
+        assert_eq!(
+            check(
+                "https://tracker.example-metrics.test/t.js",
+                page,
+                ResourceType::SCRIPT
+            ),
+            Decision::Allow,
+            "no shield installed yet"
+        );
+        assert_eq!(cosmetic_script(page), None);
+
+        set_shield(sample());
+        assert_eq!(
+            check(
+                "https://tracker.example-metrics.test/t.js",
+                page,
+                ResourceType::SCRIPT
+            ),
+            Decision::Block
+        );
+        assert_eq!(
+            check(
+                "https://ads.example-adnet.test/a.png",
+                page,
+                ResourceType::IMAGE
+            ),
+            Decision::Block
+        );
+        assert_eq!(
+            check(
+                "https://ads.example-adnet.test/",
+                "",
+                ResourceType::MAIN_FRAME
+            ),
+            Decision::Allow,
+            "a navigation is first party to itself"
+        );
+        let script = cosmetic_script("https://example.org/").expect("css");
+        assert!(script.contains(".promo-box"), "{script}");
+        assert!(script.contains("sponsored-"), "{script}");
+
+        set_shield_enabled(false);
+        assert_eq!(
+            check(
+                "https://tracker.example-metrics.test/t.js",
+                page,
+                ResourceType::SCRIPT
+            ),
+            Decision::Allow
+        );
+        assert_eq!(cosmetic_script("https://example.org/"), None);
+        set_shield_enabled(true);
+    }
+
+    #[test]
+    fn css_cannot_break_out_of_the_string_literal() {
+        assert_eq!(js_string("a\"b\\c\nd"), r#""a\"b\\c\nd""#);
+        assert_eq!(js_string("</style>\u{2028}"), r#""\u003c/style>\u{2028}""#);
+    }
+
+    #[test]
+    fn resource_types_map_to_adblock_types() {
+        assert_eq!(request_type(ResourceType::MAIN_FRAME), "document");
+        assert_eq!(request_type(ResourceType::XHR), "xmlhttprequest");
+        assert_eq!(request_type(ResourceType::SUB_RESOURCE), "other");
+    }
+}

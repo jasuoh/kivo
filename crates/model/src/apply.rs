@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::input::resolve_input;
+use crate::input::{loadable_url, resolve_input};
 use crate::types::{Command, Icon, ShieldState, Space, Split, State, Tab};
 
 /// What the app has to do after [`State::apply`] succeeded.
@@ -304,6 +304,42 @@ impl State {
             .iter_mut()
             .flat_map(|s| s.pinned.iter_mut().chain(&mut s.tabs))
             .find(|t| t.id == tab_id)
+    }
+
+    /// Adds a tab a page opened (a popup, or a link opened in a new tab) right after its opener
+    /// in the opener's space, without `NewTab` or [`resolve_input`]: `url` is used only if
+    /// [`loadable_url`] accepts it, never searched. With `activate` the new tab becomes the
+    /// active tab and its space the active space. Returns the new tab's id, or `None` if the
+    /// opener is gone or the URL is refused. The caller loads the page (a popup arrives with its
+    /// own browser).
+    pub fn open_page_tab(
+        &mut self,
+        opener_tab_id: &str,
+        url: &str,
+        activate: bool,
+    ) -> Option<String> {
+        let url = loadable_url(url)?;
+        let si = self.space_of_tab(opener_tab_id).ok()?;
+        let tab = Tab {
+            id: new_id(),
+            url: url.clone(),
+            title: url,
+            favicon: None,
+            loading: false,
+        };
+        let tab_id = tab.id.clone();
+        let space = &mut self.spaces[si];
+        let index = space
+            .tabs
+            .iter()
+            .position(|t| t.id == opener_tab_id)
+            .map_or(0, |i| i + 1);
+        space.tabs.insert(index, tab);
+        if activate {
+            space.active_tab_id = Some(tab_id.clone());
+            self.active_space_id = space.id.clone();
+        }
+        Some(tab_id)
     }
 
     fn open_tab(&mut self, url: &str) -> Effect {
