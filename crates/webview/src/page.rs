@@ -14,7 +14,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::CursorStyle;
 
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
-use crate::runtime::OPEN_BROWSERS;
+use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
 use browser_shield::Decision;
 
@@ -79,6 +79,19 @@ struct Layers {
     popup: Option<(i32, i32, Vec<u8>)>,
 }
 
+/// Most distinct blocked URLs counted per page; a page cannot grow the set without bound.
+const BLOCKED_MAX: usize = 10_000;
+
+/// Counts a blocked URL once per page, up to [`BLOCKED_MAX`]: the new count, or `None` if it
+/// did not change.
+fn note_blocked(blocked: &mut HashSet<String>, url: String) -> Option<u32> {
+    if blocked.len() < BLOCKED_MAX && blocked.insert(url) {
+        Some(blocked.len() as u32)
+    } else {
+        None
+    }
+}
+
 pub(crate) struct Shared {
     browser: Mutex<Option<Browser>>,
     /// View size in logical pixels and the device scale factor.
@@ -94,6 +107,10 @@ pub(crate) struct Shared {
     blocked: Mutex<HashSet<String>>,
     /// [`Page::close`] was called; a browser CEF creates afterwards is closed right away.
     close_requested: AtomicBool,
+    /// A page opened this one (popup or link opened in a new tab): its `window.close()` works.
+    opened_by_page: AtomicBool,
+    /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
+    hidden: AtomicBool,
     /// For a popup until CEF created it: the opener's channel and the popup URL.
     opener: Mutex<Option<(UnboundedSender<Msg>, String)>>,
 }
@@ -131,6 +148,8 @@ impl Page {
             fullscreen: AtomicBool::new(false),
             blocked: Mutex::new(HashSet::new()),
             close_requested: AtomicBool::new(false),
+            opened_by_page: AtomicBool::new(false),
+            hidden: AtomicBool::new(false),
             opener: Mutex::new(None),
         })
     }
@@ -232,6 +251,22 @@ impl Page {
         self.0.close_requested.store(true, Ordering::SeqCst);
         if let Some(host) = self.host() {
             host.close_browser(1);
+        }
+    }
+
+    /// Marks a page that a page opened (a link opened in a new tab), so its `window.close()`
+    /// closes it. Popups are marked already.
+    pub fn set_opened_by_page(&self) {
+        self.0.opened_by_page.store(true, Ordering::SeqCst);
+    }
+
+    /// Tells CEF whether the page is off screen (a hidden tab): it stops painting and the page
+    /// sees `document.visibilityState` "hidden".
+    pub fn set_hidden(&self, hidden: bool) {
+        if self.0.hidden.swap(hidden, Ordering::SeqCst) != hidden
+            && let Some(host) = self.host()
+        {
+            host.was_hidden(hidden.into());
         }
     }
 
@@ -672,6 +707,7 @@ wrap_life_span_handler! {
             let (width, height, scale) = *lock(&self.shared.size);
             let popup = Page::new_shared(width, height, scale);
             *lock(&popup.opener) = Some((self.shared.tx.clone(), url));
+            popup.opened_by_page.store(true, Ordering::SeqCst);
             window_info.windowless_rendering_enabled = 1;
             window_info.runtime_style = RuntimeStyle::ALLOY;
             *client = Some(PageClient::new(popup));
@@ -706,6 +742,9 @@ wrap_life_span_handler! {
             if let Some(host) = browser.host() {
                 host.was_resized();
                 host.set_focus(self.shared.focused.load(Ordering::SeqCst).into());
+                if self.shared.hidden.load(Ordering::SeqCst) {
+                    host.was_hidden(1);
+                }
             }
             if let Some((opener, url)) = lock(&self.shared.opener).take() {
                 let popup = Popup::new(Page(self.shared.clone()));
@@ -714,8 +753,17 @@ wrap_life_span_handler! {
         }
 
         fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
-            // Windowless: let CEF destroy the browser; `on_before_close` reports it.
-            0
+            // Windowless: 0 lets CEF destroy the browser (`on_before_close` reports it), 1
+            // cancels the close. A page's `window.close()` lands here too.
+            let shared = &self.shared;
+            let by_app = shared.close_requested.load(Ordering::SeqCst)
+                || SHUTTING_DOWN.load(Ordering::SeqCst);
+            if policy::close_allowed(by_app, shared.opened_by_page.load(Ordering::SeqCst)) {
+                0
+            } else {
+                eprintln!("webview: window.close() refused: a page did not open this tab");
+                1
+            }
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
@@ -1016,9 +1064,8 @@ wrap_resource_request_handler! {
                 }
                 Decision::Block => {
                     // Chromium asks again for a blocked image: count each URL once per page.
-                    let mut blocked = lock(&shared.blocked);
-                    if blocked.insert(url) {
-                        shared.send(Event::BlockedCount(blocked.len() as u32));
+                    if let Some(count) = note_blocked(&mut lock(&shared.blocked), url) {
+                        shared.send(Event::BlockedCount(count));
                     }
                     ReturnValue::CANCEL
                 }
@@ -1329,6 +1376,36 @@ mod tests {
 
     fn closed(page: &Page) -> bool {
         page.0.close_requested.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn each_blocked_url_counts_once_up_to_the_cap() {
+        let mut blocked = HashSet::new();
+        assert_eq!(
+            note_blocked(&mut blocked, "https://ads.example/a".into()),
+            Some(1)
+        );
+        assert_eq!(
+            note_blocked(&mut blocked, "https://ads.example/a".into()),
+            None
+        );
+        for i in 1..BLOCKED_MAX {
+            note_blocked(&mut blocked, format!("https://ads.example/{i}"));
+        }
+        assert_eq!(blocked.len(), BLOCKED_MAX);
+        assert_eq!(
+            note_blocked(&mut blocked, "https://ads.example/more".into()),
+            None
+        );
+        assert_eq!(blocked.len(), BLOCKED_MAX);
+    }
+
+    #[test]
+    fn only_popups_and_marked_pages_count_as_opened_by_a_page() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        assert!(!page.0.opened_by_page.load(Ordering::SeqCst));
+        page.set_opened_by_page();
+        assert!(page.0.opened_by_page.load(Ordering::SeqCst));
     }
 
     #[test]
