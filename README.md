@@ -21,13 +21,15 @@ and a calm interface written from scratch in Rust. No AI, no crypto, no telemetr
 > **Status:** milestone M1, a runnable Linux build, is being finished. The screenshots are the current
 > build running local test pages under Xvfb. Working title; the name comes later.
 
-## 65 seconds idle, 0 requests
+## A fresh start, no Google host
 
-We start the browser with a fresh profile and log every connection it makes. Left alone for a
-minute, it makes none: no update check, no network-time ping, no AI eligibility probe, no Safe
-Browsing download. Stock Chromium does all of those on startup. Every switch and preference that turns
+We start the browser with a fresh profile, open a local page and the DevTools, and log every
+connection for 25 seconds. The log holds only the local page: no network-time ping, no AI Mode
+eligibility probe, nothing to a Google host. Unhardened CEF made both of those requests within the first
+150 ms ([#49](https://github.com/jasuoh/browser/issues/49)). Every switch and preference that turns
 them off is listed with its source in [`docs/privacy.md`](docs/privacy.md), and the browser reads each
 preference back at startup and logs how many held (`13/13 hardening preferences applied and read back`).
+A longer idle test that runs in CI is still to come.
 
 ## Why another browser
 
@@ -47,7 +49,7 @@ hidden. The shield counts what it stopped on the current tab.</td>
 Network, Performance, Memory. Pages can never trigger it themselves.</td>
 </tr>
 <tr>
-<td><img src="docs/assets/readme/command-bar.png" alt="The command bar open over an empty tab, suggesting the typed address."></td>
+<td><img src="docs/assets/readme/command-bar.png" alt="The command bar open with no tab open, suggesting the typed address."></td>
 <td><img src="docs/assets/readme/compact.png" alt="Compact mode: the sidebar hidden, two pages side by side across the whole window."></td>
 </tr>
 <tr>
@@ -61,11 +63,18 @@ then hide the sidebar with Ctrl+S; it slides back in from the left edge.</td>
 ### Web pages never control the browser
 
 The interface is not a web page. Pages cannot reach it, cannot steal its shortcuts, cannot open
-windows without a click, cannot ask for the camera or location (denied in M1), cannot download or
-launch other programs without you, and can close only the tabs they opened themselves. The full list
+windows without a click, cannot ask for the camera or location (denied in M1), cannot download (no downloads in M1)
+or launch other programs, and can close only the tabs they opened themselves. The full list
 is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 
 ## Run it
+
+Blocking needs the filter lists, downloaded once into `data/raw/` (see [`data/README.md`](data/README.md));
+without them the browser runs but blocks nothing:
+
+```bash
+python3 scripts/fetch_filters.py
+```
 
 On Linux with Rust installed:
 
@@ -115,16 +124,15 @@ for humans and agents are in [`AGENTS.md`](AGENTS.md); the day-to-day version in
 <details>
 <summary><b>The workflow in brief</b></summary>
 
-**Start here:** [`docs/playbook.md`](docs/playbook.md) — roles, time plan (one day or several), team rhythm,
-rules of thumb and a demo checklist.
+**Start here:** [`docs/playbook.md`](docs/playbook.md) — roles, team rhythm and rules of thumb.
 
 1. Scope in `IDEA.md`, shared contracts and owners of shared files first.
 2. superpowers `writing-plans` → `to-tickets` → GitHub issues with blockers.
 3. Claim an issue (assignee + `claimed` label + comment), work in **your own worktree** with
-   its own `PORT`: one issue, one folder, one writing agent.
+   its own `PORT` if it runs a server: one issue, one folder, one writing agent.
 4. Implement with TDD; `scout` and `tester` help.
 5. Final review by a fresh reviewer (Claude `reviewer` agent in a new session, or `/codex:review`
-   if you have Codex); UI changes also get `web-design-guidelines` + browser check.
+   if you have Codex); UI changes also get a screenshot of the running app in the PR.
 6. PR with evidence → CI green → the lead merges with `--match-head-commit <reviewed-sha>`.
 7. Handoff comment on the issue before you stop.
 
@@ -138,11 +146,11 @@ Details and commands: [`docs/workflow.md`](docs/workflow.md).
 | Piece | Where | What it gives you |
 |---|---|---|
 | Shared rules | [`AGENTS.md`](AGENTS.md) (`CLAUDE.md` imports it) | working style, Git rules, multi-agent workflow, safety rules; one source for both tools |
-| Scope | [`IDEA.md`](IDEA.md) | problem, demo journey, deliberately later, assumptions, shared contracts |
+| Scope | [`IDEA.md`](IDEA.md) | problem, first user journey, deliberately later, assumptions, shared contracts |
 | Project skills | [`.agents/skills/`](.agents/skills/) (Claude: symlinks in `.claude/skills/`) | `project-init`, `ui-ux-pro-max` (design system), `taste-skill` (art direction, visual polish), `web-design-guidelines`, `playwright-cli`, `gh-fix-ci`, `gh-address-comments`, `to-tickets`, `ponytail` (smallest change), `ponytail-review` (code review), `emil-design-eng` (UI polish), `animate`, `review-animations`, `animation-performance`, `break-ui` (worst-case data); Codex only (Claude uses the plugins): `frontend-design`, `superpowers/` |
 | Agent roles | `.claude/agents/`, `.codex/agents/` | `scout` (find code), `reviewer` (find defects), `tester` (run checks, report failures) |
 | Claude plugins | `.claude/settings.json` | superpowers (TDD, planning, review, debugging), frontend-design; optional: Codex plugin for Claude (`/codex:review`) |
-| GitHub | `.github/` | CI (`ci`), PR template with evidence, task/bug issue forms |
+| GitHub | `.github/` | CI (`app`, `ci`, `docker`), PR template with evidence, task/bug issue forms |
 
 Third-party skills are committed as plain copies; sources and licenses are in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
@@ -168,7 +176,7 @@ Third-party skills are committed as plain copies; sources and licenses are in
 
 | Option | How | Cost / privacy |
 |---|---|---|
-| Codex stop-time review gate | `/codex:setup --enable-review-gate` (per person) | every last Claude answer plus repo context goes to OpenAI; can block stopping for up to 15 min. Off by default; not recommended in a hackathon |
+| Codex stop-time review gate | `/codex:setup --enable-review-gate` (per person) | every last Claude answer plus repo context goes to OpenAI; can block stopping for up to 15 min. Off by default |
 | Figma | Claude: `/plugin install figma@claude-plugins-official`; Codex per session: `codex -c 'mcp_servers.figma.url="https://mcp.figma.com/mcp"'` | design data flows through Figma's MCP server; needs a Figma login |
 | Claude Agent Teams | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in your `.claude/settings.local.json` | experimental, several times the tokens; one machine only |
 
@@ -209,5 +217,5 @@ Known limits:
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). Vendored skills keep their own licenses
+Not chosen yet; until a `LICENSE` file is added, all rights are reserved. Vendored skills keep their own licenses
 ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
