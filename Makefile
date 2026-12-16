@@ -10,6 +10,11 @@ IMAGE ?= $(IMAGE_NAME):$(shell cat Dockerfile rust-toolchain.toml | sha256sum | 
 # Cargo home, CEF (~1 GB) and the target dir. Point it at a bigger disk if your home quota is
 # small: `make test BROWSER_CACHE=/goinfre/$$USER/browser`.
 BROWSER_CACHE ?= $(HOME)/.cache/browser-dev
+# 42 school machines: `make <target>-42` keeps the cache (and rootless Podman's images) on the
+# big local disk /goinfre/$USER instead of the small home quota. See docs/docker.md.
+GOINFRE ?= /goinfre/$(shell id -un)
+# Global engine flags, e.g. `--root DIR` for Podman's image storage (set by the -42 targets).
+ENGINE_FLAGS ?=
 # `make clean` only deletes a cache that carries this marker (written by `prepare`).
 CACHE_MARKER = $(BROWSER_CACHE)/.browser-dev-cache
 CACHE_DIRS = home smoke-home cargo cef target
@@ -43,7 +48,7 @@ XAUTH ?= $(or $(XAUTHORITY),$(HOME)/.Xauthority)
 
 # A fixed hostname lets Chromium clear its own stale profile lock after a killed run. It also
 # means Chromium cannot tell two containers apart: one `make run` per cache at a time.
-CONTAINER = $(ENGINE) run --rm --init $(TTY) $(USER_FLAGS) --hostname browser-dev \
+CONTAINER = $(ENGINE) $(ENGINE_FLAGS) run --rm --init $(TTY) $(USER_FLAGS) --hostname browser-dev \
 	--security-opt label=disable --shm-size=1g \
 	-v "$(CURDIR)":/work -w /work -v "$(BROWSER_CACHE)":/cache \
 	-e HOME=/cache/home -e CARGO_HOME=/cache/cargo -e CEF_PATH=/cache/cef \
@@ -72,13 +77,16 @@ RUN_SCRIPT = if [ -f /tmp/host-xauth ]; then \
 
 .DEFAULT_GOAL := help
 .PHONY: help image prepare test lint fmt build shell run smoke clean
+TARGETS_42 = image test lint fmt build shell run smoke clean
+.PHONY: $(addsuffix -42,$(TARGETS_42))
 
 help: ## Show this help
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-7s %s\n", $$1, $$2}'
+	@echo "  make <target>-42  the same with the cache in $(GOINFRE) (42 machines), e.g. make run-42"
 	@echo "  Variables: ENGINE=$(ENGINE) ($(ENGINE_KIND)) BROWSER_CACHE=$(BROWSER_CACHE) IMAGE=$(IMAGE)"
 
 image: ## Build the dev image
-	$(ENGINE) build $(BUILD_FLAGS) -t $(IMAGE) -t $(IMAGE_NAME):latest .
+	$(ENGINE) $(ENGINE_FLAGS) build $(BUILD_FLAGS) -t $(IMAGE) -t $(IMAGE_NAME):latest .
 
 # Cache dirs are created here, as the host user, so the engine does not create them as root.
 # The marker is written only into a new or empty directory, so `clean` can never delete another
@@ -97,7 +105,7 @@ prepare:
 		mkdir -p "$(BROWSER_CACHE)" && touch "$(CACHE_MARKER)" || exit 1; \
 	fi
 	@for d in $(CACHE_DIRS); do mkdir -p "$(BROWSER_CACHE)/$$d" || exit 1; done
-	@$(ENGINE) image inspect $(IMAGE) >/dev/null 2>&1 || $(MAKE) image
+	@$(ENGINE) $(ENGINE_FLAGS) image inspect $(IMAGE) >/dev/null 2>&1 || $(MAKE) image
 
 test: prepare ## cargo fmt --check, clippy -D warnings and cargo test, in the container
 	$(CONTAINER) $(IMAGE) bash -c 'cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace'
@@ -127,3 +135,11 @@ clean: ## Remove what prepare made in BROWSER_CACHE (needs its marker file)
 	@[ -f "$(CACHE_MARKER)" ] || { echo "refusing to clean '$(BROWSER_CACHE)': no .browser-dev-cache marker" >&2; exit 1; }
 	cd "$(BROWSER_CACHE)" && rm -rf $(CACHE_DIRS) .browser-dev-cache
 	@rmdir "$(BROWSER_CACHE)" 2>/dev/null || echo "kept $(BROWSER_CACHE): it holds other files"
+
+# `make run-42` = `make run` with BROWSER_CACHE in /goinfre/$USER/browser-dev and, for Podman,
+# the image storage in /goinfre/$USER/containers (rootful or rootless Docker keeps its own storage).
+$(addsuffix -42,$(TARGETS_42)):
+	@[ -d "$(dir $(GOINFRE))" ] || { echo "$(dir $(GOINFRE)) not found: the -42 targets are for 42 machines; use make $(@:-42=)" >&2; exit 1; }
+	@mkdir -p "$(GOINFRE)"
+	$(MAKE) $(@:-42=) BROWSER_CACHE="$(GOINFRE)/browser-dev" \
+		$(if $(filter podman,$(ENGINE_KIND)),ENGINE_FLAGS="--root $(GOINFRE)/containers")

@@ -41,6 +41,26 @@ Everything big lives in `BROWSER_CACHE` (default `~/.cache/browser-dev`), bind-m
 of `Dockerfile` and `rust-toolchain.toml`, so a toolchain bump builds a new image on the next
 `make` run; remove old ones with `docker image prune` (or `podman image prune`).
 
+### 42 machines: `make <target>-42`
+
+At 42 the home directory has a small quota and `/goinfre/$USER` is the big local disk. Keep the
+checkout in your home directory and add `-42` to any container target:
+
+```bash
+make run-42      # also: make test-42, make smoke-42, make build-42, make shell-42, make clean-42
+```
+
+The `-42` targets run the plain target with `BROWSER_CACHE=/goinfre/$USER/browser-dev`, so cargo,
+CEF, the target dir and the browser profile all land in goinfre. With rootless Podman the image
+storage goes there too (`podman --root /goinfre/$USER/containers`). Docker keeps images in its own
+storage: rootful Docker in `/var/lib/docker` (not your quota), rootless Docker in
+`~/.local/share/docker`; move that with `data-root` in `~/.config/docker/daemon.json` if your quota
+is too small for the image (about 2 GB). goinfre can be wiped between sessions; then the next run
+downloads CEF and builds again. On a machine without `/goinfre` the `-42` targets stop with a
+message; use the plain targets. `GOINFRE=/other/disk/$USER` points them elsewhere.
+
+### Other machines
+
 If your home directory has a small quota, put the cache on a bigger disk and pass it every time
 (`BROWSER_CACHE` must be an absolute path: with a relative one the engine would create a named
 volume instead of mounting the directory, so `make` refuses it):
