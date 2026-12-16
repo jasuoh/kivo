@@ -13,6 +13,9 @@ BROWSER_CACHE ?= $(HOME)/.cache/browser-dev
 # 42 school machines: `make <target>-42` keeps the cache (and rootless Podman's images) on the
 # big local disk /goinfre/$USER instead of the small home quota. See docs/docker.md.
 GOINFRE ?= /goinfre/$(shell id -un)
+GOINFRE_DIR = $(patsubst %/,%,$(GOINFRE))
+# Podman's run state for the goinfre storage, apart from the default storage's.
+PODMAN_RUNROOT ?= $(or $(XDG_RUNTIME_DIR),/tmp/$(shell id -un))/browser-dev-containers
 # Global engine flags, e.g. `--root DIR` for Podman's image storage (set by the -42 targets).
 ENGINE_FLAGS ?=
 # `make clean` only deletes a cache that carries this marker (written by `prepare`).
@@ -139,7 +142,9 @@ clean: ## Remove what prepare made in BROWSER_CACHE (needs its marker file)
 # `make run-42` = `make run` with BROWSER_CACHE in /goinfre/$USER/browser-dev and, for Podman,
 # the image storage in /goinfre/$USER/containers (rootful or rootless Docker keeps its own storage).
 $(addsuffix -42,$(TARGETS_42)):
-	@[ -d "$(dir $(GOINFRE))" ] || { echo "$(dir $(GOINFRE)) not found: the -42 targets are for 42 machines; use make $(@:-42=)" >&2; exit 1; }
-	@mkdir -p "$(GOINFRE)"
-	$(MAKE) $(@:-42=) BROWSER_CACHE="$(GOINFRE)/browser-dev" \
-		$(if $(filter podman,$(ENGINE_KIND)),ENGINE_FLAGS="--root $(GOINFRE)/containers")
+	@case "$(GOINFRE_DIR)" in *" "*) echo "GOINFRE must not contain spaces: '$(GOINFRE)'" >&2; exit 1;; /*) ;; *) \
+		echo "GOINFRE must be an absolute path: '$(GOINFRE)'" >&2; exit 1;; esac
+	@[ -d "$(dir $(GOINFRE_DIR))" ] || { echo "$(dir $(GOINFRE_DIR)) not found: the -42 targets are for 42 machines; use make $(@:-42=)" >&2; exit 1; }
+	@mkdir -p "$(GOINFRE_DIR)"
+	$(MAKE) $(@:-42=) BROWSER_CACHE="$(GOINFRE_DIR)/browser-dev" \
+		$(if $(filter podman,$(ENGINE_KIND)),ENGINE_FLAGS="--root $(GOINFRE_DIR)/containers --runroot $(PODMAN_RUNROOT)")

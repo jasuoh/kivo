@@ -52,12 +52,16 @@ make run-42      # also: make test-42, make smoke-42, make build-42, make shell-
 
 The `-42` targets run the plain target with `BROWSER_CACHE=/goinfre/$USER/browser-dev`, so cargo,
 CEF, the target dir and the browser profile all land in goinfre. With rootless Podman the image
-storage goes there too (`podman --root /goinfre/$USER/containers`). Docker keeps images in its own
+storage goes there too (`podman --root /goinfre/$USER/containers`, with its own `--runroot`). With
+`--root` Podman ignores the `storage-opt` settings in `storage.conf`; on an old setup that needs
+`mount_program = fuse-overlayfs` it may fall back to the slow `vfs` driver. `make clean-42` keeps that
+image storage; free it with `podman --root /goinfre/$USER/containers image prune -a` (a plain `rm -rf`
+fails, the files belong to subordinate UIDs). Docker keeps images in its own
 storage: rootful Docker in `/var/lib/docker` (not your quota), rootless Docker in
 `~/.local/share/docker`; move that with `data-root` in `~/.config/docker/daemon.json` if your quota
 is too small for the image (about 2 GB). goinfre can be wiped between sessions; then the next run
 downloads CEF and builds again. On a machine without `/goinfre` the `-42` targets stop with a
-message; use the plain targets. `GOINFRE=/other/disk/$USER` points them elsewhere.
+message; use the plain targets. `GOINFRE=/other/disk/$USER` points them elsewhere (an absolute path without spaces).
 
 ### Other machines
 

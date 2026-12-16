@@ -46,8 +46,14 @@ jobs:
           fails prepare BROWSER_CACHE=relative-cache
           test ! -e relative-cache
           # the -42 targets refuse a machine without the goinfre parent and use GOINFRE/browser-dev
-          fails run-42 GOINFRE="$t/no-goinfre/u"
-          mkdir "$t/goinfre"
+          fails lint-42 GOINFRE="$t/no-goinfre/u"
+          test ! -e "$t/no-goinfre"
+          fails lint-42 GOINFRE="relative/u"
+          mkdir "$t/goinfre"; fails lint-42 GOINFRE="$t/goinfre/with space"
+          test ! -e "$t/goinfre/with space"
+          # a trailing slash is fine
+          make lint-42 ENGINE=true GOINFRE="$t/goinfre/v/"
+          make clean-42 ENGINE=true GOINFRE="$t/goinfre/v/"
           make lint-42 ENGINE=true GOINFRE="$t/goinfre/u"
           test -f "$t/goinfre/u/browser-dev/.browser-dev-cache"
           make clean-42 ENGINE=true GOINFRE="$t/goinfre/u"
