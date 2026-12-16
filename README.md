@@ -24,9 +24,10 @@ and a calm interface written from scratch in Rust. No AI, no crypto, no telemetr
 ## A fresh start, no Google host
 
 We start the browser with a fresh profile, open a local page and the DevTools, and log every
-connection for 25 seconds. The log holds only the local page: no network-time ping, no AI Mode
-eligibility probe, nothing to a Google host. Unhardened CEF made both of those requests within the first
-150 ms ([#49](https://github.com/jasuoh/browser/issues/49)). Every switch and preference that turns
+connection for 25 seconds. The log holds only local hosts (the page and the DevTools' local target
+discovery): no network-time ping, no AI Mode
+eligibility probe, nothing to a Google host. Before [#49](https://github.com/jasuoh/browser/issues/49), CEF still made
+both of those requests within the first 150 ms. Every switch and preference that turns
 them off is listed with its source in [`docs/privacy.md`](docs/privacy.md), and the browser reads each
 preference back at startup and logs how many held (`13/13 hardening preferences applied and read back`).
 A longer idle test that runs in CI is still to come.
@@ -69,7 +70,8 @@ is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 
 ## Run it
 
-Blocking needs the filter lists, downloaded once into `data/raw/` (see [`data/README.md`](data/README.md));
+Blocking needs the filter lists, downloaded once into `data/raw/` with `python3` on your machine, also
+for the `make` path (see [`data/README.md`](data/README.md));
 without them the browser runs but blocks nothing:
 
 ```bash
