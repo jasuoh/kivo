@@ -3,13 +3,11 @@
 Shared contract, owner: the lead. Changes go through a PR that updates this file and the Rust
 types in `crates/model` together.
 
-**Status (2026-12-15): target contract.** `crates/chrome` (#5, #34) and `crates/webview` (#35)
-do not exist yet. Until #7 lands, `app/` still runs the spike from decision 0001: a Svelte
-chrome view from `ui/dist` on `browser://chrome`, a JSON bridge over `cefQuery`, and these
-interim rules: bridge messages are accepted only from the chrome view's browser id, main frame
-and `browser://chrome` origin; `browser:` is never loadable in a content view; the scheme is
-registered standard, secure and CORS-enabled. Aligning the model's doc comments and dropping
-`AppMessage` and the JSON derives is tracked in #24.
+**Status (2026-12-16): wired in (#7).** `app/` runs the Rust chrome (`crates/chrome`) with
+one webview (`crates/webview`) per tab; the Svelte spike from decision 0001 (`browser://`
+scheme, `cefQuery` bridge) is gone. Rules below that the code does not meet yet are listed as
+follow-ups in #7's PR. Aligning the model's doc comments and dropping `AppMessage` and the JSON
+derives is tracked in #24.
 
 Everything runs in one Rust process (plus CEF's own sub-processes). The chrome (`crates/chrome`),
 the app (`app/`) and the webviews (`crates/webview`) talk through **direct Rust calls and
@@ -93,7 +91,8 @@ document.
 
 ## Commands (chrome → app)
 
-The chrome sends a `browser_model::Command`; the app calls `State::apply(command)`. On
+The chrome emits a `browser_model::Command` as a GPUI event that the app subscribes to; the
+app calls `State::apply(command)`. On
 `Err(ModelError)` the state is unchanged and the chrome shows the error's `Display` text as a
 toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chrome re-renders.
 
@@ -118,13 +117,18 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
 those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab_id`),
-`ContentBounds` (resize the visible webviews) and `SendState` (only re-render).
+`ContentBounds` and `SendState` (only re-render). The app lays nothing out itself: the chrome
+draws the webview of each visible tab in its content card (split view: one per half, sized by
+`ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
 
 ## Events (webview → app)
 
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
-request count from `shield`, and popup requests. Every event is untrusted data under the Trust
+request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
+requests, links opened in a new tab, fullscreen changes, JS dialogs and `Closed`. A page's
+`window.close()` closes its tab only if a page opened that tab (popup or link opened in a new
+tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
 app adds it as a tab in the opener's space without going through `NewTab` or `resolve_input`
-(the model entry point for this is added with #35).
+with `State::open_page_tab`.

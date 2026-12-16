@@ -33,9 +33,10 @@ pub fn resolve_input(input: &str) -> String {
     search_url(input)
 }
 
-/// A URL that did not come from [`resolve_input`] (a restored session) in serialized form, if it
-/// may be loaded: `about:blank`, or an `http(s)://` URL that [`resolve_input`] would keep.
-pub(crate) fn loadable_url(url: &str) -> Option<String> {
+/// A URL that did not come from [`resolve_input`] (a restored session, an address a page
+/// committed) in serialized form, if it may be loaded: `about:blank`, or an `http(s)://` URL that
+/// [`resolve_input`] would keep. Never a search: anything else is `None`.
+pub fn loadable_url(url: &str) -> Option<String> {
     if url == "about:blank" {
         return Some(url.to_owned());
     }

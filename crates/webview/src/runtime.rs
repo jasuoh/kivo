@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use browser_hardening::{PrefScope, PrefValue};
@@ -19,6 +20,9 @@ use cef::{
 use crate::profile;
 
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
+/// Set by [`shutdown`]: every browser may close now, whoever opened it.
+pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
 pub(crate) static OPEN_BROWSERS: Mutex<Option<HashMap<i32, cef::Browser>>> = Mutex::new(None);
 
 /// Why CEF could not start.
@@ -101,6 +105,7 @@ pub fn initialize_with_profile(root: &Path) -> Result<(), InitError> {
 /// Closes every browser still open, waits (at most five seconds) until CEF destroyed them, and
 /// shuts CEF down. Call on the thread that called [`initialize`], after the UI loop ended.
 pub fn shutdown() {
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
     let open: Vec<cef::Browser> = OPEN_BROWSERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())

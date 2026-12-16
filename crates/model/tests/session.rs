@@ -60,6 +60,24 @@ fn save_writes_json_and_leaves_no_temp_file() {
     assert_eq!(names, ["session.json"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn the_session_file_is_private_to_the_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir();
+    let path = dir.join("session.json");
+    // A leftover temp file from a crash, readable by others, must not pass its mode on.
+    fs::write(dir.join("session.json.tmp"), "{}").unwrap();
+    fs::set_permissions(
+        dir.join("session.json.tmp"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    sample_state().save(&path).unwrap();
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
 #[test]
 fn missing_file_loads_the_default_state() {
     let dir = temp_dir();

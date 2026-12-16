@@ -418,6 +418,9 @@ impl Element for PageElement {
             let focus = entity.read(cx).focus.clone();
             window.focus(&focus, cx);
             entity.update(cx, |this, _| {
+                // Focus CEF before the click arrives (the focus subscription runs later): a page
+                // that is not focused yet refuses what the click asks for (e.g. fullscreen).
+                this.page.set_focus(true);
                 let (x, y) = this.local(e.position);
                 this.captured = true;
                 let flags = WebView::mouse_flags(&e.modifiers, Some(e.button));
