@@ -7,5 +7,5 @@ mod session;
 mod types;
 
 pub use apply::{Effect, ModelError};
-pub use input::{DEFAULT_SEARCH_URL, resolve_input};
+pub use input::{DEFAULT_SEARCH_URL, loadable_url, resolve_input};
 pub use types::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};

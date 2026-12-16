@@ -57,6 +57,14 @@ pub fn popup_allowed(user_gesture: bool, url: &str) -> bool {
     user_gesture && page_url(url).is_some()
 }
 
+/// Whether CEF may destroy a page's browser when asked to close it. Our own closes
+/// ([`crate::Page::close`], shutdown) always may. A page's own `window.close()` may close only a
+/// tab a page opened (popup or link opened in a new tab); every other tab stays open
+/// (`docs/contracts/bridge.md`, Trust).
+pub fn close_allowed(requested_by_app: bool, opened_by_page: bool) -> bool {
+    requested_by_app || opened_by_page
+}
+
 /// A URL a page supplied (popup target, link in a context menu, drop): kept only if it follows
 /// the top-level rule, never turned into a search.
 pub fn page_url(url: &str) -> Option<String> {
@@ -106,6 +114,16 @@ pub fn plain_text(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_closes_only_a_tab_a_page_opened() {
+        assert!(!close_allowed(false, false), "typed or restored tab");
+        assert!(
+            close_allowed(false, true),
+            "popup or link opened in a new tab"
+        );
+        assert!(close_allowed(true, false), "the app closes any tab");
+    }
 
     #[test]
     fn top_level_allows_only_http_https_and_about_blank() {

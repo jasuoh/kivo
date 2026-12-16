@@ -12,9 +12,19 @@ use crate::types::State;
 
 impl State {
     /// Writes the state as JSON to `path` atomically: a temp file next to it, then a rename.
+    /// On Unix the file is readable only by the user (0600): it lists every open tab.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let tmp = with_suffix(path, ".tmp");
-        let mut file = fs::File::create(&tmp)?;
+        // A leftover temp file would keep its mode: start from a new one.
+        match fs::remove_file(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&tmp)?;
         file.write_all(&serde_json::to_vec_pretty(self)?)?;
         file.sync_all()?;
         // The parent directory is not fsynced after the rename, so a crash right after a save

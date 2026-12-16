@@ -10,9 +10,11 @@ mod page;
 pub mod policy;
 mod profile;
 mod runtime;
+mod shield;
 mod view;
 
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use profile::{PROFILE_DIR, create_private_dir, root_cache_path};
 pub use runtime::{InitError, initialize, initialize_with_profile, run_subprocess, shutdown};
+pub use shield::{set_shield, set_shield_enabled};
 pub use view::WebView;

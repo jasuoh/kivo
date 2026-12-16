@@ -774,11 +774,13 @@ dependencies = [
 name = "browser-app"
 version = "0.1.0"
 dependencies = [
- "browser-hardening",
+ "base64 0.22.1",
+ "browser-chrome",
  "browser-model",
  "browser-shield",
- "cef",
- "serde_json",
+ "browser-webview",
+ "gpui",
+ "gpui_platform",
 ]
 
 [[package]]
@@ -821,6 +823,7 @@ dependencies = [
  "browser-chrome",
  "browser-hardening",
  "browser-model",
+ "browser-shield",
  "cef",
  "futures",
  "gpui",
