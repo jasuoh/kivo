@@ -3,8 +3,7 @@
 //! the webviews; webview events update the model; every change re-renders the chrome and saves
 //! the session (debounced). Contract: `docs/contracts/bridge.md`.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use browser_chrome::{Chrome, Theme};
@@ -15,7 +14,8 @@ use gpui::{
     prelude::*,
 };
 
-use crate::tabs::{apply_tab_event, visible_tabs};
+use crate::session::Session;
+use crate::tabs::{apply_tab_event, page_may_close, visible_tabs};
 
 /// How long the session waits for more changes before it is written.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -33,9 +33,10 @@ pub struct Browser {
     pages: HashMap<String, Page>,
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
+    /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
+    opened_by_page: HashSet<String>,
     shield_enabled: bool,
-    session: PathBuf,
-    saved: State,
+    session: Session,
     save_generation: u64,
     _subscriptions: [Subscription; 2],
 }
@@ -45,7 +46,7 @@ impl Browser {
     /// build closure: the first frame already reports `ContentBounds`.
     pub fn new(
         state: State,
-        session: PathBuf,
+        session: Session,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -54,19 +55,20 @@ impl Browser {
             cx.subscribe_in(&chrome, window, |this, _, command: &Command, window, cx| {
                 this.on_command(command.clone(), window, cx)
             });
-        // The last changes are written on quit, without waiting for the debounce.
+        // The last changes are written on quit, without waiting for the debounce. Closing the
+        // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
             this.save_now();
             async {}
         });
         browser_webview::set_shield_enabled(state.shield.enabled);
         let mut this = Self {
-            saved: state.clone(),
             shield_enabled: state.shield.enabled,
             state,
             chrome,
             pages: HashMap::new(),
             blocked: HashMap::new(),
+            opened_by_page: HashSet::new(),
             session,
             save_generation: 0,
             _subscriptions: [commands, quit],
@@ -106,6 +108,7 @@ impl Browser {
                     // Dropping the webview closes its browser.
                     self.pages.remove(&id);
                     self.blocked.remove(&id);
+                    self.opened_by_page.remove(&id);
                 }
             }
             Effect::GoBack { tab_id } => self.with_page(&tab_id, cx, |p| p.go_back()),
@@ -163,6 +166,7 @@ impl Browser {
                         Some(page) => {
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));
                             self.adopt(&new_id, view, window, cx);
+                            self.opened_by_page.insert(new_id.clone());
                             self.focus_tab(&new_id, window, cx);
                         }
                         None => {
@@ -176,6 +180,8 @@ impl Browser {
                 if let Some(new_id) = self.state.open_page_tab(tab_id, url, false) {
                     let url = url.clone();
                     self.open_page(&new_id, &url, window, cx);
+                    self.with_page(&new_id, cx, |p| p.set_opened_by_page());
+                    self.opened_by_page.insert(new_id);
                 }
             }
             Event::BlockedCount(count) => {
@@ -202,8 +208,9 @@ impl Browser {
                 return;
             }
             Event::Closed => {
-                // The page closed itself (`window.close()` on a tab a page opened).
-                if self.state.tab_mut(tab_id).is_none() {
+                // The page closed itself (`window.close()`). The webview refuses that for tabs
+                // no page opened; the rule holds here too (bridge.md, Trust).
+                if !page_may_close(&self.state, &self.opened_by_page, tab_id) {
                     return;
                 }
                 self.on_command(
@@ -242,6 +249,10 @@ impl Browser {
             {
                 self.open_page(id, &url, window, cx);
             }
+        }
+        // Hidden pages stop painting and see `visibilityState` "hidden".
+        for (id, page) in &self.pages {
+            page.view.read(cx).page().set_hidden(!visible.contains(id));
         }
         // A hidden page never keeps keyboard focus.
         let hidden_focused = self
@@ -290,7 +301,7 @@ impl Browser {
 
     /// Writes the session once no change came for [`SAVE_DELAY`].
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if self.saved == self.state {
+        if !self.session.changed(&self.state) {
             return;
         }
         self.save_generation += 1;
@@ -307,15 +318,15 @@ impl Browser {
         .detach();
     }
 
-    /// Writes the session now if it changed (also on quit).
+    /// Writes the session now if it changed (on quit and when the window closes).
     fn save_now(&mut self) {
-        if self.saved == self.state {
-            return;
-        }
-        match self.state.save(&self.session) {
-            Ok(()) => self.saved = self.state.clone(),
-            Err(error) => eprintln!("app: cannot save the session: {error}"),
-        }
+        self.session.save(&self.state);
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.save_now();
     }
 }
 

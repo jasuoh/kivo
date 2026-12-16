@@ -7,16 +7,18 @@
 
 mod browser;
 mod filters;
+mod session;
 mod tabs;
 
 use std::process::ExitCode;
 
 use browser_chrome::Assets;
-use browser_model::{Command, State};
+use browser_model::Command;
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 
 use crate::browser::Browser;
+use crate::session::Session;
 
 fn main() -> ExitCode {
     if let Some(code) = browser_webview::run_subprocess() {
@@ -38,14 +40,7 @@ fn main() -> ExitCode {
         &root.join("shield.dat"),
     ));
 
-    let session = root.join("session.json");
-    let mut state = match State::load(&session) {
-        Ok(state) => tabs::restored(state),
-        Err(error) => {
-            eprintln!("cannot read the session {}: {error}", session.display());
-            State::default()
-        }
-    };
+    let (session, mut state) = Session::open(root.join("session.json"));
     for input in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
         if let Err(error) = state.apply(Command::NewTab { input: Some(input) }) {
             eprintln!("{error}");

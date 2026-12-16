@@ -1,5 +1,7 @@
 //! Pure rules of the wiring: which tabs are visible and how page events change a tab.
 
+use std::collections::HashSet;
+
 use base64::Engine as _;
 use browser_model::{State, loadable_url};
 use browser_webview::Event;
@@ -49,6 +51,16 @@ pub fn favicon_data_url(png: &[u8]) -> String {
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(png)
     )
+}
+
+/// Whether a page's own close (`window.close()`) closes `tab_id`: only a tab that still exists
+/// and that a page opened (`opened_by_page`); typed and restored tabs stay open.
+pub fn page_may_close(state: &State, opened_by_page: &HashSet<String>, tab_id: &str) -> bool {
+    opened_by_page.contains(tab_id)
+        && state
+            .spaces
+            .iter()
+            .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| t.id == tab_id))
 }
 
 /// A restored session as it starts: nothing is loading and nothing is blocked yet.
@@ -176,6 +188,34 @@ mod tests {
             state.spaces[0].tabs[0].url,
             "https://xn--bcher-kva.example/a"
         );
+    }
+
+    #[test]
+    fn a_page_closes_only_a_tab_a_page_opened() {
+        let (mut state, ids) = with_tabs(&["a.example"]);
+        let typed = ids[0].clone();
+        let opened = state
+            .open_page_tab(&typed, "https://b.example/", false)
+            .unwrap();
+        let by_page = HashSet::from([opened.clone()]);
+        assert!(
+            !page_may_close(&state, &by_page, &typed),
+            "typed tab survives"
+        );
+        assert!(
+            page_may_close(&state, &by_page, &opened),
+            "page-opened tab closes"
+        );
+        // A restored tab: same id, but no page opened it in this run.
+        let restored_state = restored(state.clone());
+        assert!(!page_may_close(&restored_state, &HashSet::new(), &opened));
+        // A tab that is already gone.
+        state
+            .apply(Command::CloseTab {
+                tab_id: opened.clone(),
+            })
+            .unwrap();
+        assert!(!page_may_close(&state, &by_page, &opened));
     }
 
     #[test]
