@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use browser_chrome::{Chrome, Theme};
+use browser_chrome::{Chrome, ExitFullscreen, Theme};
 use browser_model::{Command, Effect, State};
 use browser_webview::{DialogKind, Event, WebView};
 use gpui::{
@@ -15,7 +15,9 @@ use gpui::{
 };
 
 use crate::session::Session;
-use crate::tabs::{apply_tab_event, page_may_close, visible_tabs};
+use crate::tabs::{
+    apply_tab_event, fullscreen_on_screen, page_may_close, revived_tab, tabs_to_open, visible_tabs,
+};
 
 /// How long the session waits for more changes before it is written.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -35,10 +37,17 @@ pub struct Browser {
     blocked: HashMap<String, u32>,
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
     opened_by_page: HashSet<String>,
+    /// Tabs whose browser died without the app closing it: no new webview until a user action
+    /// ([`revived_tab`]).
+    dead: HashSet<String>,
+    /// Tabs whose page is fullscreen (hidden tabs stay fullscreen until they leave it).
+    fullscreen: HashSet<String>,
+    /// The visible fullscreen tabs at the last `sync`: a tab that joins them gets the notice.
+    fullscreen_shown: Vec<String>,
     shield_enabled: bool,
     session: Session,
     save_generation: u64,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Browser {
@@ -55,6 +64,14 @@ impl Browser {
             cx.subscribe_in(&chrome, window, |this, _, command: &Command, window, cx| {
                 this.on_command(command.clone(), window, cx)
             });
+        // Escape while a page is fullscreen, whatever has focus (Trust).
+        let exit_fullscreen = cx.subscribe(&chrome, |this, _, _: &ExitFullscreen, cx| {
+            for id in visible_tabs(&this.state) {
+                if this.fullscreen.contains(&id) {
+                    this.with_page(&id, cx, |p| p.exit_fullscreen());
+                }
+            }
+        });
         // The last changes are written on quit, without waiting for the debounce. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -69,9 +86,12 @@ impl Browser {
             pages: HashMap::new(),
             blocked: HashMap::new(),
             opened_by_page: HashSet::new(),
+            dead: HashSet::new(),
+            fullscreen: HashSet::new(),
+            fullscreen_shown: Vec::new(),
             session,
             save_generation: 0,
-            _subscriptions: [commands, quit],
+            _subscriptions: [commands, exit_fullscreen, quit],
         };
         this.sync(window, cx);
         this
@@ -79,6 +99,7 @@ impl Browser {
 
     /// Applies a chrome command and executes its effect.
     pub fn on_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        let user_command = command.clone();
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -87,6 +108,10 @@ impl Browser {
                 return;
             }
         };
+        if let Some(tab_id) = revived_tab(&user_command, &effect) {
+            // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
+            self.dead.remove(&tab_id);
+        }
         match effect {
             Effect::SendState => {}
             // The webviews sit in the chrome's content slots; GPUI lays them out there.
@@ -107,8 +132,7 @@ impl Browser {
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
                     self.pages.remove(&id);
-                    self.blocked.remove(&id);
-                    self.opened_by_page.remove(&id);
+                    self.forget(&id);
                 }
             }
             Effect::GoBack { tab_id } => self.with_page(&tab_id, cx, |p| p.go_back()),
@@ -188,11 +212,12 @@ impl Browser {
                 self.blocked.insert(tab_id.to_owned(), *count);
             }
             Event::FullscreenChanged(on) => {
-                if visible_tabs(&self.state).iter().any(|id| id == tab_id) {
-                    self.chrome
-                        .update(cx, |chrome, cx| chrome.set_fullscreen(*on, cx));
+                // `sync` shows or hides the notice for the tabs on screen.
+                if *on {
+                    self.fullscreen.insert(tab_id.to_owned());
+                } else {
+                    self.fullscreen.remove(tab_id);
                 }
-                return;
             }
             Event::Dialog(dialog) => {
                 // No chrome prompt yet (M1): never block the page or the tab. Alerts are
@@ -211,6 +236,14 @@ impl Browser {
                 // The page closed itself (`window.close()`). The webview refuses that for tabs
                 // no page opened; the rule holds here too (bridge.md, Trust).
                 if !page_may_close(&self.state, &self.opened_by_page, tab_id) {
+                    // Not after a refused `window.close()`: `do_close` cancels that and CEF keeps
+                    // the browser (checked live, #68). Only reached when CEF destroyed the browser
+                    // on its own. Drop the dead webview; the tab shows the placeholder until a
+                    // user action revives it, never automatically (no create/destroy loop).
+                    self.pages.remove(tab_id);
+                    self.forget(tab_id);
+                    self.dead.insert(tab_id.to_owned());
+                    self.sync(window, cx);
                     return;
                 }
                 self.on_command(
@@ -232,6 +265,14 @@ impl Browser {
         self.sync(window, cx);
     }
 
+    /// Drops what the browser knew about a tab's page (its webview is gone).
+    fn forget(&mut self, tab_id: &str) {
+        self.blocked.remove(tab_id);
+        self.opened_by_page.remove(tab_id);
+        self.fullscreen.remove(tab_id);
+        self.dead.remove(tab_id);
+    }
+
     /// Gives keyboard focus to the tab's webview (after it was opened or loaded).
     fn focus_tab(&self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = self.pages.get(tab_id) {
@@ -243,11 +284,9 @@ impl Browser {
     /// session.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = visible_tabs(&self.state);
-        for id in &visible {
-            if !self.pages.contains_key(id)
-                && let Some(url) = self.state.tab_mut(id).map(|t| t.url.clone())
-            {
-                self.open_page(id, &url, window, cx);
+        for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
+            if let Some(url) = self.state.tab_mut(&id).map(|t| t.url.clone()) {
+                self.open_page(&id, &url, window, cx);
             }
         }
         // Hidden pages stop painting and see `visibilityState` "hidden".
@@ -264,6 +303,14 @@ impl Browser {
                 Some(id) => self.focus_tab(&id.clone(), window, cx),
                 None => window.focus(&self.chrome.focus_handle(cx), cx),
             }
+        }
+
+        let (shown, notice) =
+            fullscreen_on_screen(&visible, &self.fullscreen, &self.fullscreen_shown);
+        self.fullscreen_shown = shown;
+        if let Some(on) = notice {
+            self.chrome
+                .update(cx, |chrome, cx| chrome.set_fullscreen(on, cx));
         }
 
         if self.state.shield.enabled != self.shield_enabled {

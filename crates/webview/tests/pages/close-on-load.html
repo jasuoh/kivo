@@ -1,0 +1,4 @@
+<!-- Manual test page (#68): a typed tab calling window.close() on load must stay open, loaded once. -->
+<!doctype html><meta charset="utf-8"><title>close-on-load</title>
+<p id="p">loaded</p>
+<script>window.close(); setTimeout(() => { document.title = 'closed=' + window.closed; document.getElementById('p').textContent = 'after close: window.closed=' + window.closed; }, 300);</script>
