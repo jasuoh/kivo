@@ -57,7 +57,18 @@ the browser.** Therefore:
   Escape left fullscreen; the page saw neither key).
 - **Prompts are drawn by the chrome, tab-modal and show the origin.** None of them blocks the
   chrome or closing the tab:
-  - JS dialogs (`alert`, `confirm`, `prompt`, `beforeunload`).
+  - JS dialogs (`alert`, `confirm`, `prompt`, `beforeunload`): drawn over the tab's own
+    content slot only (in split view, its half); other tabs and the chrome stay usable and
+    the page beneath gets no pointer input. The sender is shown as its origin only,
+    `scheme://host[:port]` of the URL CEF reports for the frame (the tab's committed URL for
+    `beforeunload`), never a path, query or user info. Message and prompt default are plain
+    text capped at 1000 characters; the `beforeunload` message is never shown ("Leave site?"
+    / "Reload site?" with Stay and Leave). From the 2nd dialog of a site in a tab the dialog
+    offers to block more; once blocked, until the tab closes (navigation does not reset it),
+    that site's dialogs in that tab are answered at once: alerts dismissed, confirm and
+    prompt cancelled, `beforeunload` leaves. A user navigation (load, back, forward, reload)
+    cancels the tab's pending dialog first; `Event::DialogReset` (CEF dropped the dialog on
+    navigation or close) hides it unanswered.
   - Permissions (camera, microphone, location, notifications, clipboard read, screen capture,
     MIDI, …): denied by default in M1 without a prompt; prompting and remembering per site
     come later.
@@ -130,9 +141,9 @@ draws the webview of each visible tab in its content card (split view: one per h
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
-requests, links opened in a new tab, fullscreen changes, JS dialogs and `Closed`. A page's
-`window.close()` closes its tab only if a page opened that tab (popup or link opened in a new
-tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
+requests, links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
+dropped the pending dialog) and `Closed`. A page's `window.close()` closes its tab only if a
+page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
 app adds it as a tab in the opener's space without going through `NewTab` or `resolve_input`
 with `State::open_page_tab`.
