@@ -117,6 +117,12 @@ impl Blocked {
         note_blocked(&mut self.current, url)
     }
 
+    /// Loading stopped: a navigation that has not committed by now never will (download, 204,
+    /// blocked), so a later commit without a request of its own does not take its set.
+    fn load_ended(&mut self) {
+        self.next = None;
+    }
+
     /// The main frame committed a new document: its count.
     fn committed(&mut self) -> u32 {
         self.current = self.next.take().unwrap_or_default();
@@ -949,6 +955,9 @@ wrap_load_handler! {
             can_go_back: i32,
             can_go_forward: i32,
         ) {
+            if is_loading == 0 {
+                lock(&self.shared.blocked).load_ended();
+            }
             self.shared.send(Event::LoadingChanged {
                 loading: is_loading == 1,
                 can_go_back: can_go_back == 1,
@@ -1458,6 +1467,19 @@ mod tests {
         assert_eq!(blocked.block("https://ads.example/4".into()), Some(2));
 
         // A commit without a request of its own (about:blank, history): nothing blocked yet.
+        assert_eq!(blocked.committed(), 0);
+    }
+
+    #[test]
+    fn a_navigation_that_never_commits_leaves_nothing_for_a_later_commit() {
+        let mut blocked = Blocked::default();
+        blocked.block("https://ads.example/1".into());
+        // A download or 204: the request started, loading ended without a commit.
+        blocked.navigation_started();
+        blocked.block("https://ads.example/2".into());
+        blocked.load_ended();
+        assert_eq!(blocked.count(), 2, "the old page keeps its count");
+        // A later commit without a request of its own (about:blank, history) starts at 0.
         assert_eq!(blocked.committed(), 0);
     }
 
