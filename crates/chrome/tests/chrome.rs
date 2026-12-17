@@ -931,3 +931,28 @@ async fn a_page_reset_hides_the_dialog(cx: &mut TestAppContext) {
     assert!(h.cx.debug_bounds(selector).is_none());
     assert_eq!(*replies.borrow(), []);
 }
+
+#[gpui::test]
+async fn in_split_view_a_dialog_covers_only_its_half(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let command = split(&ids[1], &ids[0], 0.5);
+    let state = {
+        let mut state = h.state.borrow().clone();
+        state.apply(command).unwrap();
+        state
+    };
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    // The active tab (b, left) asks.
+    show(&mut h, &ids[1], dialog(DialogKind::Confirm, "?"));
+    let scrim: &'static str = format!("dialog-{}", ids[1]).leak();
+    let dialog = h.bounds(scrim);
+    let (left, right) = (h.bounds("split-left"), h.bounds("split-right"));
+    assert!(left.contains(&dialog.center()), "{dialog:?} in {left:?}");
+    assert!(dialog.origin.x + dialog.size.width <= left.origin.x + left.size.width);
+    // The other half's tab is still usable: a click there activates it.
+    h.cx.simulate_click(right.center(), Modifiers::none());
+    assert_eq!(h.user_commands().last(), Some(&activate(&ids[0])));
+}

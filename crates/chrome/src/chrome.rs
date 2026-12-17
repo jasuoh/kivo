@@ -1889,6 +1889,8 @@ impl Chrome {
                 .gap(px(8.))
                 .h(px(t.size.row_height))
                 .px(px(4.))
+                .self_start()
+                .mx(px(-4. - look.ring_width))
                 .rounded(px(t.radius.small))
                 .text_size(px(t.font.caption))
                 .text_color(look.ink_2)
@@ -2011,13 +2013,13 @@ impl Chrome {
                         .child(ui.input.clone()),
                 )
             })
+            .children(block)
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .justify_end()
                     .gap(px(8.))
-                    .children(block)
-                    .child(div().flex_1())
                     .when_some(cancel_label, |d, label| {
                         d.child(button("dialog-cancel", label, &ui.cancel, false, false))
                     })

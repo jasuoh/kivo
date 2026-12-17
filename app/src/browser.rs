@@ -134,6 +134,15 @@ impl Browser {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
         }
+        // A user navigation in a tab whose page waits on a dialog cancels the dialog first:
+        // the page cannot hold its tab (the navigation would wait on the dialog otherwise).
+        if let Effect::Load { tab_id, .. }
+        | Effect::GoBack { tab_id }
+        | Effect::GoForward { tab_id }
+        | Effect::Reload { tab_id } = &effect
+        {
+            self.dismiss_dialog(tab_id, cx);
+        }
         match effect {
             Effect::SendState => {}
             // The webviews sit in the chrome's content slots; GPUI lays them out there.
@@ -271,10 +280,7 @@ impl Browser {
                 return;
             }
             Event::DialogReset => {
-                self.dialogs.remove(tab_id);
-                let id = tab_id.to_owned();
-                self.chrome
-                    .update(cx, |chrome, cx| chrome.close_dialog(&id, cx));
+                self.dismiss_dialog(tab_id, cx);
                 return;
             }
             Event::Closed => {
@@ -310,13 +316,19 @@ impl Browser {
         self.sync(window, cx);
     }
 
-    /// Drops what the browser knew about a tab's page (its webview is gone).
-    fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+    /// Cancels the tab's pending dialog, if any (dropping it answers Cancel / Stay), and hides
+    /// it in the chrome.
+    fn dismiss_dialog(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         if self.dialogs.remove(tab_id).is_some() {
             let id = tab_id.to_owned();
             self.chrome
                 .update(cx, |chrome, cx| chrome.close_dialog(&id, cx));
         }
+    }
+
+    /// Drops what the browser knew about a tab's page (its webview is gone).
+    fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        self.dismiss_dialog(tab_id, cx);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
