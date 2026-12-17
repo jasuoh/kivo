@@ -63,6 +63,30 @@ pub fn page_may_close(state: &State, opened_by_page: &HashSet<String>, tab_id: &
             .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| t.id == tab_id))
 }
 
+/// The visible tabs whose page is fullscreen, and what the chrome's notice must do compared
+/// with `before` (the last result): `Some(true)` when a fullscreen page came on screen (a page
+/// entered fullscreen, or a tab still fullscreen became visible again), `Some(false)` when none
+/// is left on screen, `None` otherwise (bridge.md, Trust: "Fullscreen shows a visible notice").
+pub fn fullscreen_on_screen(
+    visible: &[String],
+    fullscreen: &HashSet<String>,
+    before: &[String],
+) -> (Vec<String>, Option<bool>) {
+    let now: Vec<String> = visible
+        .iter()
+        .filter(|id| fullscreen.contains(*id))
+        .cloned()
+        .collect();
+    let change = if now.iter().any(|id| !before.contains(id)) {
+        Some(true)
+    } else if now.is_empty() && !before.is_empty() {
+        Some(false)
+    } else {
+        None
+    };
+    (now, change)
+}
+
 /// A restored session as it starts: nothing is loading and nothing is blocked yet.
 pub fn restored(mut state: State) -> State {
     for space in &mut state.spaces {
@@ -216,6 +240,47 @@ mod tests {
             })
             .unwrap();
         assert!(!page_may_close(&state, &by_page, &opened));
+    }
+
+    #[test]
+    fn the_fullscreen_notice_follows_the_pages_on_screen() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let fullscreen = HashSet::from(["a".to_string(), "c".to_string()]);
+        // a goes fullscreen while on screen: notice.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["a"]), &fullscreen, &[]),
+            (ids(&["a"]), Some(true))
+        );
+        // Nothing changed: no new notice.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["a"]), &fullscreen, &ids(&["a"])),
+            (ids(&["a"]), None)
+        );
+        // Switched to b (not fullscreen): the notice goes.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["b"]), &fullscreen, &ids(&["a"])),
+            (ids(&[]), Some(false))
+        );
+        // Back to a, still fullscreen: the notice shows again.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["a"]), &fullscreen, &[]),
+            (ids(&["a"]), Some(true))
+        );
+        // From a straight to c, also fullscreen: c gets its own notice.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["c"]), &fullscreen, &ids(&["a"])),
+            (ids(&["c"]), Some(true))
+        );
+        // Split view a | b, then a leaves fullscreen: nothing on screen is fullscreen.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["a", "b"]), &HashSet::new(), &ids(&["a"])),
+            (ids(&[]), Some(false))
+        );
+        // Nothing fullscreen before or after: nothing to tell the chrome.
+        assert_eq!(
+            fullscreen_on_screen(&ids(&["b"]), &fullscreen, &[]),
+            (ids(&[]), None)
+        );
     }
 
     #[test]

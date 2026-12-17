@@ -50,8 +50,8 @@ pub enum Event {
     /// `alert`, `confirm`, `prompt` or `beforeunload`: draw it tab-modal with the origin.
     /// Dropping every clone without answering cancels it.
     Dialog(JsDialog),
-    /// Distinct requests the shield blocked on the current page so far; 0 when a new page
-    /// starts.
+    /// Distinct requests the shield blocked on the current page so far; sent again when a new
+    /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
     Closed,
@@ -92,6 +92,42 @@ fn note_blocked(blocked: &mut HashSet<String>, url: String) -> Option<u32> {
     }
 }
 
+/// The URLs the shield blocked for the page on screen. The count starts over when a main-frame
+/// navigation commits, not when its request starts: a navigation that never commits (download,
+/// 204, blocked) keeps the old page and its count.
+#[derive(Default)]
+struct Blocked {
+    /// Blocked on the page on screen.
+    current: HashSet<String>,
+    /// Blocked since the last main-frame request started: the new page's count once it commits.
+    /// Requests the old page makes meanwhile land here too (they cannot be told apart).
+    next: Option<HashSet<String>>,
+}
+
+impl Blocked {
+    fn navigation_started(&mut self) {
+        self.next = Some(HashSet::new());
+    }
+
+    /// Counts a blocked URL: the new count for the page on screen, or `None` if it did not change.
+    fn block(&mut self, url: String) -> Option<u32> {
+        if let Some(next) = &mut self.next {
+            note_blocked(next, url.clone());
+        }
+        note_blocked(&mut self.current, url)
+    }
+
+    /// The main frame committed a new document: its count.
+    fn committed(&mut self) -> u32 {
+        self.current = self.next.take().unwrap_or_default();
+        self.count()
+    }
+
+    fn count(&self) -> u32 {
+        self.current.len() as u32
+    }
+}
+
 pub(crate) struct Shared {
     browser: Mutex<Option<Browser>>,
     /// View size in logical pixels and the device scale factor.
@@ -104,7 +140,7 @@ pub(crate) struct Shared {
     focused: AtomicBool,
     fullscreen: AtomicBool,
     /// URLs the shield blocked on the current page.
-    blocked: Mutex<HashSet<String>>,
+    blocked: Mutex<Blocked>,
     /// [`Page::close`] was called; a browser CEF creates afterwards is closed right away.
     close_requested: AtomicBool,
     /// A page opened this one (popup or link opened in a new tab): its `window.close()` works.
@@ -146,7 +182,7 @@ impl Page {
             rx: Mutex::new(Some(rx)),
             focused: AtomicBool::new(false),
             fullscreen: AtomicBool::new(false),
-            blocked: Mutex::new(HashSet::new()),
+            blocked: Mutex::new(Blocked::default()),
             close_requested: AtomicBool::new(false),
             opened_by_page: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
@@ -305,7 +341,7 @@ impl Page {
     }
 
     /// Leaves browser fullscreen. CEF takes this only on its UI thread (GPUI runs on another one).
-    pub(crate) fn exit_fullscreen(&self) {
+    pub fn exit_fullscreen(&self) {
         let mut task = ExitFullscreen::new(self.0.clone());
         post_task(ThreadId::UI, Some(&mut task));
     }
@@ -893,10 +929,13 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            // The shield's cosmetic CSS for the new document.
+            // Called once the main frame committed: the new document's blocked count, then the
+            // shield's cosmetic CSS for it.
             let Some(frame) = frame.filter(|f| f.is_main() == 1) else {
                 return;
             };
+            let count = lock(&self.shared.blocked).committed();
+            self.shared.send(Event::BlockedCount(count));
             let url = CefString::from(&frame.url()).to_string();
             if let Some(script) = shield::cosmetic_script(&url) {
                 frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
@@ -1052,8 +1091,7 @@ wrap_resource_request_handler! {
             let url = CefString::from(&request.url()).to_string();
             let shared = &self.shared;
             if kind == ResourceType::MAIN_FRAME {
-                lock(&shared.blocked).clear();
-                shared.send(Event::BlockedCount(0));
+                lock(&shared.blocked).navigation_started();
             }
             let source = if kind == ResourceType::MAIN_FRAME { "" } else { &self.initiator };
             match shield::check(&url, source, kind) {
@@ -1064,7 +1102,7 @@ wrap_resource_request_handler! {
                 }
                 Decision::Block => {
                     // Chromium asks again for a blocked image: count each URL once per page.
-                    if let Some(count) = note_blocked(&mut lock(&shared.blocked), url) {
+                    if let Some(count) = lock(&shared.blocked).block(url) {
                         shared.send(Event::BlockedCount(count));
                     }
                     ReturnValue::CANCEL
@@ -1398,6 +1436,29 @@ mod tests {
             None
         );
         assert_eq!(blocked.len(), BLOCKED_MAX);
+    }
+
+    #[test]
+    fn the_blocked_count_starts_over_when_a_navigation_commits() {
+        let mut blocked = Blocked::default();
+        assert_eq!(blocked.block("https://ads.example/1".into()), Some(1));
+        assert_eq!(blocked.block("https://ads.example/2".into()), Some(2));
+
+        // A navigation starts but never commits (download, 204, blocked): the old page and
+        // its count stay.
+        blocked.navigation_started();
+        assert_eq!(blocked.count(), 2);
+        assert_eq!(blocked.block("https://ads.example/3".into()), Some(3));
+
+        // The next navigation commits: only what was blocked since it started counts.
+        blocked.navigation_started();
+        assert_eq!(blocked.block("https://ads.example/1".into()), None);
+        assert_eq!(blocked.committed(), 1);
+        assert_eq!(blocked.block("https://ads.example/1".into()), None);
+        assert_eq!(blocked.block("https://ads.example/4".into()), Some(2));
+
+        // A commit without a request of its own (about:blank, history): nothing blocked yet.
+        assert_eq!(blocked.committed(), 0);
     }
 
     #[test]
