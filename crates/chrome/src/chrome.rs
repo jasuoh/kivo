@@ -31,6 +31,8 @@ pub struct Chrome {
     content_bounds: Option<Bounds<Pixels>>,
     /// The pages (`crates/webview` views) by tab id; only the visible tabs' views are drawn.
     views: HashMap<String, AnyView>,
+    /// The active page is fullscreen: Escape asks to leave it ([`ExitFullscreen`]).
+    fullscreen: bool,
     /// The fullscreen notice and the generation of its timer.
     fullscreen_notice: Option<u64>,
     fade: Fade,
@@ -125,6 +127,14 @@ struct Fade {
 
 impl EventEmitter<Command> for Chrome {}
 
+/// Escape was pressed while the active page is fullscreen ([`Chrome::set_fullscreen`]): the
+/// app leaves fullscreen on the visible pages. Emitted whatever has keyboard focus (Trust:
+/// "Escape always leaves fullscreen").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExitFullscreen;
+
+impl EventEmitter<ExitFullscreen> for Chrome {}
+
 impl Focusable for Chrome {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -168,6 +178,7 @@ impl Chrome {
             handles: HashMap::new(),
             content_bounds: None,
             views: HashMap::new(),
+            fullscreen: false,
             fullscreen_notice: None,
             fade: Fade {
                 from: ground,
@@ -198,9 +209,12 @@ impl Chrome {
         cx.notify();
     }
 
-    /// The active page entered (`true`) or left fullscreen: entering shows a notice for the
-    /// toast duration (Trust: "Fullscreen shows a visible notice"); leaving hides it.
+    /// A page on screen entered (`true`) or the last one left fullscreen: entering shows a
+    /// notice for the toast duration (Trust: "Fullscreen shows a visible notice"); call it again
+    /// when a fullscreen page comes back on screen to show the notice again. Leaving hides it.
+    /// While it is on, Escape emits [`ExitFullscreen`].
     pub fn set_fullscreen(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.fullscreen = on;
         if !on {
             self.fullscreen_notice = None;
             cx.notify();
@@ -525,6 +539,13 @@ impl Chrome {
         let m = &k.modifiers;
         let cmd = m.secondary(cx) && !m.alt && !m.shift;
         let key = k.key.as_str();
+        // Trust: Escape always leaves fullscreen, also while the chrome has keyboard focus (the
+        // webview only sees keys while it is focused). An open command bar closes too.
+        if key == "escape" && self.fullscreen {
+            self.close_command_bar(window, cx);
+            cx.emit(ExitFullscreen);
+            return true;
+        }
         // Ctrl+Tab / Ctrl+PgDn: next tab; Ctrl+Shift+Tab / Ctrl+PgUp: previous (Ctrl on every
         // platform, like other browsers).
         if m.control && !m.alt && !m.platform {

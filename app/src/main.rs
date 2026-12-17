@@ -10,6 +10,7 @@ mod filters;
 mod session;
 mod tabs;
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use browser_chrome::Assets;
@@ -41,7 +42,7 @@ fn main() -> ExitCode {
     ));
 
     let (session, mut state) = Session::open(root.join("session.json"));
-    for input in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
+    for input in typed_args(std::env::args_os().skip(1)) {
         if let Err(error) = state.apply(Command::NewTab { input: Some(input) }) {
             eprintln!("{error}");
         }
@@ -64,4 +65,39 @@ fn main() -> ExitCode {
     });
     browser_webview::shutdown();
     ExitCode::SUCCESS
+}
+
+/// Arguments that open as tabs: not switches (`--...`) and valid UTF-8. Anything else is
+/// skipped, never a panic (`std::env::args` panics on a non-UTF-8 argument).
+fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
+    args.into_iter()
+        .filter_map(|a| a.into_string().ok())
+        .filter(|a| !a.starts_with("--"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_args_skip_switches_and_non_utf8() {
+        #[cfg(unix)]
+        let bad = {
+            use std::os::unix::ffi::OsStringExt as _;
+            OsString::from_vec(vec![0x66, 0x6f, 0x80])
+        };
+        #[cfg(windows)]
+        let bad = {
+            use std::os::windows::ffi::OsStringExt as _;
+            OsString::from_wide(&[0x66, 0xD800])
+        };
+        let args = [
+            OsString::from("example.com"),
+            OsString::from("--no-sandbox"),
+            bad,
+            OsString::from("rust lang"),
+        ];
+        assert_eq!(typed_args(args), ["example.com", "rust lang"]);
+    }
 }
