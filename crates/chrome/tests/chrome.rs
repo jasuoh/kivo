@@ -2,8 +2,9 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
-use browser_chrome::{Chrome, Theme, in_memory};
+use browser_chrome::{Chrome, ExitFullscreen, Theme, in_memory};
 use browser_model::Split;
 use browser_model::{Command, State};
 use gpui::{
@@ -707,4 +708,65 @@ async fn a_fullscreen_page_gets_a_notice(cx: &mut TestAppContext) {
         .update(h.cx, |chrome, cx| chrome.set_fullscreen(false, cx));
     h.cx.run_until_parked();
     assert!(h.cx.debug_bounds("fullscreen-notice").is_none());
+}
+
+/// Counts the `ExitFullscreen` requests the chrome emits.
+fn count_exits(h: &mut Harness<'_>) -> Rc<RefCell<usize>> {
+    let exits = Rc::new(RefCell::new(0));
+    let counter = exits.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, _: &ExitFullscreen, _| {
+            *counter.borrow_mut() += 1
+        })
+        .detach()
+    });
+    exits
+}
+
+#[gpui::test]
+async fn escape_leaves_fullscreen_while_the_chrome_has_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["example.com"]), cx).await;
+    let exits = count_exits(&mut h);
+    // Not fullscreen: Escape is the page's key, the chrome asks for nothing.
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*exits.borrow(), 0);
+
+    h.chrome
+        .update(h.cx, |chrome, cx| chrome.set_fullscreen(true, cx));
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*exits.borrow(), 1);
+    assert_eq!(h.user_commands(), []);
+
+    // The page left fullscreen: Escape is the page's key again.
+    h.chrome
+        .update(h.cx, |chrome, cx| chrome.set_fullscreen(false, cx));
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*exits.borrow(), 1);
+}
+
+#[gpui::test]
+async fn escape_leaves_fullscreen_after_the_notice_is_gone(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["example.com"]), cx).await;
+    let exits = count_exits(&mut h);
+    h.chrome
+        .update(h.cx, |chrome, cx| chrome.set_fullscreen(true, cx));
+    h.cx.executor().advance_clock(Duration::from_secs(60));
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds("fullscreen-notice").is_none());
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*exits.borrow(), 1);
+}
+
+#[gpui::test]
+async fn escape_closes_the_bar_and_leaves_fullscreen(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["example.com"]), cx).await;
+    let exits = count_exits(&mut h);
+    h.chrome
+        .update(h.cx, |chrome, cx| chrome.set_fullscreen(true, cx));
+    h.cx.simulate_keystrokes("ctrl-l");
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open());
+    assert_eq!(*exits.borrow(), 1);
 }
