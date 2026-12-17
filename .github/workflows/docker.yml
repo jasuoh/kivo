@@ -58,6 +58,17 @@ jobs:
           test -f "$t/goinfre/u/browser-dev/.browser-dev-cache"
           make clean-42 ENGINE=true GOINFRE="$t/goinfre/u"
           test ! -e "$t/goinfre/u/browser-dev"
+          # clean-42 does not create a missing GOINFRE
+          fails clean-42 GOINFRE="$t/goinfre/missing"
+          test ! -e "$t/goinfre/missing"
+          # Podman: the runroot is created private, and a path with a space is refused
+          make lint-42 ENGINE=true ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run/rr"
+          test "$(stat -c %a "$t/run")" = 700 && test "$(stat -c %a "$t/run/rr")" = 700
+          fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run/with space"
+          test ! -e "$t/run/with space"
+          # without XDG_RUNTIME_DIR the runroot falls back to a per-UID directory like Podman's
+          make -n lint-42 ENGINE=true ENGINE_KIND=podman GOINFRE="$t/goinfre/p" XDG_RUNTIME_DIR= \
+            | grep -F -- "--runroot /tmp/podman-run-$(id -u)/browser-dev-containers"
           # prepare then clean removes everything, also with a space in the path
           make prepare ENGINE=true BROWSER_CACHE="$t/with space"
           test -f "$t/with space/.browser-dev-cache"
