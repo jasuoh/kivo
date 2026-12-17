@@ -348,16 +348,24 @@ impl Chrome {
     /// A page in `tab_id` asks for a JavaScript dialog. It is drawn over that tab's content
     /// slot only (tab-modal: other tabs and the chrome stay usable) with the origin of
     /// `request.url`, and answered with a [`DialogReply`] event. Returns the answer to give the
-    /// page right away instead when the user blocked this site's dialogs in this tab.
+    /// page right away instead when the user blocked this page's dialogs in this tab.
+    ///
+    /// The dialog takes keyboard focus only if focus already is in that tab: in its page
+    /// (`page_focused`, which the app knows) or in its previous dialog. Otherwise a page could
+    /// pull keys away from the user (typing into another half's prompt, Enter answering OK);
+    /// it gets focus once the user activates its tab or clicks it.
     pub fn show_dialog(
         &mut self,
         tab_id: &str,
         request: DialogRequest,
+        page_focused: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<bool> {
         if let Some(answer) = self.dialogs.request(tab_id, request) {
             return Some(answer);
         }
+        let take_focus = page_focused || self.is_dialog_focused(tab_id, window, cx);
         let default = self
             .dialogs
             .get(tab_id)
@@ -377,7 +385,9 @@ impl Chrome {
             block: false,
         };
         self.dialog_ui.insert(tab_id.to_owned(), ui);
-        self.focus_dialog = Some(tab_id.to_owned());
+        if take_focus {
+            self.focus_dialog = Some(tab_id.to_owned());
+        }
         cx.notify();
         None
     }
@@ -388,6 +398,20 @@ impl Chrome {
         if self.dialog_ui.remove(tab_id).is_some() {
             cx.notify();
         }
+    }
+
+    /// Whether keyboard focus is on one of the controls of `tab_id`'s dialog.
+    pub fn is_dialog_focused(&self, tab_id: &str, window: &Window, cx: &App) -> bool {
+        self.dialog_ui.get(tab_id).is_some_and(|ui| {
+            [
+                &ui.accept,
+                &ui.cancel,
+                &ui.block_box,
+                &ui.input.focus_handle(cx),
+            ]
+            .iter()
+            .any(|h| h.is_focused(window))
+        })
     }
 
     /// Whether a JavaScript dialog is open for `tab_id`.
@@ -1947,6 +1971,16 @@ impl Chrome {
                 spread_radius: px(0.),
                 inset: false,
             }])
+            // A click anywhere on the dialog gives it focus (a control takes it itself).
+            .on_mouse_down(MouseButton::Left, {
+                let id = tab_id.to_owned();
+                cx.listener(move |this, _, window, cx| {
+                    if !this.is_dialog_focused(&id, window, cx) {
+                        this.focus_dialog = Some(id.clone());
+                        cx.notify();
+                    }
+                })
+            })
             // Escape answers Cancel / Stay. Enter or Space activates the focused button or
             // check box; Enter elsewhere (the prompt's field) answers OK.
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {

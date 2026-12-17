@@ -16,8 +16,8 @@ use gpui::{
 
 use crate::session::Session;
 use crate::tabs::{
-    apply_tab_event, dialog_request, fullscreen_on_screen, page_may_close, revived_tab,
-    tabs_to_open, visible_tabs,
+    apply_tab_event, dialog_request, fullscreen_on_screen, page_may_close, retain_open_tabs,
+    revived_tab, tabs_to_open, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -266,9 +266,15 @@ impl Browser {
                     &dialog.default_prompt,
                 );
                 let id = tab_id.to_owned();
-                let answer = self
-                    .chrome
-                    .update(cx, |chrome, cx| chrome.show_dialog(&id, request, cx));
+                // Focus moves to the dialog only from its own page (the chrome also keeps it
+                // when the tab's previous dialog had it): a page never takes keys elsewhere.
+                let page_focused = self
+                    .pages
+                    .get(tab_id)
+                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+                let answer = self.chrome.update(cx, |chrome, cx| {
+                    chrome.show_dialog(&id, request, page_focused, window, cx)
+                });
                 match answer {
                     Some(true) => dialog.accept(""),
                     Some(false) => dialog.cancel(),
@@ -345,6 +351,8 @@ impl Browser {
     /// After every change: webviews for the visible tabs, the shield, the chrome, focus and the
     /// session.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A dialog whose tab is gone is cancelled (dropping it answers Cancel / Stay).
+        retain_open_tabs(&mut self.dialogs, &self.state);
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
             if let Some(url) = self.state.tab_mut(&id).map(|t| t.url.clone()) {

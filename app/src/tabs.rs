@@ -1,6 +1,6 @@
 //! Pure rules of the wiring: which tabs are visible and how page events change a tab.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
@@ -47,8 +47,9 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
 }
 
 /// What the chrome needs to draw a page's JavaScript dialog. The origin comes from the URL of
-/// the frame that asked (from CEF, never from page text); "Leave site?" has none, so it shows
-/// the tab's committed URL.
+/// the frame that asked (from CEF, never from page text). "Leave site?" has none, so it shows
+/// the tab's committed URL; any other dialog without one shows a neutral label. Counts and
+/// blocks go by the tab's committed URL (`page_url`).
 pub fn dialog_request(
     kind: DialogKind,
     frame_url: &str,
@@ -62,17 +63,28 @@ pub fn dialog_request(
         DialogKind::Prompt => ChromeDialogKind::Prompt,
         DialogKind::BeforeUnload { reload } => ChromeDialogKind::Leave { reload },
     };
-    let url = if frame_url.is_empty() {
-        tab_url
-    } else {
-        frame_url
+    let url = match kind {
+        ChromeDialogKind::Leave { .. } if frame_url.is_empty() => tab_url,
+        _ => frame_url,
     };
     DialogRequest {
         kind,
         url: url.to_owned(),
+        page_url: tab_url.to_owned(),
         message: message.to_owned(),
         default_prompt: default_prompt.to_owned(),
     }
+}
+
+/// Drops the entries of tabs that are no longer in `state` (closed, or moved out by a
+/// restore). For pending dialogs, dropping one cancels it.
+pub fn retain_open_tabs<T>(map: &mut HashMap<String, T>, state: &State) {
+    map.retain(|id, _| {
+        state
+            .spaces
+            .iter()
+            .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| &t.id == id))
+    });
 }
 
 /// A favicon's PNG bytes as the `data:` URL the model stores.
@@ -439,6 +451,7 @@ mod tests {
             DialogRequest {
                 kind: ChromeDialogKind::Prompt,
                 url: "https://frame.example/x".into(),
+                page_url: "https://tab.example/".into(),
                 message: "Name?".into(),
                 default_prompt: "Ada".into(),
             }
@@ -452,5 +465,26 @@ mod tests {
         );
         assert_eq!(leave.kind, ChromeDialogKind::Leave { reload: true });
         assert_eq!(leave.url, "https://tab.example/");
+    }
+
+    #[test]
+    fn a_dialog_without_a_frame_url_shows_no_tab_address_unless_leave_site() {
+        for kind in [DialogKind::Alert, DialogKind::Confirm, DialogKind::Prompt] {
+            let request = dialog_request(kind, "", "https://tab.example/", "x", "");
+            assert_eq!(
+                request.url, "",
+                "{kind:?}: the chrome shows a neutral label"
+            );
+            assert_eq!(request.page_url, "https://tab.example/");
+        }
+    }
+
+    #[test]
+    fn pending_dialogs_of_tabs_no_longer_in_the_state_are_dropped() {
+        let (state, ids) = with_tabs(&["a.example", "b.example"]);
+        let mut pending: HashMap<String, u32> =
+            HashMap::from([(ids[0].clone(), 1), ("gone".to_owned(), 2)]);
+        retain_open_tabs(&mut pending, &state);
+        assert_eq!(pending, HashMap::from([(ids[0].clone(), 1)]));
     }
 }

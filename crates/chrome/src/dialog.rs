@@ -394,8 +394,14 @@ mod tests {
         dialogs.request("t1", from("https://b.spam.example:8443/"));
         let open = dialogs.get("t1").unwrap();
         assert!(open.offer_block);
-        assert_eq!(open.origin, "https://b.spam.example:8443", "shows the frame");
+        assert_eq!(
+            open.origin, "https://b.spam.example:8443",
+            "shows the frame"
+        );
         dialogs.answer("t1", true, "", true);
-        assert_eq!(dialogs.request("t1", from("https://c.spam.example:9000/")), Some(true));
+        assert_eq!(
+            dialogs.request("t1", from("https://c.spam.example:9000/")),
+            Some(true)
+        );
     }
 }
