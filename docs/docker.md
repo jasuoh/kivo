@@ -54,7 +54,8 @@ The `-42` targets run the plain target with `BROWSER_CACHE=/goinfre/$USER/browse
 CEF, the target dir and the browser profile all land in goinfre. With rootless Podman the image
 storage goes there too (`podman --root /goinfre/$USER/containers`, with its own `--runroot` in
 `$XDG_RUNTIME_DIR/browser-dev-containers`, else `/tmp/podman-run-$(id -u)/browser-dev-containers`;
-the `-42` targets create it with mode 700 and refuse it if you do not own it or its parent). With
+the `-42` targets create it with mode 700 and refuse it if it or its parent is a symlink, not yours or
+writable by others). With
 `--root` Podman ignores the `storage-opt` settings in `storage.conf`; on an old setup that needs
 `mount_program = fuse-overlayfs` it may fall back to the slow `vfs` driver. `make clean-42` keeps that
 image storage; free it with `podman --root /goinfre/$USER/containers image prune -a` (a plain `rm -rf`

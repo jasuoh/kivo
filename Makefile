@@ -16,7 +16,8 @@ GOINFRE ?= /goinfre/$(shell id -un)
 GOINFRE_DIR = $(patsubst %/,%,$(GOINFRE))
 # Podman's run state for the goinfre storage, apart from the default storage's. Without
 # XDG_RUNTIME_DIR it falls back to a per-UID directory like Podman's own; the -42 targets create
-# it private (mode 700) and refuse it unless you own it and its parent.
+# it private (mode 700) and refuse it unless it and its parent are yours, no symlinks and not
+# writable by others.
 PODMAN_RUNROOT ?= $(or $(XDG_RUNTIME_DIR),/tmp/podman-run-$(shell id -u))/browser-dev-containers
 # Global engine flags, e.g. `--root DIR` for Podman's image storage (set by the -42 targets).
 # They expand unquoted, so no path in them may contain a space (the -42 targets check theirs).
@@ -149,9 +150,14 @@ $(addsuffix -42,$(TARGETS_42)):
 		echo "GOINFRE must be an absolute path: '$(GOINFRE)'" >&2; exit 1;; esac
 	@[ -d "$(dir $(GOINFRE_DIR))" ] || { echo "$(dir $(GOINFRE_DIR)) not found: the -42 targets are for 42 machines; use make $(@:-42=)" >&2; exit 1; }
 ifeq ($(ENGINE_KIND),podman)
-	@case "$(PODMAN_RUNROOT)" in *" "*) echo "PODMAN_RUNROOT must not contain spaces: '$(PODMAN_RUNROOT)'" >&2; exit 1;; esac
-	@d="$(patsubst %/,%,$(PODMAN_RUNROOT))"; mkdir -p -m 700 "$${d%/*}" "$$d" && [ -O "$${d%/*}" ] && [ -O "$$d" ] || \
-		{ echo "refusing to use PODMAN_RUNROOT '$$d': it or its parent is not yours" >&2; exit 1; }
+	@[ "$@" = clean-42 ] || { d="$(patsubst %/,%,$(PODMAN_RUNROOT))"; \
+	case "$$d" in *" "*) echo "PODMAN_RUNROOT must not contain spaces: '$$d'" >&2; exit 1;; /?*/?*) ;; *) \
+		echo "PODMAN_RUNROOT must be an absolute path below a parent directory: '$$d'" >&2; exit 1;; esac; \
+	for x in "$${d%/*}" "$$d"; do \
+		[ -L "$$x" ] || [ -d "$$x" ] || mkdir -p -m 700 "$$x" || exit 1; \
+		if [ -L "$$x" ] || [ ! -O "$$x" ] || [ -n "$$(find "$$x" -maxdepth 0 -perm /022)" ]; then \
+			echo "refusing to use PODMAN_RUNROOT '$$d': $$x must be your own directory, not a symlink and not writable by others" >&2; exit 1; fi; \
+	done; }
 endif
 	@$(if $(filter clean-42,$@),:,mkdir -p "$(GOINFRE_DIR)")
 	$(MAKE) $(@:-42=) BROWSER_CACHE="$(GOINFRE_DIR)/browser-dev" \

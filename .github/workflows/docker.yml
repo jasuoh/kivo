@@ -66,6 +66,26 @@ jobs:
           test "$(stat -c %a "$t/run")" = 700 && test "$(stat -c %a "$t/run/rr")" = 700
           fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run/with space"
           test ! -e "$t/run/with space"
+          # ... and so are a symlinked parent or runroot, nothing is written through the link
+          mkdir "$t/elsewhere"; ln -s "$t/elsewhere" "$t/run-link"
+          fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run-link/rr"
+          ln -s "$t/elsewhere" "$t/run/rr-link"
+          fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run/rr-link"
+          test -z "$(ls -A "$t/elsewhere")"
+          # ... a runroot or parent others can write to
+          mkdir -m 777 "$t/run/open"
+          fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run/open"
+          mkdir -m 777 "$t/run-open"
+          fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT="$t/run-open/rr"
+          test ! -e "$t/run-open/rr"
+          # ... and a runroot without a parent directory or a relative one
+          make lint-42 ENGINE=true ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT=/rr 2>&1 \
+            | grep -F "PODMAN_RUNROOT must be an absolute path below a parent directory"
+          fails lint-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/p" PODMAN_RUNROOT=relative-run/rr
+          test ! -e relative-run
+          # clean-42 creates no runroot
+          fails clean-42 ENGINE_KIND=podman GOINFRE="$t/goinfre/missing" PODMAN_RUNROOT="$t/run-clean/rr"
+          test ! -e "$t/run-clean"
           # without XDG_RUNTIME_DIR the runroot falls back to a per-UID directory like Podman's
           make -n lint-42 ENGINE=true ENGINE_KIND=podman GOINFRE="$t/goinfre/p" XDG_RUNTIME_DIR= \
             | grep -F -- "--runroot /tmp/podman-run-$(id -u)/browser-dev-containers"
