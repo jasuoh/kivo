@@ -50,6 +50,8 @@ pub enum Event {
     /// `alert`, `confirm`, `prompt` or `beforeunload`: draw it tab-modal with the origin.
     /// Dropping every clone without answering cancels it.
     Dialog(JsDialog),
+    /// CEF dropped the page's pending dialog (navigation, reload): hide it unanswered.
+    DialogReset,
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
@@ -1248,7 +1250,9 @@ wrap_jsdialog_handler! {
             1
         }
 
-        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {}
+        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {
+            self.shared.send(Event::DialogReset);
+        }
 
         fn on_dialog_closed(&self, _browser: Option<&mut Browser>) {}
     }

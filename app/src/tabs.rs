@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 
 use base64::Engine as _;
+use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
 use browser_model::{Command, Effect, State, loadable_url};
-use browser_webview::Event;
+use browser_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
 /// split while the split is visible (`docs/contracts/bridge.md`, State).
@@ -43,6 +44,35 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
         _ => return false,
     }
     true
+}
+
+/// What the chrome needs to draw a page's JavaScript dialog. The origin comes from the URL of
+/// the frame that asked (from CEF, never from page text); "Leave site?" has none, so it shows
+/// the tab's committed URL.
+pub fn dialog_request(
+    kind: DialogKind,
+    frame_url: &str,
+    tab_url: &str,
+    message: &str,
+    default_prompt: &str,
+) -> DialogRequest {
+    let kind = match kind {
+        DialogKind::Alert => ChromeDialogKind::Alert,
+        DialogKind::Confirm => ChromeDialogKind::Confirm,
+        DialogKind::Prompt => ChromeDialogKind::Prompt,
+        DialogKind::BeforeUnload { reload } => ChromeDialogKind::Leave { reload },
+    };
+    let url = if frame_url.is_empty() {
+        tab_url
+    } else {
+        frame_url
+    };
+    DialogRequest {
+        kind,
+        url: url.to_owned(),
+        message: message.to_owned(),
+        default_prompt: default_prompt.to_owned(),
+    }
 }
 
 /// A favicon's PNG bytes as the `data:` URL the model stores.
@@ -393,5 +423,34 @@ mod tests {
         let state = restored(state);
         assert!(!state.spaces[0].tabs[0].loading);
         assert_eq!(state.shield.blocked_on_active_tab, 0);
+    }
+
+    #[test]
+    fn dialogs_show_the_frame_origin_or_the_tab_address() {
+        let alert = dialog_request(
+            DialogKind::Prompt,
+            "https://frame.example/x",
+            "https://tab.example/",
+            "Name?",
+            "Ada",
+        );
+        assert_eq!(
+            alert,
+            DialogRequest {
+                kind: ChromeDialogKind::Prompt,
+                url: "https://frame.example/x".into(),
+                message: "Name?".into(),
+                default_prompt: "Ada".into(),
+            }
+        );
+        let leave = dialog_request(
+            DialogKind::BeforeUnload { reload: true },
+            "",
+            "https://tab.example/",
+            "",
+            "",
+        );
+        assert_eq!(leave.kind, ChromeDialogKind::Leave { reload: true });
+        assert_eq!(leave.url, "https://tab.example/");
     }
 }
