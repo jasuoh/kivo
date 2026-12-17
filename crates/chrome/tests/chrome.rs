@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use browser_chrome::{Chrome, ExitFullscreen, Theme, in_memory};
+use browser_chrome::{
+    Chrome, DialogKind, DialogReply, DialogRequest, ExitFullscreen, Theme, in_memory,
+};
 use browser_model::Split;
 use browser_model::{Command, State};
 use gpui::{
@@ -769,4 +771,163 @@ async fn escape_closes_the_bar_and_leaves_fullscreen(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("escape");
     assert!(!h.bar_open());
     assert_eq!(*exits.borrow(), 1);
+}
+
+fn dialog(kind: DialogKind, message: &str) -> DialogRequest {
+    DialogRequest {
+        kind,
+        url: "https://a.example/path?secret=1".into(),
+        message: message.into(),
+        default_prompt: "Ada".into(),
+    }
+}
+
+/// Collects the `DialogReply`s the chrome emits.
+fn replies(h: &mut Harness<'_>) -> Rc<RefCell<Vec<DialogReply>>> {
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let log = replies.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, reply: &DialogReply, _| {
+            log.borrow_mut().push(reply.clone())
+        })
+        .detach()
+    });
+    replies
+}
+
+fn show(h: &mut Harness<'_>, tab: &str, request: DialogRequest) -> Option<bool> {
+    let tab = tab.to_owned();
+    let answer = h
+        .chrome
+        .update(h.cx, |chrome, cx| chrome.show_dialog(&tab, request, cx));
+    h.cx.run_until_parked();
+    answer
+}
+
+fn click(h: &mut Harness<'_>, selector: String) {
+    let selector: &'static str = selector.leak();
+    let bounds =
+        h.cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} not drawn"));
+    h.cx.simulate_click(bounds.center(), Modifiers::none());
+}
+
+#[gpui::test]
+async fn a_dialog_is_modal_to_its_tab_only(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let replies = replies(&mut h);
+    assert_eq!(show(&mut h, &ids[1], dialog(DialogKind::Alert, "Hi")), None);
+    let selector: &'static str = format!("dialog-{}", ids[1]).leak();
+    assert!(h.cx.debug_bounds(selector).is_some());
+
+    // The chrome stays usable: switch to the other tab, which has no dialog.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(h.user_commands(), [activate(&ids[0])]);
+    assert!(h.cx.debug_bounds(selector).is_none());
+    h.cx.simulate_keystrokes("ctrl-t");
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+
+    // Back on the tab, the dialog is still waiting.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert!(h.cx.debug_bounds(selector).is_some());
+    assert_eq!(*replies.borrow(), []);
+    click(&mut h, format!("dialog-ok-{}", ids[1]));
+    assert_eq!(
+        *replies.borrow(),
+        [DialogReply {
+            tab_id: ids[1].clone(),
+            accept: true,
+            input: String::new()
+        }]
+    );
+    assert!(h.cx.debug_bounds(selector).is_none());
+}
+
+#[gpui::test]
+async fn a_prompt_answers_with_the_typed_text_and_escape_cancels(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(DialogKind::Prompt, "Name?"));
+    // The field has focus with the default selected: typing replaces it.
+    h.cx.simulate_input("Grace");
+    h.cx.simulate_keystrokes("enter");
+    show(&mut h, &id, dialog(DialogKind::Confirm, "Sure?"));
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(
+        *replies.borrow(),
+        [
+            DialogReply {
+                tab_id: id.clone(),
+                accept: true,
+                input: "Grace".into()
+            },
+            DialogReply {
+                tab_id: id.clone(),
+                accept: false,
+                input: String::new()
+            }
+        ]
+    );
+    assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+#[gpui::test]
+async fn repeated_dialogs_can_be_blocked(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(DialogKind::Alert, "1"));
+    let block: &'static str = format!("dialog-block-{id}").leak();
+    assert!(
+        h.cx.debug_bounds(block).is_none(),
+        "not on the first dialog"
+    );
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(replies.borrow().len(), 1);
+
+    show(&mut h, &id, dialog(DialogKind::Confirm, "2"));
+    click(&mut h, block.to_owned());
+    click(&mut h, format!("dialog-cancel-{id}"));
+    assert_eq!(replies.borrow().len(), 2);
+    // Blocked: answered at once, nothing drawn; "Leave site?" never traps the user.
+    assert_eq!(
+        show(&mut h, &id, dialog(DialogKind::Confirm, "3")),
+        Some(false)
+    );
+    assert_eq!(
+        show(&mut h, &id, dialog(DialogKind::Leave { reload: false }, "")),
+        Some(true)
+    );
+    assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+#[gpui::test]
+async fn closing_the_tab_drops_its_dialog(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    show(&mut h, &id, dialog(DialogKind::Leave { reload: false }, ""));
+    // Ctrl+W still closes the tab while its dialog is open.
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert_eq!(
+        h.user_commands(),
+        [Command::CloseTab { tab_id: id.clone() }]
+    );
+    assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+#[gpui::test]
+async fn a_page_reset_hides_the_dialog(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(DialogKind::Alert, "x"));
+    h.chrome.update(h.cx, |c, cx| c.close_dialog(&id, cx));
+    h.cx.run_until_parked();
+    let selector: &'static str = format!("dialog-{id}").leak();
+    assert!(h.cx.debug_bounds(selector).is_none());
+    assert_eq!(*replies.borrow(), []);
 }

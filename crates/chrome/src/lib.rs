@@ -4,6 +4,7 @@
 
 mod assets;
 mod chrome;
+pub mod dialog;
 pub mod in_memory;
 pub mod palette;
 mod text_input;
@@ -11,6 +12,7 @@ pub mod theme;
 
 pub use assets::Assets;
 pub use chrome::{Chrome, ExitFullscreen};
+pub use dialog::{DialogKind, DialogReply, DialogRequest};
 pub use palette::BarMode;
 pub use theme::Theme;
 
