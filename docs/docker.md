@@ -52,7 +52,10 @@ make run-42      # also: make test-42, make smoke-42, make build-42, make shell-
 
 The `-42` targets run the plain target with `BROWSER_CACHE=/goinfre/$USER/browser-dev`, so cargo,
 CEF, the target dir and the browser profile all land in goinfre. With rootless Podman the image
-storage goes there too (`podman --root /goinfre/$USER/containers`, with its own `--runroot`). With
+storage goes there too (`podman --root /goinfre/$USER/containers`, with its own `--runroot` in
+`$XDG_RUNTIME_DIR/browser-dev-containers`, else `/tmp/podman-run-$(id -u)/browser-dev-containers`;
+the `-42` targets create it with mode 700 and refuse it if it or its parent is a symlink, not yours or
+writable by others). With
 `--root` Podman ignores the `storage-opt` settings in `storage.conf`; on an old setup that needs
 `mount_program = fuse-overlayfs` it may fall back to the slow `vfs` driver. `make clean-42` keeps that
 image storage; free it with `podman --root /goinfre/$USER/containers image prune -a` (a plain `rm -rf`
@@ -120,4 +123,3 @@ for development only and do not browse untrusted sites with `make run`.
 | `No space left on device` | move the cache (`BROWSER_CACHE=...`), run `make clean`, prune old images (`docker image prune`) |
 | Files in the checkout owned by another user | an engine was not detected correctly: set `USER_FLAGS` (see above) and report it |
 | Behind a proxy | pass it through, e.g. `BUILD_FLAGS='--build-arg HTTPS_PROXY=...'` and `RUN_FLAGS='-e HTTPS_PROXY=...'` |
-| `make run` shows a blank area left of the page | expected until #7 wires the Rust chrome (`crates/chrome`) into the app |
