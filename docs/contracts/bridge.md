@@ -50,7 +50,11 @@ the browser.** Therefore:
 - **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
   `focus()` or autofocus never takes focus from an open chrome overlay.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
-  fullscreen and pointer lock; keyboard lock is refused.
+  fullscreen and pointer lock, whatever has keyboard focus. Keyboard lock never takes effect:
+  reserved shortcuts and Escape always reach the chrome first and a page never receives them.
+  `navigator.keyboard.lock()` may still resolve, because CEF offers no hook to reject it
+  (checked live in #57: with the lock held in fullscreen, Ctrl+L opened the command bar and one
+  Escape left fullscreen; the page saw neither key).
 - **Prompts are drawn by the chrome, tab-modal and show the origin.** None of them blocks the
   chrome or closing the tab:
   - JS dialogs (`alert`, `confirm`, `prompt`, `beforeunload`).
