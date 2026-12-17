@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use base64::Engine as _;
-use browser_model::{State, loadable_url};
+use browser_model::{Command, Effect, State, loadable_url};
 use browser_webview::Event;
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
@@ -87,6 +87,37 @@ pub fn fullscreen_on_screen(
     (now, change)
 }
 
+/// The visible tabs that need a webview: no page yet and a browser that did not die. A tab
+/// whose browser died stays without a page until a user action revives it ([`revived_tab`]), so
+/// a page that gets its browser destroyed can never drive a create/destroy loop (Trust: web
+/// pages never control the browser).
+pub fn tabs_to_open(
+    visible: &[String],
+    has_page: impl Fn(&str) -> bool,
+    dead: &HashSet<String>,
+) -> Vec<String> {
+    visible
+        .iter()
+        .filter(|id| !has_page(id) && !dead.contains(*id))
+        .cloned()
+        .collect()
+}
+
+/// The tab a user action asks to show again after its browser died: activating it, reloading,
+/// going back or forward in it, or loading a URL into it (Enter in the command bar).
+pub fn revived_tab(command: &Command, effect: &Effect) -> Option<String> {
+    if let Command::ActivateTab { tab_id } = command {
+        return Some(tab_id.clone());
+    }
+    match effect {
+        Effect::Load { tab_id, .. }
+        | Effect::Reload { tab_id }
+        | Effect::GoBack { tab_id }
+        | Effect::GoForward { tab_id } => Some(tab_id.clone()),
+        _ => None,
+    }
+}
+
 /// A restored session as it starts: nothing is loading and nothing is blocked yet.
 pub fn restored(mut state: State) -> State {
     for space in &mut state.spaces {
@@ -101,7 +132,7 @@ pub fn restored(mut state: State) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::{Command, Split};
+    use browser_model::Split;
 
     fn with_tabs(urls: &[&str]) -> (State, Vec<String>) {
         let mut state = State::default();
@@ -280,6 +311,77 @@ mod tests {
         assert_eq!(
             fullscreen_on_screen(&ids(&["b"]), &fullscreen, &[]),
             (ids(&[]), None)
+        );
+    }
+
+    #[test]
+    fn only_a_user_action_revives_a_tab_whose_browser_died() {
+        let id = || "t1".to_string();
+        let revived = |command: Command, effect: Effect| revived_tab(&command, &effect);
+        assert_eq!(
+            revived(Command::ActivateTab { tab_id: id() }, Effect::SendState),
+            Some(id())
+        );
+        assert_eq!(
+            revived(Command::Reload, Effect::Reload { tab_id: id() }),
+            Some(id())
+        );
+        assert_eq!(
+            revived(Command::GoBack, Effect::GoBack { tab_id: id() }),
+            Some(id())
+        );
+        assert_eq!(
+            revived(Command::GoForward, Effect::GoForward { tab_id: id() }),
+            Some(id())
+        );
+        assert_eq!(
+            revived(
+                Command::Navigate {
+                    input: "a.example".into()
+                },
+                Effect::Load {
+                    tab_id: id(),
+                    url: "https://a.example/".into()
+                }
+            ),
+            Some(id())
+        );
+        // Not user actions on that tab: layout, state-only changes, DevTools.
+        assert_eq!(
+            revived(
+                Command::ContentBounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0
+                },
+                Effect::ContentBounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            revived(Command::SetCompact { compact: true }, Effect::SendState),
+            None
+        );
+        assert_eq!(
+            revived(Command::OpenDevTools, Effect::OpenDevTools { tab_id: id() }),
+            None
+        );
+    }
+
+    #[test]
+    fn visible_tabs_without_a_page_open_unless_their_browser_died() {
+        let visible = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let has_page = HashSet::from(["a".to_string()]);
+        let dead = HashSet::from(["b".to_string()]);
+        assert_eq!(
+            tabs_to_open(&visible, |id| has_page.contains(id), &dead),
+            ["c".to_string()]
         );
     }
 

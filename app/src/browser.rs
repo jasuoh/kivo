@@ -15,7 +15,9 @@ use gpui::{
 };
 
 use crate::session::Session;
-use crate::tabs::{apply_tab_event, fullscreen_on_screen, page_may_close, visible_tabs};
+use crate::tabs::{
+    apply_tab_event, fullscreen_on_screen, page_may_close, revived_tab, tabs_to_open, visible_tabs,
+};
 
 /// How long the session waits for more changes before it is written.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -35,6 +37,9 @@ pub struct Browser {
     blocked: HashMap<String, u32>,
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
     opened_by_page: HashSet<String>,
+    /// Tabs whose browser died without the app closing it: no new webview until a user action
+    /// ([`revived_tab`]).
+    dead: HashSet<String>,
     /// Tabs whose page is fullscreen (hidden tabs stay fullscreen until they leave it).
     fullscreen: HashSet<String>,
     /// The visible fullscreen tabs at the last `sync`: a tab that joins them gets the notice.
@@ -81,6 +86,7 @@ impl Browser {
             pages: HashMap::new(),
             blocked: HashMap::new(),
             opened_by_page: HashSet::new(),
+            dead: HashSet::new(),
             fullscreen: HashSet::new(),
             fullscreen_shown: Vec::new(),
             session,
@@ -93,6 +99,7 @@ impl Browser {
 
     /// Applies a chrome command and executes its effect.
     pub fn on_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        let user_command = command.clone();
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -101,6 +108,10 @@ impl Browser {
                 return;
             }
         };
+        if let Some(tab_id) = revived_tab(&user_command, &effect) {
+            // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
+            self.dead.remove(&tab_id);
+        }
         match effect {
             Effect::SendState => {}
             // The webviews sit in the chrome's content slots; GPUI lays them out there.
@@ -225,10 +236,13 @@ impl Browser {
                 // The page closed itself (`window.close()`). The webview refuses that for tabs
                 // no page opened; the rule holds here too (bridge.md, Trust).
                 if !page_may_close(&self.state, &self.opened_by_page, tab_id) {
-                    // The browser is gone all the same (CEF closed it): drop the dead webview,
-                    // `sync` gives the tab a new one when it is visible instead of a blank card.
+                    // Not after a refused `window.close()`: `do_close` cancels that and CEF keeps
+                    // the browser (checked live, #68). Only reached when CEF destroyed the browser
+                    // on its own. Drop the dead webview; the tab shows the placeholder until a
+                    // user action revives it, never automatically (no create/destroy loop).
                     self.pages.remove(tab_id);
                     self.forget(tab_id);
+                    self.dead.insert(tab_id.to_owned());
                     self.sync(window, cx);
                     return;
                 }
@@ -256,6 +270,7 @@ impl Browser {
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
+        self.dead.remove(tab_id);
     }
 
     /// Gives keyboard focus to the tab's webview (after it was opened or loaded).
@@ -269,11 +284,9 @@ impl Browser {
     /// session.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let visible = visible_tabs(&self.state);
-        for id in &visible {
-            if !self.pages.contains_key(id)
-                && let Some(url) = self.state.tab_mut(id).map(|t| t.url.clone())
-            {
-                self.open_page(id, &url, window, cx);
+        for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
+            if let Some(url) = self.state.tab_mut(&id).map(|t| t.url.clone()) {
+                self.open_page(&id, &url, window, cx);
             }
         }
         // Hidden pages stop painting and see `visibilityState` "hidden".
