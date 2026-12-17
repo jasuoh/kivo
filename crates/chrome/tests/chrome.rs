@@ -777,6 +777,7 @@ fn dialog(kind: DialogKind, message: &str) -> DialogRequest {
     DialogRequest {
         kind,
         url: "https://a.example/path?secret=1".into(),
+        page_url: "https://a.example/".into(),
         message: message.into(),
         default_prompt: "Ada".into(),
     }

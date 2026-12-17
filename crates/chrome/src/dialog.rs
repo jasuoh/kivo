@@ -5,6 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use url::{Origin, Url};
+
 use crate::palette::plain;
 
 /// Longest dialog message or prompt default shown, in characters; longer text is cut with an
@@ -33,6 +35,9 @@ pub struct DialogRequest {
     /// The URL of the frame that asked, as CEF reports it, or the tab's committed URL; the
     /// chrome shows only its origin.
     pub url: String,
+    /// The tab's committed (top-level) URL: dialog counts and blocks go by its origin, so a
+    /// page cannot escape a block by asking from frames of other subdomains or ports.
+    pub page_url: String,
     pub message: String,
     /// The prompt's initial answer.
     pub default_prompt: String,
@@ -53,22 +58,20 @@ pub fn blocked_answer(kind: DialogKind) -> bool {
     matches!(kind, DialogKind::Alert | DialogKind::Leave { .. })
 }
 
-/// What the chrome shows as the dialog's sender: `scheme://host[:port]` of `url`, never a
-/// path, query or user name; other schemes show only the scheme (`data:`), `about:blank` as is.
+/// What the chrome shows as the dialog's sender: the WHATWG origin of `url`,
+/// `scheme://host[:port]` with a punycode host, never a path, query or user info. Opaque
+/// origins show only the scheme (`data:`, `file:`, `blob:`), `about:blank` and `about:srcdoc`
+/// as is; a `blob:` URL shows its inner origin. Anything that does not parse is "This page".
 pub fn origin(url: &str) -> String {
-    // No whitespace, control or bidi characters: they could make one host look like another.
-    let url = plain(url, DIALOG_MAX_CHARS).replace(' ', "");
-    if let Some((scheme, rest)) = url.split_once("://") {
-        let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-        return format!("{}://{}", scheme.to_ascii_lowercase(), host);
-    }
-    if url == "about:blank" {
-        return url;
-    }
-    match url.split_once(':') {
-        Some((scheme, _)) if !scheme.is_empty() => format!("{}:", scheme.to_ascii_lowercase()),
-        _ => "This page".to_owned(),
+    let Ok(url) = Url::parse(url.trim()) else {
+        return "This page".to_owned();
+    };
+    match url.origin() {
+        Origin::Tuple(..) => url.origin().ascii_serialization(),
+        Origin::Opaque(_) => match (url.scheme(), url.path()) {
+            ("about", path @ ("blank" | "srcdoc")) => format!("about:{path}"),
+            (scheme, _) => format!("{scheme}:"),
+        },
     }
 }
 
@@ -77,6 +80,8 @@ pub fn origin(url: &str) -> String {
 pub struct OpenDialog {
     pub kind: DialogKind,
     pub origin: String,
+    /// The origin of the tab's top-level page: the key of the dialog count and the block.
+    pub site: String,
     pub message: String,
     pub default_prompt: String,
     /// Offer "Don't allow more dialogs from this site".
@@ -97,7 +102,8 @@ impl Dialogs {
     /// one of the tab) and `None` is returned.
     pub fn request(&mut self, tab_id: &str, request: DialogRequest) -> Option<bool> {
         let origin = origin(&request.url);
-        let key = (tab_id.to_owned(), origin.clone());
+        let site = self::origin(&request.page_url);
+        let key = (tab_id.to_owned(), site.clone());
         if self.blocked.contains(&key) {
             return Some(blocked_answer(request.kind));
         }
@@ -117,6 +123,7 @@ impl Dialogs {
             OpenDialog {
                 kind: request.kind,
                 origin,
+                site,
                 message,
                 default_prompt,
                 offer_block,
@@ -140,7 +147,7 @@ impl Dialogs {
     ) -> Option<DialogReply> {
         let dialog = self.open.remove(tab_id)?;
         if block && dialog.offer_block {
-            self.blocked.insert((tab_id.to_owned(), dialog.origin));
+            self.blocked.insert((tab_id.to_owned(), dialog.site));
         }
         let input = match dialog.kind {
             DialogKind::Prompt if accept => input.to_owned(),
@@ -174,6 +181,7 @@ mod tests {
         DialogRequest {
             kind,
             url: url.into(),
+            page_url: url.into(),
             message: message.into(),
             default_prompt: "fallback".into(),
         }
@@ -197,11 +205,9 @@ mod tests {
     }
 
     #[test]
-    fn the_origin_drops_bidi_and_control_characters() {
-        assert_eq!(
-            origin("https://exa\u{202e}mple.com\n/x"),
-            "https://example.com"
-        );
+    fn bidi_hosts_are_refused_and_control_characters_dropped() {
+        assert_eq!(origin("https://exa\u{202e}mple.com/x"), "This page");
+        assert_eq!(origin("https://exa\nmple.com\t/x"), "https://example.com");
     }
 
     #[test]
@@ -301,7 +307,7 @@ mod tests {
             );
             assert!(dialogs.get("t1").is_none());
         }
-        // Another site in the same tab, and the same site in another tab, still ask.
+        // Another page in the same tab, and the same page in another tab, still ask.
         assert_eq!(
             dialogs.request(
                 "t1",
@@ -347,5 +353,49 @@ mod tests {
         assert!(dialogs.close("t1"));
         assert!(!dialogs.close("t1"));
         assert_eq!(dialogs.answer("t1", true, "", false), None);
+    }
+
+    #[test]
+    fn long_user_info_never_pushes_the_host_out() {
+        let url = format!("https://{}@evil.example/", "bank.example.".repeat(80));
+        assert_eq!(origin(&url), "https://evil.example");
+    }
+
+    #[test]
+    fn opaque_origins_show_only_the_scheme() {
+        assert_eq!(
+            origin("data:text/html;x=https://bank.example/,<b>hi</b>"),
+            "data:"
+        );
+        assert_eq!(origin("about:srcdoc"), "about:srcdoc");
+        assert_eq!(origin("about:blank#https://bank.example/"), "about:blank");
+        assert_eq!(origin("file:///home/user/https://bank.example/"), "file:");
+        assert_eq!(
+            origin("blob:https://a.example:8443/0b1c-uuid"),
+            "https://a.example:8443"
+        );
+        assert_eq!(origin("blob:null/0b1c-uuid"), "blob:");
+        assert_eq!(origin("not a url"), "This page");
+    }
+
+    #[test]
+    fn the_block_follows_the_top_level_page_not_the_frame() {
+        let mut dialogs = Dialogs::default();
+        let from = |frame: &str| DialogRequest {
+            kind: DialogKind::Alert,
+            url: frame.into(),
+            page_url: "https://spam.example/".into(),
+            message: "x".into(),
+            default_prompt: String::new(),
+        };
+        dialogs.request("t1", from("https://a.spam.example/"));
+        dialogs.answer("t1", true, "", false);
+        // A frame of another subdomain or port still counts for the same page.
+        dialogs.request("t1", from("https://b.spam.example:8443/"));
+        let open = dialogs.get("t1").unwrap();
+        assert!(open.offer_block);
+        assert_eq!(open.origin, "https://b.spam.example:8443", "shows the frame");
+        dialogs.answer("t1", true, "", true);
+        assert_eq!(dialogs.request("t1", from("https://c.spam.example:9000/")), Some(true));
     }
 }
