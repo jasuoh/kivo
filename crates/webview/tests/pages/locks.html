@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Manual test page for fullscreen, pointer lock, keyboard lock and window.close() (#57, #65).
+     Serve it locally (python3 -m http.server) and open it in browser-app; each result shows on
+     the page and in the title. -->
+<meta charset="utf-8">
+<title>locks: ready</title>
+<style>
+  body { font: 20px sans-serif; margin: 24px; background: #fff; }
+  button { font: inherit; display: block; margin: 8px 0; padding: 8px 16px; }
+  #log { white-space: pre; font-family: monospace; }
+</style>
+<button id="fs" style="width:360px;height:56px">Fullscreen</button>
+<button id="pl" style="width:360px;height:56px">Pointer lock</button>
+<button id="kl" style="width:360px;height:56px">Keyboard lock</button>
+<button id="cl" style="width:360px;height:56px">window.close()</button>
+<div id="log"></div>
+<script>
+  const log = (line) => {
+    document.getElementById('log').textContent += line + '\n';
+    document.title = 'locks: ' + line;
+  };
+  document.getElementById('fs').onclick = () =>
+    document.documentElement.requestFullscreen().then(
+      () => log('fullscreen: entered'), (e) => log('fullscreen: refused ' + e.name));
+  document.addEventListener('fullscreenchange', () =>
+    log('fullscreenchange: ' + (document.fullscreenElement ? 'on' : 'off')));
+  document.getElementById('pl').onclick = () => {
+    try {
+      const p = document.body.requestPointerLock();
+      if (p && p.then) p.then(() => log('pointer lock: granted'), (e) => log('pointer lock: refused ' + e.name));
+    } catch (e) { log('pointer lock: refused ' + e.name); }
+  };
+  document.addEventListener('pointerlockchange', () =>
+    log('pointerlockchange: ' + (document.pointerLockElement ? 'locked' : 'unlocked')));
+  document.addEventListener('pointerlockerror', () => log('pointerlockerror'));
+  document.getElementById('kl').onclick = () => {
+    if (!navigator.keyboard || !navigator.keyboard.lock) { log('keyboard lock: no API'); return; }
+    navigator.keyboard.lock().then(() => log('keyboard lock: granted'), (e) => log('keyboard lock: refused ' + e.name));
+  };
+  document.getElementById('cl').onclick = () => {
+    window.close();
+    setTimeout(() => log('after close: window.closed=' + window.closed), 500);
+  };
+  document.addEventListener('keydown', (e) => log('key: ' + e.key));
+  log('loaded: window.closed=' + window.closed + ', history.length=' + history.length);
+</script>
