@@ -1815,7 +1815,8 @@ impl Chrome {
         let ui = self.dialog_ui.get(tab_id)?;
         let t = &self.theme;
         let look = self.look();
-        let (title, caption) = match dialog.kind {
+        // "Leave site?" shows the origin under the title and our own text, never the page's.
+        let (title, caption, message) = match dialog.kind {
             DialogKind::Leave { reload } => (
                 if reload {
                     "Reload site?"
@@ -1823,12 +1824,14 @@ impl Chrome {
                     "Leave site?"
                 }
                 .to_owned(),
-                Some(format!(
-                    "{} - changes you made may not be saved.",
-                    dialog.origin
-                )),
+                Some(dialog.origin.clone()),
+                "Changes you made may not be saved.".to_owned(),
             ),
-            _ => (format!("{} says", dialog.origin), None),
+            _ => (
+                format!("{} says", dialog.origin),
+                None,
+                dialog.message.clone(),
+            ),
         };
         let (accept_label, cancel_label) = match dialog.kind {
             DialogKind::Alert => ("OK", None),
@@ -1883,7 +1886,7 @@ impl Chrome {
                 .track_focus(&ui.block_box)
                 .role(Role::CheckBox)
                 .aria_toggled(checked.into())
-                .aria_label("Don't allow more dialogs from this site")
+                .aria_label("Don’t allow more dialogs from this site")
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -1894,6 +1897,7 @@ impl Chrome {
                 .rounded(px(t.radius.small))
                 .text_size(px(t.font.caption))
                 .text_color(look.ink_2)
+                .hover(move |s| s.bg(look.hover).text_color(look.ink))
                 .border(px(look.ring_width))
                 .border_color(gpui::transparent_black())
                 .focus_visible(move |s| s.border_color(look.ring))
@@ -1912,7 +1916,7 @@ impl Chrome {
                         .border_color(look.ink_3)
                         .when(checked, |d| d.bg(look.ring).border_color(look.ring)),
                 )
-                .child("Don't allow more dialogs from this site")
+                .child("Don’t allow more dialogs from this site")
         });
         let id = tab_id.to_owned();
         let prompt = dialog.kind == DialogKind::Prompt;
@@ -1972,12 +1976,17 @@ impl Chrome {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
+                    // The origin wraps, never truncates: its end (the registrable domain) is
+                    // what tells sites apart.
                     .child(
                         div()
+                            .debug_selector({
+                                let id = tab_id.to_owned();
+                                move || format!("dialog-title-{id}")
+                            })
                             .text_size(px(t.font.input))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(look.ink)
-                            .truncate()
                             .child(title),
                     )
                     .when_some(caption, |d, caption| {
@@ -1989,15 +1998,19 @@ impl Chrome {
                         )
                     }),
             )
-            .when(!dialog.message.is_empty(), |d| {
+            .when(!message.is_empty(), |d| {
                 d.child(
                     div()
                         .id("dialog-message")
+                        .debug_selector({
+                            let id = tab_id.to_owned();
+                            move || format!("dialog-message-{id}")
+                        })
                         .max_h(px(t.size.row_height * 8.0))
                         .overflow_y_scroll()
                         .text_size(px(t.font.row))
                         .text_color(look.ink_2)
-                        .child(dialog.message.clone()),
+                        .child(message),
                 )
             })
             .when(prompt, |d| {

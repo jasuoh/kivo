@@ -956,3 +956,26 @@ async fn in_split_view_a_dialog_covers_only_its_half(cx: &mut TestAppContext) {
     h.cx.simulate_click(right.center(), Modifiers::none());
     assert_eq!(h.user_commands().last(), Some(&activate(&ids[0])));
 }
+
+#[gpui::test]
+async fn long_origins_and_messages_wrap_inside_the_dialog(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let host = format!("accounts.bank.example.{}.evil.example", "x".repeat(150));
+    let request = DialogRequest {
+        url: format!("https://{host}/"),
+        ..dialog(DialogKind::Alert, &"y".repeat(1000))
+    };
+    show(&mut h, &id, request);
+    let leak = |s: String| -> &'static str { s.leak() };
+    let panel = h.bounds(leak(format!("dialog-{id}")));
+    for part in ["dialog-title", "dialog-message"] {
+        let b = h.bounds(leak(format!("{part}-{id}")));
+        assert!(
+            b.origin.x >= panel.origin.x && b.right() <= panel.right(),
+            "{part} {b:?} outside {panel:?}"
+        );
+        // Wrapped onto several lines, nothing cut off.
+        assert!(b.size.height > px(40.), "{part} not wrapped: {b:?}");
+    }
+}
