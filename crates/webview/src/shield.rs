@@ -64,6 +64,38 @@ pub(crate) fn cosmetic_script(url: &str) -> Option<String> {
     ))
 }
 
+/// Whether an element in the page loads requests of this kind (`<img>`, `<iframe>`,
+/// `<object>`, `<embed>`, `<video>`, `<audio>`): when the shield blocks one, the element is
+/// collapsed ([`collapse_script`]).
+pub(crate) fn collapsible(kind: ResourceType) -> bool {
+    matches!(
+        kind,
+        ResourceType::IMAGE
+            | ResourceType::SUB_FRAME
+            | ResourceType::OBJECT
+            | ResourceType::MEDIA
+            | ResourceType::PLUGIN_RESOURCE
+    )
+}
+
+/// JavaScript that collapses the elements of a frame that load `url`, which the shield just
+/// blocked, as uBlock Origin does: no broken-image icon and no empty frame where an ad was.
+/// It hides the matching elements now and every later one whose load fails with that URL
+/// (the blocked request may fail before or after the script runs). Run in the frame that
+/// holds the element: the requesting frame, or the parent of a blocked `<iframe>`.
+/// App-to-page only, in the page's main world like [`cosmetic_script`]; the page learns
+/// nothing it could not see from the failed load.
+pub(crate) fn collapse_script(url: &str) -> String {
+    format!(
+        "(()=>{{const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
+         const f=e=>{{if(!(e instanceof Element)||!e.matches(q))return;\
+         for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&v.split('#')[0]===u)\
+         return e.style.setProperty('display','none','important');}};\
+         document.querySelectorAll(q).forEach(f);addEventListener('error',x=>f(x.target),true);}})();",
+        js_string(url)
+    )
+}
+
 /// `text` as a JavaScript string literal.
 fn js_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -178,6 +210,36 @@ mod tests {
     fn css_cannot_break_out_of_the_string_literal() {
         assert_eq!(js_string("a\"b\\c\nd"), r#""a\"b\\c\nd""#);
         assert_eq!(js_string("</style>\u{2028}"), r#""\u003c/style>\u{2028}""#);
+    }
+
+    #[test]
+    fn elements_of_blocked_subresources_are_collapsed() {
+        assert!(collapsible(ResourceType::IMAGE));
+        assert!(collapsible(ResourceType::SUB_FRAME));
+        assert!(collapsible(ResourceType::MEDIA));
+        assert!(collapsible(ResourceType::OBJECT));
+        assert!(
+            !collapsible(ResourceType::MAIN_FRAME),
+            "a blocked page is not collapsed"
+        );
+        assert!(
+            !collapsible(ResourceType::SCRIPT),
+            "no element shows a script"
+        );
+        assert!(!collapsible(ResourceType::XHR));
+        let script = collapse_script("https://ads.example-adnet.test/a.png");
+        assert!(
+            script.contains(r#"const u="https://ads.example-adnet.test/a.png""#),
+            "{script}"
+        );
+        assert!(script.contains("'display','none','important'"), "{script}");
+        assert!(script.contains("addEventListener('error'"), "{script}");
+        // A URL cannot break out of the string literal.
+        let evil = collapse_script("https://x.test/\";alert(1)//</script>");
+        assert!(
+            evil.contains(r#""https://x.test/\";alert(1)//\u003c/script>""#),
+            "{evil}"
+        );
     }
 
     #[test]
