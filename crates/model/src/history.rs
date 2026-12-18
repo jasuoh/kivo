@@ -49,6 +49,9 @@ pub struct HistoryMatch {
 pub struct History {
     visits: Vec<Visit>,
     path: Option<PathBuf>,
+    /// The visit each tab's last commit recorded (space, URL, time): only that visit takes the
+    /// tab's title, so a title from a page that is being left never lands on another URL.
+    recorded: HashMap<String, (String, String, u64)>,
 }
 
 impl History {
@@ -87,6 +90,7 @@ impl History {
         let mut history = History {
             visits,
             path: Some(path.to_owned()),
+            recorded: HashMap::new(),
         };
         history.prune(now, MAX_HISTORY_VISITS);
         let clean = history.visits.len() == lines && (text.is_empty() || text.ends_with('\n'));
@@ -109,6 +113,8 @@ impl History {
     /// and the URL is `http(s)` (never `about:`, `data:`, error pages or other schemes). The
     /// title comes later with [`History::retitle`]; favicons are never stored.
     pub fn record(&mut self, state: &State, tab_id: &str, now: u64) -> io::Result<()> {
+        // A new commit ends the tab's old visit, whether or not this one is recorded.
+        self.recorded.remove(tab_id);
         let Some(space) = state.space_of(tab_id).filter(|s| s.history) else {
             return Ok(());
         };
@@ -129,6 +135,10 @@ impl History {
             title: String::new(),
             at: now,
         };
+        self.recorded.insert(
+            tab_id.to_owned(),
+            (visit.space.clone(), visit.url.clone(), visit.at),
+        );
         if self.visits.last() == Some(&visit) {
             return Ok(());
         }
@@ -140,7 +150,9 @@ impl History {
         self.append(&visit)
     }
 
-    /// Stores the tab's current title on the latest visit of its URL in its space.
+    /// Stores the tab's current title on the visit [`History::record`] stored for the tab's last
+    /// commit. Nothing happens if the tab's URL is no longer that visit's URL (a typed
+    /// navigation that has not committed yet) or the visit is gone.
     pub fn retitle(&mut self, state: &State, tab_id: &str) -> io::Result<()> {
         let Some(space) = state.space_of(tab_id).filter(|s| s.history) else {
             return Ok(());
@@ -153,11 +165,17 @@ impl History {
         else {
             return Ok(());
         };
+        let Some((space_id, url, at)) = self.recorded.get(tab_id) else {
+            return Ok(());
+        };
+        if *space_id != space.id || *url != tab.url {
+            return Ok(());
+        }
         let Some(visit) = self
             .visits
             .iter_mut()
             .rev()
-            .find(|v| v.space == space.id && v.url == tab.url)
+            .find(|v| v.space == *space_id && v.url == *url && v.at == *at)
         else {
             return Ok(());
         };

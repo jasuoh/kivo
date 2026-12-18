@@ -374,3 +374,70 @@ fn forgetting_a_space_removes_its_visits() {
     history.clear(&space, None).unwrap();
     assert_eq!(history.len(), 0);
 }
+
+#[test]
+fn a_title_during_a_pending_navigation_never_lands_on_the_target() {
+    let (mut state, tab) = state_with("https://example.org/");
+    let mut history = History::default();
+    visit(
+        &mut history,
+        &mut state,
+        &tab,
+        "https://b.example/",
+        "B",
+        NOW - 100,
+    );
+    visit(
+        &mut history,
+        &mut state,
+        &tab,
+        "https://a.example/",
+        "A",
+        NOW - 10,
+    );
+    // The user types the address of B; the tab shows it before the page commits.
+    state
+        .apply(Command::Navigate {
+            input: "https://b.example/".into(),
+        })
+        .unwrap();
+    // The old page (A) still changes its title.
+    state.tab_mut(&tab).unwrap().title = "A, still loading".into();
+    history.retitle(&state, &tab).unwrap();
+    let b = history.search(&state.active_space_id, "b.example", NOW, 5);
+    assert_eq!(b[0].title, "B");
+    let a = history.search(&state.active_space_id, "a.example", NOW, 5);
+    assert_eq!(a[0].title, "A");
+}
+
+#[test]
+fn a_title_only_names_the_visit_its_tab_recorded() {
+    let (mut state, tab) = state_with("https://example.org/");
+    let mut history = History::default();
+    visit(
+        &mut history,
+        &mut state,
+        &tab,
+        "https://a.example/",
+        "A",
+        NOW - 10,
+    );
+    // Another tab on the same URL that never recorded a visit (history was off then).
+    let (_, other) = {
+        let effect = state
+            .apply(Command::NewTab {
+                input: Some("https://a.example/".into()),
+            })
+            .unwrap();
+        match effect {
+            Effect::Load { tab_id, .. } => ((), tab_id),
+            e => panic!("{e:?}"),
+        }
+    };
+    state.tab_mut(&other).unwrap().title = "Other".into();
+    history.retitle(&state, &other).unwrap();
+    assert_eq!(
+        history.search(&state.active_space_id, "a.example", NOW, 5)[0].title,
+        "A"
+    );
+}
