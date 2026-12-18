@@ -1,30 +1,52 @@
-//! The shield's filter lists: every `*.txt` in `$DATA_DIR/filters` (default `data/raw/filters`
-//! of this checkout, written by `scripts/fetch_filters.py`), compiled once and cached in the
-//! profile (mode 0600) for fast startup.
+//! The shield's filter lists: every `*.txt` in the first of these directories that has any,
+//! compiled once and cached in the profile (mode 0600) for fast startup:
+//!
+//! 1. `filters/` next to the executable: the release package (`scripts/package.sh` puts the
+//!    binary at `browser/browser-app`, so the lists go to `browser/filters/*.txt`);
+//! 2. `$DATA_DIR/filters` (written by `scripts/fetch_filters.py`);
+//! 3. `filters/` in the profile (`~/.local/share/browser/filters`);
+//! 4. debug builds only: `data/raw/filters` of this checkout. Release builds never look there.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use browser_shield::Shield;
 
-/// `$DATA_DIR/filters`, else `data/raw/filters` of this checkout.
-pub fn lists_dir(data_dir: Option<std::ffi::OsString>) -> PathBuf {
-    data_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../data/raw")))
-        .join("filters")
+/// The directories searched for filter lists, in order (see the module docs). `exe` is the
+/// running executable, `profile` the profile root.
+pub fn lists_dirs(exe: Option<&Path>, data_dir: Option<OsString>, profile: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = exe.and_then(Path::parent) {
+        dirs.push(dir.join("filters"));
+    }
+    if let Some(data_dir) = data_dir {
+        dirs.push(PathBuf::from(data_dir).join("filters"));
+    }
+    dirs.push(profile.join("filters"));
+    #[cfg(debug_assertions)]
+    dirs.push(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../data/raw/filters"
+    )));
+    dirs
 }
 
-/// The shield for the lists in `dir`, from `cache` when it was built from exactly these files
-/// (names, sizes and modification times), else compiled and cached. No lists: a shield that
-/// blocks nothing (a warning says so).
-pub fn load(dir: &Path, cache: &Path) -> Shield {
-    let lists = list_files(dir);
+/// The shield for the lists in the first of `dirs` that has any, from `cache` when it was built
+/// from exactly these files (names, sizes and modification times), else compiled and cached.
+/// No lists anywhere: a shield that blocks nothing (a warning says so).
+pub fn load(dirs: &[PathBuf], cache: &Path) -> Shield {
+    let lists = dirs
+        .iter()
+        .map(|dir| list_files(dir))
+        .find(|lists| !lists.is_empty())
+        .unwrap_or_default();
     if lists.is_empty() {
+        let searched: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
         eprintln!(
             "shield: no filter lists in {} (run scripts/fetch_filters.py): nothing is blocked",
-            dir.display()
+            searched.join(", ")
         );
     }
     let stamp = stamp(&lists);
@@ -126,7 +148,7 @@ mod tests {
         fs::write(lists.join("notes.md"), "||news.example.org^\n").unwrap();
         let cache = dir.join("shield.dat");
 
-        let shield = load(&lists, &cache);
+        let shield = load(std::slice::from_ref(&lists), &cache);
         assert_eq!(shield.check(AD, PAGE, "script"), Decision::Block);
         assert_eq!(
             shield.check(PAGE, PAGE, "document"),
@@ -143,13 +165,13 @@ mod tests {
         // The cache is used while the lists are unchanged ...
         fs::write(&cache, Shield::from_lists(&[]).serialize()).unwrap();
         assert_eq!(
-            load(&lists, &cache).check(AD, PAGE, "script"),
+            load(std::slice::from_ref(&lists), &cache).check(AD, PAGE, "script"),
             Decision::Allow
         );
         // ... and rebuilt when they change.
         fs::write(lists.join("b.txt"), "||tracker.example.test^\n").unwrap();
         assert_eq!(
-            load(&lists, &cache).check(AD, PAGE, "script"),
+            load(std::slice::from_ref(&lists), &cache).check(AD, PAGE, "script"),
             Decision::Block
         );
         fs::remove_dir_all(&dir).unwrap();
@@ -158,17 +180,46 @@ mod tests {
     #[test]
     fn no_lists_block_nothing() {
         let dir = temp("none");
-        let shield = load(&dir.join("missing"), &dir.join("shield.dat"));
+        let shield = load(&[dir.join("missing")], &dir.join("shield.dat"));
         assert_eq!(shield.check(AD, PAGE, "script"), Decision::Allow);
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn lists_live_under_data_dir() {
-        assert_eq!(
-            lists_dir(Some("/data".into())),
-            PathBuf::from("/data/filters")
+    fn lists_are_searched_next_to_the_binary_then_data_dir_then_profile() {
+        let dirs = lists_dirs(
+            Some(Path::new("/opt/browser/browser-app")),
+            Some("/data".into()),
+            Path::new("/home/u/.local/share/browser"),
         );
-        assert!(lists_dir(None).ends_with("data/raw/filters"));
+        assert_eq!(
+            dirs[..3],
+            [
+                PathBuf::from("/opt/browser/filters"),
+                PathBuf::from("/data/filters"),
+                PathBuf::from("/home/u/.local/share/browser/filters"),
+            ]
+        );
+        let without = lists_dirs(None, None, Path::new("/p"));
+        assert_eq!(without[0], PathBuf::from("/p/filters"));
+        // The checkout only as a debug fallback, never baked into a release build.
+        let checkout = without.iter().any(|d| d.ends_with("data/raw/filters"));
+        assert_eq!(checkout, cfg!(debug_assertions));
+    }
+
+    #[test]
+    fn the_first_directory_with_lists_wins() {
+        let dir = temp("order");
+        let (empty, first, second) = (dir.join("empty"), dir.join("first"), dir.join("second"));
+        for d in [&empty, &first, &second] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(empty.join("notes.md"), "||ads.example-adnet.test^\n").unwrap();
+        fs::write(first.join("a.txt"), "||ads.example-adnet.test^\n").unwrap();
+        fs::write(second.join("a.txt"), "").unwrap();
+        let dirs = [dir.join("missing"), empty, first, second];
+        let shield = load(&dirs, &dir.join("shield.dat"));
+        assert_eq!(shield.check(AD, PAGE, "script"), Decision::Block);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
