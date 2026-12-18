@@ -6,9 +6,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use browser_chrome::{Chrome, ExitFullscreen, Theme};
+use browser_chrome::{Chrome, DialogReply, ExitFullscreen, Theme};
 use browser_model::{Command, Effect, State};
-use browser_webview::{DialogKind, Event, WebView};
+use browser_webview::{Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
     prelude::*,
@@ -16,7 +16,8 @@ use gpui::{
 
 use crate::session::Session;
 use crate::tabs::{
-    apply_tab_event, fullscreen_on_screen, page_may_close, revived_tab, tabs_to_open, visible_tabs,
+    apply_tab_event, dialog_request, fullscreen_on_screen, page_may_close, retain_open_tabs,
+    revived_tab, tabs_to_open, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -44,10 +45,13 @@ pub struct Browser {
     fullscreen: HashSet<String>,
     /// The visible fullscreen tabs at the last `sync`: a tab that joins them gets the notice.
     fullscreen_shown: Vec<String>,
+    /// The JavaScript dialog each tab's page waits on; the chrome draws it. Dropping one
+    /// unanswered cancels it.
+    dialogs: HashMap<String, JsDialog>,
     shield_enabled: bool,
     session: Session,
     save_generation: u64,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Browser {
@@ -72,6 +76,23 @@ impl Browser {
                 }
             }
         });
+        // The user answered a page's dialog in the chrome.
+        let replies = cx.subscribe_in(
+            &chrome,
+            window,
+            |this, _, reply: &DialogReply, window, cx| {
+                if let Some(dialog) = this.dialogs.remove(&reply.tab_id) {
+                    if reply.accept {
+                        dialog.accept(&reply.input);
+                    } else {
+                        dialog.cancel();
+                    }
+                }
+                if visible_tabs(&this.state).contains(&reply.tab_id) {
+                    this.focus_tab(&reply.tab_id, window, cx);
+                }
+            },
+        );
         // The last changes are written on quit, without waiting for the debounce. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -89,9 +110,10 @@ impl Browser {
             dead: HashSet::new(),
             fullscreen: HashSet::new(),
             fullscreen_shown: Vec::new(),
+            dialogs: HashMap::new(),
             session,
             save_generation: 0,
-            _subscriptions: [commands, exit_fullscreen, quit],
+            _subscriptions: [commands, exit_fullscreen, replies, quit],
         };
         this.sync(window, cx);
         this
@@ -111,6 +133,15 @@ impl Browser {
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
+        }
+        // A user navigation in a tab whose page waits on a dialog cancels the dialog first:
+        // the page cannot hold its tab (the navigation would wait on the dialog otherwise).
+        if let Effect::Load { tab_id, .. }
+        | Effect::GoBack { tab_id }
+        | Effect::GoForward { tab_id }
+        | Effect::Reload { tab_id } = &effect
+        {
+            self.dismiss_dialog(tab_id, cx);
         }
         match effect {
             Effect::SendState => {}
@@ -132,7 +163,7 @@ impl Browser {
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
                     self.pages.remove(&id);
-                    self.forget(&id);
+                    self.forget(&id, cx);
                 }
             }
             Effect::GoBack { tab_id } => self.with_page(&tab_id, cx, |p| p.go_back()),
@@ -220,16 +251,39 @@ impl Browser {
                 }
             }
             Event::Dialog(dialog) => {
-                // No chrome prompt yet (M1): never block the page or the tab. Alerts are
-                // dismissed, confirm and prompt answer "cancel", "Leave site?" leaves.
-                eprintln!(
-                    "app: page dialog from {} answered without a prompt",
-                    dialog.origin
+                // Drawn by the chrome over this tab only (bridge.md, Trust: Prompts); the page
+                // waits, everything else stays usable. A page the user blocked is answered now.
+                // Both URLs come from CEF: `tab.url` may already be a typed target that the
+                // asking page (a "Leave site?") has not left yet.
+                let request = dialog_request(
+                    dialog.kind,
+                    &dialog.origin,
+                    &dialog.page_url,
+                    &dialog.message,
+                    &dialog.default_prompt,
                 );
-                match dialog.kind {
-                    DialogKind::BeforeUnload { .. } => dialog.accept(""),
-                    _ => dialog.cancel(),
+                let id = tab_id.to_owned();
+                // Focus moves to the dialog only from its own page (the chrome also keeps it
+                // when the tab's previous dialog had it): a page never takes keys elsewhere.
+                let page_focused = self
+                    .pages
+                    .get(tab_id)
+                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+                let answer = self.chrome.update(cx, |chrome, cx| {
+                    chrome.show_dialog(&id, request, page_focused, window, cx)
+                });
+                match answer {
+                    Some(true) => dialog.accept(""),
+                    Some(false) => dialog.cancel(),
+                    // Replaces (and so cancels) an older dialog of the tab, as the chrome does.
+                    None => {
+                        self.dialogs.insert(id, dialog.clone());
+                    }
                 }
+                return;
+            }
+            Event::DialogReset => {
+                self.dismiss_dialog(tab_id, cx);
                 return;
             }
             Event::Closed => {
@@ -241,7 +295,7 @@ impl Browser {
                     // on its own. Drop the dead webview; the tab shows the placeholder until a
                     // user action revives it, never automatically (no create/destroy loop).
                     self.pages.remove(tab_id);
-                    self.forget(tab_id);
+                    self.forget(tab_id, cx);
                     self.dead.insert(tab_id.to_owned());
                     self.sync(window, cx);
                     return;
@@ -265,16 +319,37 @@ impl Browser {
         self.sync(window, cx);
     }
 
+    /// Cancels the tab's pending dialog, if any (dropping it answers Cancel / Stay), and hides
+    /// it in the chrome.
+    fn dismiss_dialog(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if self.dialogs.remove(tab_id).is_some() {
+            let id = tab_id.to_owned();
+            self.chrome
+                .update(cx, |chrome, cx| chrome.close_dialog(&id, cx));
+        }
+    }
+
     /// Drops what the browser knew about a tab's page (its webview is gone).
-    fn forget(&mut self, tab_id: &str) {
+    fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        self.dismiss_dialog(tab_id, cx);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
         self.dead.remove(tab_id);
     }
 
-    /// Gives keyboard focus to the tab's webview (after it was opened or loaded).
+    /// Gives keyboard focus to the tab's webview (after it was opened or loaded), or to its
+    /// open dialog.
     fn focus_tab(&self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A page waiting on its dialog: the dialog takes the focus (keys must reach it).
+        let id = tab_id.to_owned();
+        if self.dialogs.contains_key(tab_id)
+            && self
+                .chrome
+                .update(cx, |chrome, cx| chrome.focus_dialog_of(&id, cx))
+        {
+            return;
+        }
         if let Some(page) = self.pages.get(tab_id) {
             window.focus(&page.view.focus_handle(cx), cx);
         }
@@ -283,6 +358,8 @@ impl Browser {
     /// After every change: webviews for the visible tabs, the shield, the chrome, focus and the
     /// session.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A dialog whose tab is gone is cancelled (dropping it answers Cancel / Stay).
+        retain_open_tabs(&mut self.dialogs, &self.state);
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
             if let Some(url) = self.state.tab_mut(&id).map(|t| t.url.clone()) {

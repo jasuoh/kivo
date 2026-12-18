@@ -1,10 +1,11 @@
 //! Pure rules of the wiring: which tabs are visible and how page events change a tab.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
+use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
 use browser_model::{Command, Effect, State, loadable_url};
-use browser_webview::Event;
+use browser_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
 /// split while the split is visible (`docs/contracts/bridge.md`, State).
@@ -43,6 +44,48 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
         _ => return false,
     }
     true
+}
+
+/// What the chrome needs to draw a page's JavaScript dialog. Both URLs come from CEF, never
+/// from page text and never from the model's `tab.url` (a typed navigation sets that to the
+/// target before the page that asks has left): `frame_url` is the frame that asked, shown as
+/// its origin; `page_url` is the main frame's URL, the key of counts and blocks. "Leave site?"
+/// without a frame URL shows `page_url`; any other dialog without one a neutral label.
+pub fn dialog_request(
+    kind: DialogKind,
+    frame_url: &str,
+    page_url: &str,
+    message: &str,
+    default_prompt: &str,
+) -> DialogRequest {
+    let kind = match kind {
+        DialogKind::Alert => ChromeDialogKind::Alert,
+        DialogKind::Confirm => ChromeDialogKind::Confirm,
+        DialogKind::Prompt => ChromeDialogKind::Prompt,
+        DialogKind::BeforeUnload { reload } => ChromeDialogKind::Leave { reload },
+    };
+    let url = match kind {
+        ChromeDialogKind::Leave { .. } if frame_url.is_empty() => page_url,
+        _ => frame_url,
+    };
+    DialogRequest {
+        kind,
+        url: url.to_owned(),
+        page_url: page_url.to_owned(),
+        message: message.to_owned(),
+        default_prompt: default_prompt.to_owned(),
+    }
+}
+
+/// Drops the entries of tabs that are no longer in `state` (closed, or moved out by a
+/// restore). For pending dialogs, dropping one cancels it.
+pub fn retain_open_tabs<T>(map: &mut HashMap<String, T>, state: &State) {
+    map.retain(|id, _| {
+        state
+            .spaces
+            .iter()
+            .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| &t.id == id))
+    });
 }
 
 /// A favicon's PNG bytes as the `data:` URL the model stores.
@@ -393,5 +436,78 @@ mod tests {
         let state = restored(state);
         assert!(!state.spaces[0].tabs[0].loading);
         assert_eq!(state.shield.blocked_on_active_tab, 0);
+    }
+
+    #[test]
+    fn dialogs_show_the_frame_origin_or_the_tab_address() {
+        let alert = dialog_request(
+            DialogKind::Prompt,
+            "https://frame.example/x",
+            "https://tab.example/",
+            "Name?",
+            "Ada",
+        );
+        assert_eq!(
+            alert,
+            DialogRequest {
+                kind: ChromeDialogKind::Prompt,
+                url: "https://frame.example/x".into(),
+                page_url: "https://tab.example/".into(),
+                message: "Name?".into(),
+                default_prompt: "Ada".into(),
+            }
+        );
+        let leave = dialog_request(
+            DialogKind::BeforeUnload { reload: true },
+            "",
+            "https://tab.example/",
+            "",
+            "",
+        );
+        assert_eq!(leave.kind, ChromeDialogKind::Leave { reload: true });
+        assert_eq!(leave.url, "https://tab.example/");
+    }
+
+    #[test]
+    fn a_dialog_without_a_frame_url_shows_no_tab_address_unless_leave_site() {
+        for kind in [DialogKind::Alert, DialogKind::Confirm, DialogKind::Prompt] {
+            let request = dialog_request(kind, "", "https://tab.example/", "x", "");
+            assert_eq!(
+                request.url, "",
+                "{kind:?}: the chrome shows a neutral label"
+            );
+            assert_eq!(request.page_url, "https://tab.example/");
+        }
+    }
+
+    #[test]
+    fn pending_dialogs_of_tabs_no_longer_in_the_state_are_dropped() {
+        let (state, ids) = with_tabs(&["a.example", "b.example"]);
+        let mut pending: HashMap<String, u32> =
+            HashMap::from([(ids[0].clone(), 1), ("gone".to_owned(), 2)]);
+        retain_open_tabs(&mut pending, &state);
+        assert_eq!(pending, HashMap::from([(ids[0].clone(), 1)]));
+    }
+
+    #[test]
+    fn leave_site_shows_and_keys_on_the_page_that_asks_not_the_typed_target() {
+        // On a.example the user types b.example: the model already shows the target...
+        let (mut state, ids) = with_tabs(&["a.example"]);
+        state
+            .apply(Command::Navigate {
+                input: "b.example".into(),
+            })
+            .unwrap();
+        assert_eq!(state.tab_mut(&ids[0]).unwrap().url, "https://b.example/");
+        // ...but a.example's beforeunload asks: CEF reports its main frame URL.
+        let leave = dialog_request(
+            DialogKind::BeforeUnload { reload: false },
+            "",
+            "https://a.example/",
+            "",
+            "",
+        );
+        assert_eq!(leave.url, "https://a.example/");
+        assert_eq!(leave.page_url, "https://a.example/");
     }
 }
