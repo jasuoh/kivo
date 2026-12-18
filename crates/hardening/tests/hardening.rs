@@ -124,6 +124,16 @@ fn required_prefs_have_private_values() {
 }
 
 #[test]
+fn no_spellcheck_dictionary_is_ever_downloaded() {
+    use PrefValue::{Str, StrList};
+    // The spellcheck service loads (and downloads from redirector.gvt1.com) every dictionary in
+    // `spellcheck.dictionaries` whether or not spellchecking is enabled, and fills that list from
+    // the legacy `spellcheck.dictionary` (default "en-US") on first use (#76).
+    assert_eq!(pref("spellcheck.dictionaries").value, StrList(&[]));
+    assert_eq!(pref("spellcheck.dictionary").value, Str(""));
+}
+
+#[test]
 fn google_api_key_env_vars_are_listed() {
     for name in [
         "GOOGLE_API_KEY",
@@ -195,6 +205,7 @@ fn privacy_doc_shows_every_pref_value() {
             PrefValue::Bool(b) => format!("`{b}`"),
             PrefValue::Int(i) => format!("`{i}`"),
             PrefValue::Str(s) => format!("`\"{s}\"`"),
+            PrefValue::StrList(list) => format!("`{list:?}`"),
         };
         assert!(
             row.contains(&value),

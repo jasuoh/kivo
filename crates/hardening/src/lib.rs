@@ -26,6 +26,7 @@ pub enum PrefValue {
     Bool(bool),
     Int(i32),
     Str(&'static str),
+    StrList(&'static [&'static str]),
 }
 
 /// Where a preference lives: the profile's prefs or the browser-wide local state.
@@ -180,7 +181,7 @@ pub fn switches() -> Vec<Switch> {
 /// one back after setting it; a pref counts as applied only when the read-back value matches.
 pub fn prefs() -> Vec<Pref> {
     use PrefScope::{Global, Profile};
-    use PrefValue::{Bool, Int, Str};
+    use PrefValue::{Bool, Int, Str, StrList};
     let p = |name, value, scope, reason| Pref {
         name,
         value,
@@ -238,7 +239,24 @@ pub fn prefs() -> Vec<Pref> {
             "browser.enable_spellchecking",
             Bool(false),
             Profile,
-            "No Hunspell dictionary downloads (redirector.gvt1.com/edgedl/chrome/dict/).",
+            "Spellchecking off. Does not stop dictionary downloads on its own: see \
+             spellcheck.dictionaries.",
+        ),
+        p(
+            "spellcheck.dictionaries",
+            StrList(&[]),
+            Profile,
+            "No Hunspell dictionary downloads (redirector.gvt1.com/edgedl/chrome/dict/): the \
+             spellcheck service, created when a page first asks for a dictionary (typing in a \
+             text field), downloads every dictionary in this list that is missing, even with \
+             spellchecking off (#76).",
+        ),
+        p(
+            "spellcheck.dictionary",
+            Str(""),
+            Profile,
+            "Legacy single dictionary (default \"en-US\"): the spellcheck service copies it \
+             into spellcheck.dictionaries when that list is empty, then downloads it (#76).",
         ),
         p(
             "spellcheck.use_spelling_service",

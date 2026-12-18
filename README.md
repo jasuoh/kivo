@@ -29,8 +29,13 @@ discovery): no network-time ping, no AI Mode
 eligibility probe, nothing to a Google host. Before [#49](https://github.com/jasuoh/browser/issues/49), CEF still made
 both of those requests within the first 150 ms. Every switch and preference that turns
 them off is listed with its source in [`docs/privacy.md`](docs/privacy.md), and the browser reads each
-preference back at startup and logs how many held (`13/13 hardening preferences applied and read back`).
-A longer idle test that runs in CI is still to come.
+preference back at startup and logs how many held (`15/15 hardening preferences applied and read back`).
+
+That 25-second test missed one request: as soon as a page's text field got input, Chromium's
+spellcheck service downloaded an English dictionary from `redirector.gvt1.com`, even with
+spellchecking off ([#76](https://github.com/jasuoh/browser/issues/76)). The browser now keeps the
+dictionary list empty. [`scripts/check_network.py`](scripts/check_network.py) repeats the check
+with typing and 120 seconds of idle time and fails on any non-local host; it does not run in CI yet.
 
 ## Why another browser
 
