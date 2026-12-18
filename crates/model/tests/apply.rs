@@ -765,3 +765,26 @@ fn loadable_url_serializes_page_addresses() {
         None
     );
 }
+
+#[test]
+fn navigating_to_another_origin_drops_the_favicon() {
+    let mut state = State::default();
+    let id = new_tab(&mut state, "https://bank.example/");
+    let favicon = |state: &mut State| state.tab_mut(&id).unwrap().favicon.clone();
+    state.tab_mut(&id).unwrap().favicon = Some("data:image/png;base64,AQID".into());
+    // Same origin: the icon stays until the page brings its own.
+    state
+        .apply(Command::Navigate {
+            input: "https://bank.example/login".into(),
+        })
+        .unwrap();
+    assert!(favicon(&mut state).is_some());
+    // Another origin: the bank's icon must not stay next to it, even if the new site's
+    // icon never comes or the load ends on an error page.
+    state
+        .apply(Command::Navigate {
+            input: "evil.example".into(),
+        })
+        .unwrap();
+    assert_eq!(favicon(&mut state), None);
+}

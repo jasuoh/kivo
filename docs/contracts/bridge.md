@@ -24,8 +24,14 @@ the browser.** Therefore:
   from a renderer process. Nothing a page runs can produce a `Command`.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
   come only from CEF handler callbacks. The chrome shows them as plain text (never parsed as
-  markup or commands), caps title length, and decodes favicons with a size limit. The address
-  shown is always the committed URL, never one the page chose.
+  markup or commands), caps title length, and decodes favicons with a size limit: only PNG
+  `data:` URLs (the app re-encodes what CEF downloaded), at most 64 KiB and 256 px per edge,
+  the dimensions checked before any pixels are allocated. The address shown is always the
+  committed URL, never one the page chose. URL user info is never shown: tab labels, letter
+  tiles and the placeholder use the parsed host (`https://bank@evil.example/` shows as
+  `https://evil.example/`). A tab drops its favicon when its origin changes (a typed navigation
+  or a commit), and a favicon download that finishes after the tab moved on to another origin
+  is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
   (command bar, new/close/switch tab, DevTools, compact mode, Escape while a chrome overlay is
   open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
@@ -95,7 +101,13 @@ the browser.** Therefore:
 - **Spoofing.** Titles, tooltips and status text are stripped of control and bidi characters
   and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
-  origin.
+  origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
+  the opener wrote, until the popup commits another URL.
+- **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
+  plugin request, the app runs a script in the frame that holds the element (the parent of a
+  blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does. Like the
+  cosmetic CSS script it runs in the page's main world and reports nothing back; the only
+  page-derived data in it is the blocked URL, escaped as a JavaScript string literal.
 
 ## State (model → chrome)
 
@@ -149,7 +161,7 @@ draws the webview of each visible tab in its content card (split view: one per h
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
-requests, links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
+requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
 dropped the pending dialog) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the

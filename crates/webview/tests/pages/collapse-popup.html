@@ -1,0 +1,22 @@
+<!-- Manual test page (#58): favicons, collapsed blocked elements and about:blank popups.
+     Serve this folder with python3 -m http.server 3058 --bind 127.0.0.1 next to a favicon.png,
+     put data/sample/filters/sample.txt where the app finds lists (app/src/filters.rs) and open
+     http://127.0.0.1:3058/collapse-popup.html. Expected: the tab shows favicon.png; no red
+     frame and no broken-image icon for the three blocked elements (the not-blocked missing
+     image keeps its icon); both popups show http://127.0.0.1:3058, never about:blank. -->
+<!doctype html><meta charset="utf-8"><title>collapse-popup</title>
+<link rel="icon" href="/favicon.png">
+<body style="font:16px sans-serif">
+<p>blocked image (/banner-ad/, collapsed):</p>
+<img src="/banner-ad/a.png" width="300" height="60" alt="BLOCKED IMAGE" style="border:4px solid red">
+<p>blocked third-party iframe (collapsed):</p>
+<iframe src="https://ads.example-adnet.test/frame.html" width="300" height="60" style="border:4px solid red"></iframe>
+<p>blocked image inside a same-origin iframe (collapsed there):</p>
+<iframe srcdoc='<img src="/banner-ad/b.png" width="200" height="30" alt="BLOCKED IN FRAME" style="border:4px solid red">' width="300" height="60"></iframe>
+<p>missing image, not blocked (keeps its broken-image icon):</p>
+<img src="/missing.png" width="300" height="60" alt="not blocked" style="border:4px solid green">
+<p>
+<button id="plain" onclick="const w=window.open();w.document.write('<p>written by the opener, no title</p>')">about:blank popup</button>
+<button id="titled" onclick="const w=window.open('about:blank');w.document.write('<title>Sign in</title><p>written by the opener</p>')">titled popup</button>
+</p>
+</body>
