@@ -1,6 +1,8 @@
 //! Pure rules of the wiring: which tabs are visible and how page events change a tab.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::time::Duration;
 
 use base64::Engine as _;
 use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
@@ -172,6 +174,64 @@ pub fn revived_tab(command: &Command, effect: &Effect) -> Option<String> {
         | Effect::GoForward { tab_id } => Some(tab_id.clone()),
         _ => None,
     }
+}
+
+/// How long a tab stays hidden before its page is discarded when nothing is set.
+pub const DISCARD_AFTER_DEFAULT: Duration = Duration::from_secs(10 * 60);
+
+/// The discard threshold from the `BROWSER_DISCARD_AFTER_SECS` setting (whole seconds): unset
+/// or not a number keeps [`DISCARD_AFTER_DEFAULT`], `0` turns discarding off.
+pub fn discard_threshold(setting: Option<OsString>) -> Duration {
+    setting
+        .and_then(|s| s.into_string().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map_or(DISCARD_AFTER_DEFAULT, Duration::from_secs)
+}
+
+/// What keeps a hidden page loaded although its time is up: discarding it would stop or lose
+/// something the user cares about. `typed` and `audio` cover the page's current document only
+/// (the webview resets them when a new document commits); see [`browser_webview::Page`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Keep {
+    /// The page played sound.
+    pub audio: bool,
+    /// The page is fullscreen.
+    pub fullscreen: bool,
+    /// A JavaScript dialog of the page waits for an answer.
+    pub dialog: bool,
+    /// The user typed into the page: it may hold unsubmitted input (CEF cannot tell whether a
+    /// form is dirty or a `beforeunload` handler would ask).
+    pub typed: bool,
+}
+
+/// Whether a page is discarded: hidden (`hidden_for` is `None` while it is visible) for at
+/// least `threshold`, nothing in `keep` holds it, and discarding is on (`threshold` > 0).
+pub fn should_discard(hidden_for: Option<Duration>, threshold: Duration, keep: Keep) -> bool {
+    let Keep {
+        audio,
+        fullscreen,
+        dialog,
+        typed,
+    } = keep;
+    !threshold.is_zero()
+        && hidden_for.is_some_and(|hidden| hidden >= threshold)
+        && !(audio || fullscreen || dialog || typed)
+}
+
+/// The tabs the chrome shows as discarded: no page (discarded, or restored and not shown yet)
+/// and a browser that did not die (those show the placeholder until revived).
+pub fn discarded_tabs(
+    state: &State,
+    has_page: impl Fn(&str) -> bool,
+    dead: &HashSet<String>,
+) -> HashSet<String> {
+    state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs))
+        .filter(|t| !has_page(&t.id) && !dead.contains(&t.id))
+        .map(|t| t.id.clone())
+        .collect()
 }
 
 /// A restored session as it starts: nothing is loading and nothing is blocked yet.
@@ -517,6 +577,108 @@ mod tests {
             tabs_to_open(&visible, |id| has_page.contains(id), &dead),
             ["c".to_string()]
         );
+    }
+
+    #[test]
+    fn a_hidden_page_is_discarded_after_the_threshold_unless_kept() {
+        let min = |m: u64| Duration::from_secs(m * 60);
+        let ten = min(10);
+        let free = Keep::default();
+        assert!(!should_discard(None, ten, free), "visible");
+        assert!(!should_discard(Some(min(9)), ten, free), "not long enough");
+        assert!(should_discard(Some(ten), ten, free));
+        assert!(should_discard(Some(min(60)), ten, free));
+        assert!(
+            !should_discard(Some(min(60)), Duration::ZERO, free),
+            "threshold 0 turns discarding off"
+        );
+        for keep in [
+            Keep {
+                audio: true,
+                ..free
+            },
+            Keep {
+                fullscreen: true,
+                ..free
+            },
+            Keep {
+                dialog: true,
+                ..free
+            },
+            Keep {
+                typed: true,
+                ..free
+            },
+        ] {
+            assert!(!should_discard(Some(min(60)), ten, keep), "{keep:?}");
+        }
+    }
+
+    #[test]
+    fn the_threshold_setting_is_whole_seconds_and_0_turns_it_off() {
+        let set = |s: &str| discard_threshold(Some(OsString::from(s)));
+        assert_eq!(discard_threshold(None), DISCARD_AFTER_DEFAULT);
+        assert_eq!(DISCARD_AFTER_DEFAULT, Duration::from_secs(600));
+        assert_eq!(set("5"), Duration::from_secs(5));
+        assert_eq!(set(" 30 "), Duration::from_secs(30));
+        assert_eq!(set("0"), Duration::ZERO);
+        for bad in ["", "-1", "1.5", "ten"] {
+            assert_eq!(set(bad), DISCARD_AFTER_DEFAULT, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn tabs_without_a_page_show_as_discarded_unless_their_browser_died() {
+        let (mut state, ids) = with_tabs(&["a.example", "b.example", "c.example"]);
+        state
+            .apply(Command::MoveTab {
+                tab_id: ids[0].clone(),
+                to_space_id: state.active_space_id.clone(),
+                index: 0,
+                pinned: true,
+            })
+            .unwrap();
+        let has_page = HashSet::from([ids[2].clone()]);
+        let dead = HashSet::from([ids[1].clone()]);
+        assert_eq!(
+            discarded_tabs(&state, |id| has_page.contains(id), &dead),
+            HashSet::from([ids[0].clone()]),
+            "the pinned tab without a page is discarded too"
+        );
+    }
+
+    #[test]
+    fn showing_a_discarded_tab_reopens_it_and_page_events_never_do() {
+        let (mut state, ids) = with_tabs(&["a.example", "b.example"]);
+        let (a, b) = (ids[0].clone(), ids[1].clone());
+        // b is shown with a page; a was discarded (no page).
+        let pages = HashSet::from([b.clone()]);
+        let none = HashSet::new();
+        let to_open =
+            |state: &State| tabs_to_open(&visible_tabs(state), |id| pages.contains(id), &none);
+        assert!(to_open(&state).is_empty(), "a stays discarded while hidden");
+        // Page events about the discarded tab change its state only, never what is shown.
+        for event in [
+            Event::TitleChanged("x".into()),
+            Event::AddressChanged("https://a.example/next".into()),
+            Event::LoadingChanged {
+                loading: true,
+                can_go_back: false,
+                can_go_forward: false,
+            },
+        ] {
+            apply_tab_event(&mut state, &a, &event);
+            assert!(to_open(&state).is_empty(), "{event:?}");
+        }
+        // A page-opened tab from b: b's page asks for it, a stays hidden and discarded.
+        let popup = state.open_page_tab(&b, "https://c.example/", true).unwrap();
+        assert_eq!(to_open(&state), [popup]);
+        // The user shows a: it reopens at its last committed URL.
+        state
+            .apply(Command::ActivateTab { tab_id: a.clone() })
+            .unwrap();
+        assert_eq!(to_open(&state), std::slice::from_ref(&a));
+        assert_eq!(state.tab_mut(&a).unwrap().url, "https://a.example/next");
     }
 
     #[test]

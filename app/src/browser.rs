@@ -4,7 +4,7 @@
 //! the session (debounced). Contract: `docs/contracts/bridge.md`.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_chrome::{Chrome, DialogReply, ExitFullscreen, Theme};
 use browser_model::{Command, Effect, State};
@@ -16,12 +16,15 @@ use gpui::{
 
 use crate::session::Session;
 use crate::tabs::{
-    apply_tab_event, dialog_request, fullscreen_on_screen, page_may_close, retain_open_tabs,
-    revived_tab, tabs_to_open, visible_tabs,
+    Keep, apply_tab_event, dialog_request, discard_threshold, discarded_tabs, fullscreen_on_screen,
+    page_may_close, retain_open_tabs, revived_tab, should_discard, tabs_to_open, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// The longest pause between two checks for hidden pages to discard.
+const DISCARD_CHECK_MAX: Duration = Duration::from_secs(30);
 
 struct Page {
     view: Entity<WebView>,
@@ -33,7 +36,13 @@ pub struct Browser {
     chrome: Entity<Chrome>,
     /// One webview per tab that has been shown (or opened by a page), by tab id. A tab gets its
     /// webview when it first becomes visible, so a restored session loads only what is shown.
+    /// A page hidden for longer than `discard_after` is dropped (discarded); showing its tab
+    /// again opens a new one at the tab's last committed URL.
     pages: HashMap<String, Page>,
+    /// When each hidden page was hidden.
+    hidden_since: HashMap<String, Instant>,
+    /// The `BROWSER_DISCARD_AFTER_SECS` setting; zero turns discarding off.
+    discard_after: Duration,
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
@@ -105,6 +114,8 @@ impl Browser {
             state,
             chrome,
             pages: HashMap::new(),
+            hidden_since: HashMap::new(),
+            discard_after: discard_threshold(std::env::var_os("BROWSER_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashSet::new(),
             dead: HashSet::new(),
@@ -116,7 +127,66 @@ impl Browser {
             _subscriptions: [commands, exit_fullscreen, replies, quit],
         };
         this.sync(window, cx);
+        this.start_discard_timer(window, cx);
         this
+    }
+
+    /// Checks for hidden pages to discard on a timer (never per frame): every `discard_after`,
+    /// at most every [`DISCARD_CHECK_MAX`], so a page goes at most that much after its time.
+    fn start_discard_timer(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.discard_after.is_zero() {
+            return;
+        }
+        let period = self
+            .discard_after
+            .clamp(Duration::from_secs(1), DISCARD_CHECK_MAX);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(period).await;
+                if this
+                    .update_in(cx, |this, window, cx| this.discard_hidden(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Drops the pages that have been hidden for `discard_after` and that nothing keeps
+    /// ([`should_discard`]): their browsers close and their renderer memory is released. The
+    /// tabs stay as they are in the model; only showing one opens it again (`sync`).
+    fn discard_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let discard: Vec<String> = self
+            .pages
+            .iter()
+            .filter(|(id, page)| {
+                let page = page.view.read(cx).page();
+                let keep = Keep {
+                    audio: page.played_audio(),
+                    fullscreen: self.fullscreen.contains(*id),
+                    dialog: self.dialogs.contains_key(*id),
+                    typed: page.typed(),
+                };
+                let hidden_for = self.hidden_since.get(*id).map(|since| now - *since);
+                should_discard(hidden_for, self.discard_after, keep)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if discard.is_empty() {
+            return;
+        }
+        for id in &discard {
+            // Dropping the webview closes its browser without `beforeunload`.
+            self.pages.remove(id);
+            self.forget(id, cx);
+            if let Some(tab) = self.state.tab_mut(id) {
+                tab.loading = false;
+            }
+        }
+        self.sync(window, cx);
     }
 
     /// Applies a chrome command and executes its effect.
@@ -346,6 +416,7 @@ impl Browser {
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
         self.dead.remove(tab_id);
+        self.hidden_since.remove(tab_id);
     }
 
     /// Gives keyboard focus to the tab's webview (after it was opened or loaded), or to its
@@ -379,6 +450,13 @@ impl Browser {
         // Hidden pages stop painting and see `visibilityState` "hidden".
         for (id, page) in &self.pages {
             page.view.read(cx).page().set_hidden(!visible.contains(id));
+        }
+        // The discard clock of each hidden page starts when it is hidden.
+        let now = Instant::now();
+        self.hidden_since
+            .retain(|id, _| self.pages.contains_key(id) && !visible.contains(id));
+        for id in self.pages.keys().filter(|id| !visible.contains(*id)) {
+            self.hidden_since.entry(id.clone()).or_insert(now);
         }
         // A hidden page never keeps keyboard focus.
         let hidden_focused = self
@@ -414,9 +492,11 @@ impl Browser {
             .iter()
             .map(|(id, p)| (id.clone(), p.view.clone().into()))
             .collect();
+        let discarded = discarded_tabs(&self.state, |id| self.pages.contains_key(id), &self.dead);
         let state = self.state.clone();
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_views(views, cx);
+            chrome.set_discarded(discarded, cx);
             if chrome.state() != &state {
                 chrome.set_state(state, cx);
             }
