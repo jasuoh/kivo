@@ -1059,3 +1059,57 @@ async fn a_dialog_in_the_other_half_waits_until_its_tab_is_activated(cx: &mut Te
     assert_eq!(h.user_commands().last(), Some(&activate(&ids[0])));
     assert!(dialog_focused(&mut h, &ids[0]));
 }
+
+#[gpui::test]
+async fn ctrl_d_toggles_the_bookmark_and_the_star_follows(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["example.com"]), cx).await;
+    assert!(
+        h.cx.debug_bounds("bookmark").is_some(),
+        "star for a web page"
+    );
+    h.cx.simulate_keystrokes("ctrl-d");
+    assert_eq!(h.user_commands(), [Command::ToggleBookmark]);
+    assert_eq!(h.state.borrow().spaces[0].bookmarks.len(), 1);
+    click(&mut h, "bookmark".into());
+    assert!(h.state.borrow().spaces[0].bookmarks.is_empty());
+}
+
+#[gpui::test]
+async fn no_bookmark_star_without_a_web_page(cx: &mut TestAppContext) {
+    let h = open(State::default(), cx).await;
+    assert!(h.cx.debug_bounds("bookmark").is_none());
+    h.cx.simulate_keystrokes("ctrl-d");
+    assert!(h.user_commands().is_empty());
+}
+
+#[gpui::test]
+async fn command_bar_finds_history_and_opens_it(cx: &mut TestAppContext) {
+    let mut initial = state_with_tabs(&["example.com"]);
+    let tab = initial.spaces[0].tabs[0].id.clone();
+    initial.tab_mut(&tab).unwrap().url = "https://docs.rs/".into();
+    let mut history = browser_model::History::default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    history.record(&initial, &tab, now).unwrap();
+    initial.tab_mut(&tab).unwrap().title = "Docs.rs".into();
+    history.retitle(&initial, &tab).unwrap();
+    let current = initial.tab_mut(&tab).unwrap();
+    current.url = "https://example.com/".into();
+    current.title = "Example".into();
+
+    let h = open(initial, cx).await;
+    let history = Rc::new(RefCell::new(history));
+    h.chrome
+        .update(h.cx, |chrome, _| chrome.set_history(history.clone()));
+    h.cx.simulate_keystrokes("ctrl-t");
+    h.cx.simulate_input("docs");
+    h.cx.simulate_keystrokes("down enter");
+    assert_eq!(
+        h.user_commands(),
+        [Command::NewTab {
+            input: Some("https://docs.rs/".into())
+        }]
+    );
+}

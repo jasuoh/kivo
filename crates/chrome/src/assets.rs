@@ -15,6 +15,7 @@ macro_rules! icons {
 icons!(
     "back",
     "book",
+    "clock",
     "close",
     "code",
     "command",
@@ -30,6 +31,7 @@ icons!(
     "shield-off",
     "spinner",
     "star",
+    "star-filled",
     "work",
 );
 

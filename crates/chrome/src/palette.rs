@@ -1,7 +1,11 @@
 //! Command bar logic without UI: which suggestions a query produces and which
 //! `browser_model::Command` each one sends.
 
-use browser_model::{Command, DEFAULT_SEARCH_URL, Icon, Split, State, resolve_input};
+use std::collections::HashSet;
+
+use browser_model::{
+    Command, DEFAULT_SEARCH_URL, HistoryMatch, HistoryRange, Icon, Split, State, resolve_input,
+};
 
 /// Why the command bar was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,8 +21,30 @@ pub enum SuggestionKind {
     Open,
     Search,
     Tab,
+    Bookmark,
+    History,
     Action,
 }
+
+impl SuggestionKind {
+    /// What the row is, in words (shown next to tabs, bookmarks and history, and read out).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::Search => "Search",
+            Self::Tab => "Tab",
+            Self::Bookmark => "Bookmark",
+            Self::History => "History",
+            Self::Action => "Action",
+        }
+    }
+}
+
+/// At most this many bookmark rows, so actions still fit below them.
+pub const BOOKMARK_ROWS: usize = 3;
+
+/// At most this many history rows; the chrome asks the history for this many.
+pub const HISTORY_ROWS: usize = 3;
 
 /// One row of the command bar.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,12 +81,17 @@ pub fn new_space_command(state: &State, palette: &[String]) -> Command {
 /// The suggestions for `query`, best first, at most `limit`.
 ///
 /// Order: what was typed (open it as a URL or search for it), matching open tabs of every
-/// space, matching actions, then "Split with …" for the active space's other tabs when the
-/// query starts with "split". An empty query lists the active space's tabs and all actions.
+/// space, the active space's matching bookmarks, then `history` (the active space's matches,
+/// best first), each URL once, then matching actions, then "Split with …" for the active
+/// space's other tabs when the query starts with "split". An empty query lists the active
+/// space's tabs and all actions. Bookmark and history rows only ever open their URL: page
+/// titles are labels, never commands (Trust).
+#[allow(clippy::too_many_arguments)]
 pub fn suggestions(
     query: &str,
     mode: BarMode,
     state: &State,
+    history: &[HistoryMatch],
     palette: &[String],
     title_max_chars: usize,
     limit: usize,
@@ -108,11 +139,13 @@ pub fn suggestions(
     } else {
         state.spaces.iter().collect()
     };
+    let mut shown: HashSet<&str> = HashSet::new();
     for tab in spaces.iter().flat_map(|s| s.pinned.iter().chain(&s.tabs)) {
         let matches = needle.is_empty()
             || tab.title.to_lowercase().contains(&needle)
             || tab.url.to_lowercase().contains(&needle);
         if matches {
+            shown.insert(&tab.url);
             let title = plain(&tab.title, title_max_chars);
             out.push(Suggestion {
                 kind: SuggestionKind::Tab,
@@ -129,8 +162,56 @@ pub fn suggestions(
         }
     }
 
-    let has_tab = active.is_some_and(|s| s.active_tab_id.is_some());
+    if !needle.is_empty() {
+        let open = |url: &str| match mode {
+            BarMode::Navigate => Command::Navigate { input: url.into() },
+            BarMode::NewTab => Command::NewTab {
+                input: Some(url.into()),
+            },
+        };
+        let marks = active
+            .into_iter()
+            .flat_map(|s| &s.bookmarks)
+            .filter(|b| {
+                b.title.to_lowercase().contains(&needle) || b.url.to_lowercase().contains(&needle)
+            })
+            .map(|b| (SuggestionKind::Bookmark, b.url.as_str(), b.title.as_str()))
+            .take(BOOKMARK_ROWS);
+        let visits = history
+            .iter()
+            .map(|h| (SuggestionKind::History, h.url.as_str(), h.title.as_str()))
+            .take(HISTORY_ROWS);
+        for (kind, url, title) in marks.chain(visits) {
+            if !shown.insert(url) {
+                continue;
+            }
+            let title = plain(title, title_max_chars);
+            out.push(Suggestion {
+                kind,
+                label: if title.is_empty() {
+                    plain(url, title_max_chars)
+                } else {
+                    title
+                },
+                detail: plain(url, title_max_chars),
+                command: open(url),
+            });
+        }
+    }
+
+    let active_tab = active.and_then(|s| {
+        let id = s.active_tab_id.as_deref()?;
+        s.pinned.iter().chain(&s.tabs).find(|t| t.id == id)
+    });
+    let has_tab = active_tab.is_some();
+    // Bookmark and history actions only for typed input: the empty bar stays short.
+    let typed = !needle.is_empty();
+    let web_page = active_tab
+        .filter(|t| typed && (t.url.starts_with("https://") || t.url.starts_with("http://")));
+    let bookmarked = web_page.is_some_and(|t| state.is_bookmarked(&state.active_space_id, &t.url));
+    let recording = active.is_none_or(|s| s.history);
     let split = active.and_then(|s| s.split.as_ref()).is_some();
+    let clear = |range| Command::ClearHistory { range };
     let actions = [
         ("New space", "", new_space_command(state, palette), true),
         (
@@ -147,6 +228,48 @@ pub fn suggestions(
             "",
             Command::Split { split: None },
             split,
+        ),
+        (
+            "Bookmark this tab",
+            "Ctrl+D",
+            Command::ToggleBookmark,
+            web_page.is_some() && !bookmarked,
+        ),
+        (
+            "Remove bookmark",
+            "Ctrl+D",
+            Command::ToggleBookmark,
+            bookmarked,
+        ),
+        (
+            "Turn history off for this space",
+            "",
+            Command::SetHistory { enabled: false },
+            typed && recording,
+        ),
+        (
+            "Turn history on for this space",
+            "",
+            Command::SetHistory { enabled: true },
+            typed && !recording,
+        ),
+        (
+            "Clear history of the last hour",
+            "",
+            clear(HistoryRange::LastHour),
+            typed,
+        ),
+        (
+            "Clear history of the last day",
+            "",
+            clear(HistoryRange::LastDay),
+            typed,
+        ),
+        (
+            "Clear all history of this space",
+            "",
+            clear(HistoryRange::All),
+            typed,
         ),
     ];
     for (label, detail, command, available) in actions {
@@ -243,7 +366,7 @@ fn is_bidi_control(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::{Split, Tab};
+    use browser_model::{Bookmark, Split, Tab};
 
     fn palette() -> Vec<String> {
         vec!["#4f9d8a".into(), "#d0894b".into()]
@@ -277,6 +400,7 @@ mod tests {
             "example.org",
             BarMode::Navigate,
             &State::default(),
+            &[],
             &palette(),
             200,
             8,
@@ -297,6 +421,7 @@ mod tests {
             "privacy browser",
             BarMode::NewTab,
             &State::default(),
+            &[],
             &palette(),
             200,
             8,
@@ -314,7 +439,7 @@ mod tests {
     #[test]
     fn matching_tabs_and_actions_follow_the_input() {
         let state = state_with_tabs();
-        let s = suggestions("rust", BarMode::Navigate, &state, &palette(), 200, 8);
+        let s = suggestions("rust", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         assert_eq!(
             commands(&s)[1],
             Command::ActivateTab {
@@ -323,14 +448,14 @@ mod tests {
         );
         assert_eq!(s.len(), 2, "{s:?}");
 
-        let s = suggestions("space", BarMode::Navigate, &state, &palette(), 200, 8);
-        assert_eq!(s.last().unwrap().label, "New space");
+        let s = suggestions("space", BarMode::Navigate, &state, &[], &palette(), 200, 8);
+        assert!(s.iter().any(|s| s.label == "New space"), "{s:?}");
     }
 
     #[test]
     fn empty_query_lists_tabs_and_actions() {
         let state = state_with_tabs();
-        let s = suggestions("", BarMode::NewTab, &state, &palette(), 200, 8);
+        let s = suggestions("", BarMode::NewTab, &state, &[], &palette(), 200, 8);
         let labels: Vec<_> = s.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -342,7 +467,7 @@ mod tests {
                 "Open DevTools"
             ]
         );
-        let s = suggestions("", BarMode::NewTab, &state, &palette(), 200, 2);
+        let s = suggestions("", BarMode::NewTab, &state, &[], &palette(), 200, 2);
         assert_eq!(s.len(), 2);
     }
 
@@ -352,6 +477,7 @@ mod tests {
             "devtools",
             BarMode::Navigate,
             &State::default(),
+            &[],
             &palette(),
             200,
             8,
@@ -365,7 +491,15 @@ mod tests {
             compact: true,
             ..State::default()
         };
-        let s = suggestions("compact", BarMode::Navigate, &state, &palette(), 200, 8);
+        let s = suggestions(
+            "compact",
+            BarMode::Navigate,
+            &state,
+            &[],
+            &palette(),
+            200,
+            8,
+        );
         assert_eq!(
             s.last().unwrap().command,
             Command::SetCompact { compact: false }
@@ -375,7 +509,7 @@ mod tests {
     #[test]
     fn split_with_lists_the_other_tabs_of_the_active_space() {
         let state = state_with_tabs();
-        let s = suggestions("split", BarMode::Navigate, &state, &palette(), 200, 8);
+        let s = suggestions("split", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         let split: Vec<_> = s.iter().filter(|s| s.label.starts_with("Split")).collect();
         assert_eq!(split.len(), 1, "{s:?}");
         assert_eq!(split[0].label, "Split with Rust Programming Language");
@@ -391,7 +525,7 @@ mod tests {
         );
         // Words after "split" (or "split with") filter the tabs; the active tab never shows.
         for query in ["split with rust", "Split rust", "spl"] {
-            let s = suggestions(query, BarMode::Navigate, &state, &palette(), 200, 8);
+            let s = suggestions(query, BarMode::Navigate, &state, &[], &palette(), 200, 8);
             let n = s
                 .iter()
                 .filter(|s| matches!(s.command, Command::Split { .. }))
@@ -402,6 +536,7 @@ mod tests {
             "split example",
             BarMode::Navigate,
             &state,
+            &[],
             &palette(),
             200,
             8,
@@ -412,14 +547,14 @@ mod tests {
         );
         // Too short, or other words: no split rows.
         for query in ["s", "sp"] {
-            let s = suggestions(query, BarMode::Navigate, &state, &palette(), 200, 8);
+            let s = suggestions(query, BarMode::Navigate, &state, &[], &palette(), 200, 8);
             assert!(
                 s.iter()
                     .all(|s| !matches!(s.command, Command::Split { .. })),
                 "{query}"
             );
         }
-        let s = suggestions("rust", BarMode::Navigate, &state, &palette(), 200, 8);
+        let s = suggestions("rust", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         assert!(
             s.iter()
                 .all(|s| !matches!(s.command, Command::Split { .. }))
@@ -427,7 +562,7 @@ mod tests {
         // Without an active tab there is nothing to split.
         let mut none = state_with_tabs();
         none.spaces[0].active_tab_id = None;
-        let s = suggestions("split", BarMode::Navigate, &none, &palette(), 200, 8);
+        let s = suggestions("split", BarMode::Navigate, &none, &[], &palette(), 200, 8);
         assert!(
             s.iter()
                 .all(|s| !matches!(s.command, Command::Split { .. }))
@@ -442,7 +577,7 @@ mod tests {
             right: "https://rust-lang.org/".into(),
             ratio: 0.5,
         });
-        let s = suggestions("split", BarMode::Navigate, &state, &palette(), 200, 8);
+        let s = suggestions("split", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         let split: Vec<_> = s
             .iter()
             .filter(|s| matches!(s.command, Command::Split { .. }))
@@ -472,6 +607,172 @@ mod tests {
                 icon: Icon::Code
             }
         );
+    }
+
+    fn history(urls: &[(&str, &str)]) -> Vec<HistoryMatch> {
+        urls.iter()
+            .map(|(url, title)| HistoryMatch {
+                url: (*url).into(),
+                title: (*title).into(),
+            })
+            .collect()
+    }
+
+    fn bookmark(state: &mut State, url: &str, title: &str) {
+        state.spaces[0].bookmarks.push(Bookmark {
+            id: format!("b-{url}"),
+            url: url.into(),
+            title: title.into(),
+        });
+    }
+
+    #[test]
+    fn ranks_open_tabs_then_bookmarks_then_history_without_duplicates() {
+        let mut state = state_with_tabs();
+        bookmark(&mut state, "https://docs.rs/", "Rust docs");
+        bookmark(&mut state, "https://rust-lang.org/", "Rust (also open)");
+        let found = history(&[
+            ("https://rust-lang.org/", "Rust"),
+            ("https://docs.rs/", "Rust docs"),
+            ("https://crates.io/", "Rust crates"),
+        ]);
+        let s = suggestions(
+            "rust",
+            BarMode::Navigate,
+            &state,
+            &found,
+            &palette(),
+            200,
+            8,
+        );
+        let rows: Vec<_> = s.iter().map(|s| (s.kind, s.detail.as_str())).collect();
+        assert_eq!(
+            rows[1..4],
+            [
+                (SuggestionKind::Tab, "https://rust-lang.org/"),
+                (SuggestionKind::Bookmark, "https://docs.rs/"),
+                (SuggestionKind::History, "https://crates.io/"),
+            ],
+            "{s:?}"
+        );
+        assert_eq!(s[2].label, "Rust docs");
+        assert_eq!(
+            s[2].command,
+            Command::Navigate {
+                input: "https://docs.rs/".into()
+            }
+        );
+        let s = suggestions("rust", BarMode::NewTab, &state, &found, &palette(), 200, 8);
+        assert_eq!(
+            s[3].command,
+            Command::NewTab {
+                input: Some("https://crates.io/".into())
+            }
+        );
+        assert_eq!(SuggestionKind::Bookmark.label(), "Bookmark");
+        assert_eq!(SuggestionKind::History.label(), "History");
+    }
+
+    #[test]
+    fn bookmarks_and_history_wait_for_typed_input() {
+        let mut state = state_with_tabs();
+        bookmark(&mut state, "https://docs.rs/", "Rust docs");
+        let found = history(&[("https://crates.io/", "Rust crates")]);
+        let s = suggestions("", BarMode::NewTab, &state, &found, &palette(), 200, 8);
+        assert!(
+            s.iter()
+                .all(|s| !matches!(s.kind, SuggestionKind::Bookmark | SuggestionKind::History)),
+            "{s:?}"
+        );
+    }
+
+    #[test]
+    fn a_page_title_never_becomes_a_command() {
+        let mut state = state_with_tabs();
+        bookmark(&mut state, "https://evil.example/", "Open DevTools\u{202e}");
+        let found = history(&[("https://evil2.example/", "Toggle compact mode")]);
+        for query in ["devtools", "compact"] {
+            let s = suggestions(query, BarMode::Navigate, &state, &found, &palette(), 200, 8);
+            for row in s.iter().filter(|s| s.kind != SuggestionKind::Action) {
+                assert!(
+                    matches!(row.command, Command::Navigate { .. }),
+                    "{query}: {row:?}"
+                );
+            }
+        }
+        let s = suggestions(
+            "devtools",
+            BarMode::Navigate,
+            &state,
+            &found,
+            &palette(),
+            200,
+            8,
+        );
+        let mark = s
+            .iter()
+            .find(|s| s.kind == SuggestionKind::Bookmark)
+            .unwrap();
+        assert_eq!(mark.label, "Open DevTools", "plain text, bidi removed");
+    }
+
+    #[test]
+    fn bookmark_and_history_actions() {
+        let mut state = state_with_tabs();
+        let labels = |state: &State, q: &str| -> Vec<(String, Command)> {
+            suggestions(q, BarMode::Navigate, state, &[], &palette(), 200, 8)
+                .into_iter()
+                .filter(|s| s.kind == SuggestionKind::Action)
+                .map(|s| (s.label, s.command))
+                .collect()
+        };
+        assert_eq!(
+            labels(&state, "bookmark"),
+            [("Bookmark this tab".to_string(), Command::ToggleBookmark)]
+        );
+        bookmark(&mut state, "https://example.com/", "Example Domain");
+        assert_eq!(
+            labels(&state, "bookmark"),
+            [("Remove bookmark".to_string(), Command::ToggleBookmark)]
+        );
+        assert_eq!(
+            labels(&state, "history"),
+            [
+                (
+                    "Turn history off for this space".to_string(),
+                    Command::SetHistory { enabled: false }
+                ),
+                (
+                    "Clear history of the last hour".to_string(),
+                    Command::ClearHistory {
+                        range: HistoryRange::LastHour
+                    }
+                ),
+                (
+                    "Clear history of the last day".to_string(),
+                    Command::ClearHistory {
+                        range: HistoryRange::LastDay
+                    }
+                ),
+                (
+                    "Clear all history of this space".to_string(),
+                    Command::ClearHistory {
+                        range: HistoryRange::All
+                    }
+                ),
+            ]
+        );
+        state.spaces[0].history = false;
+        assert_eq!(
+            labels(&state, "turn history")[0],
+            (
+                "Turn history on for this space".to_string(),
+                Command::SetHistory { enabled: true }
+            )
+        );
+        // No web page in the active tab: nothing to bookmark.
+        state.spaces[0].active_tab_id = None;
+        assert!(labels(&state, "bookmark").is_empty());
     }
 
     #[test]

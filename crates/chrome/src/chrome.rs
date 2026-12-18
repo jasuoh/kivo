@@ -1,10 +1,12 @@
 //! The chrome view: window ground, sidebar, content card and command bar.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use browser_model::{Command, Icon, Space, Split, State, Tab};
+use browser_model::{Command, History, Icon, Space, Split, State, Tab};
 use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
     DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
@@ -15,7 +17,9 @@ use gpui::{
 
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin};
 use crate::favicon;
-use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
+use crate::palette::{
+    BarMode, HISTORY_ROWS, Suggestion, SuggestionKind, new_space_command, plain, suggestions,
+};
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 
@@ -60,6 +64,9 @@ pub struct Chrome {
     /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
     /// still on `about:blank` ([`Chrome::set_opener`]).
     openers: HashMap<String, String>,
+    /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
+    /// writes it.
+    history: Rc<RefCell<History>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -236,8 +243,15 @@ impl Chrome {
             focus_dialog: None,
             favicons,
             openers: HashMap::new(),
+            history: Rc::default(),
             _subscriptions: vec![subscription, interceptor],
         }
+    }
+
+    /// The history the command bar searches (the active space's visits). The app keeps
+    /// writing to it; the chrome only reads it while the bar is open.
+    pub fn set_history(&mut self, history: Rc<RefCell<History>>) {
+        self.history = history;
     }
 
     /// The pages to draw, by tab id. The active tab's view fills the content card; in split
@@ -684,10 +698,18 @@ impl Chrome {
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let Some(bar) = &mut self.bar else { return };
         let query = self.input.read(cx).text().to_owned();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let history =
+            self.history
+                .borrow()
+                .search(&self.state.active_space_id, &query, now, HISTORY_ROWS);
         bar.suggestions = suggestions(
             &query,
             bar.mode,
             &self.state,
+            &history,
             &self.theme.color.space_palette,
             self.theme.size.title_max_chars,
             self.theme.size.command_bar_rows,
@@ -779,6 +801,12 @@ impl Chrome {
                 if let Some(tab) = active_tab(&self.state) {
                     let tab_id = tab.id.clone();
                     self.send(Command::CloseTab { tab_id }, cx);
+                }
+            }
+            (true, "d") => {
+                self.close_command_bar(window, cx);
+                if active_tab(&self.state).is_some() {
+                    self.send(Command::ToggleBookmark, cx);
                 }
             }
             (true, "s") => {
@@ -1285,6 +1313,20 @@ impl Chrome {
         let reload = self
             .icon_button("reload", "icons/reload.svg", "Reload", cx)
             .on_click(cx.listener(|this, _, _, cx| this.send(Command::Reload, cx)));
+        // Bookmark indicator: only for web pages; filled while the page is bookmarked.
+        let page_url = active_tab(&self.state)
+            .map(|t| t.url.clone())
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+        let bookmark = page_url.map(|url| {
+            let (icon, label) = if self.state.is_bookmarked(&space.id, &url) {
+                ("icons/star-filled.svg", "Remove bookmark (Ctrl+D)")
+            } else {
+                ("icons/star.svg", "Bookmark this tab (Ctrl+D)")
+            };
+            self.icon_button("bookmark", icon, label, cx)
+                .debug_selector(|| "bookmark".into())
+                .on_click(cx.listener(|this, _, _, cx| this.send(Command::ToggleBookmark, cx)))
+        });
         let shield_icon = if shield.enabled {
             "icons/shield.svg"
         } else {
@@ -1349,6 +1391,7 @@ impl Chrome {
             .child(back)
             .child(forward)
             .child(reload)
+            .children(bookmark)
             .child(div().flex_1())
             .child(shield_button)
             .children(pin_zone);
@@ -1843,14 +1886,26 @@ impl Chrome {
                 SuggestionKind::Open => "icons/globe.svg",
                 SuggestionKind::Search => "icons/search.svg",
                 SuggestionKind::Tab => "icons/forward.svg",
+                SuggestionKind::Bookmark => "icons/star.svg",
+                SuggestionKind::History => "icons/clock.svg",
                 SuggestionKind::Action => "icons/command.svg",
+            };
+            // Tabs, bookmarks and history say what they are, in words (also read out).
+            let kind = matches!(
+                s.kind,
+                SuggestionKind::Tab | SuggestionKind::Bookmark | SuggestionKind::History
+            )
+            .then(|| s.kind.label());
+            let name = match kind {
+                Some(kind) => format!("{kind}: {}", s.label),
+                None => s.label.clone(),
             };
             list = list.child(
                 div()
                     .id(("suggestion", i))
                     .role(Role::ListBoxOption)
                     .aria_selected(selected)
-                    .aria_label(s.label.clone())
+                    .aria_label(name)
                     .h(px(t.size.row_height + 4.0))
                     .px(px(10.))
                     .flex()
@@ -1869,6 +1924,15 @@ impl Chrome {
                             .text_color(look.ink_3),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(s.label.clone()))
+                    .when_some(kind, |d, kind| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(t.font.small))
+                                .text_color(look.ink_3)
+                                .child(kind),
+                        )
+                    })
                     .when(!s.detail.is_empty(), |d| {
                         d.child(
                             div()
