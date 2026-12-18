@@ -46,11 +46,13 @@ The browser has budgets and checks them ([`docs/size.md`](docs/size.md), measure
 |---|---|---|
 | Package, unpacked / `tar.xz` | 349 MB / 113 MB | 360 MB / 120 MB |
 | Memory, 1 tab idle | 470–480 MB | 500 MB |
-| Memory, 20 tabs idle | 874–884 MB, **617–628 MB** once hidden tabs are discarded | 900 MB |
+| Memory, 20 tabs idle | 874–884 MB | 900 MB |
 | Start to first painted page | 0.40–0.47 s warm | 1 s |
 
 A tab hidden for 10 minutes is discarded: its renderer process exits and the tab reloads its
 last committed address when you show it again ([#88](https://github.com/jasuoh/browser/issues/88)).
+In a run without filter lists, 20 tabs dropped from 883–885 MB to 617–628 MB once the 19 hidden
+ones were discarded.
 Chromium itself is about 90 % of the package; everything we wrote is a 24 MB binary.
 
 ## Why another browser
@@ -102,8 +104,8 @@ is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
   you allow it per site; until then no component download at all. In review.
 - **History and bookmarks** per space, stored only on your machine and clearable
   ([#99](https://github.com/jasuoh/browser/issues/99)). In review.
-- **No AI, verified:** Chromium's built-in Gemini component is switched off and the network check
-  sees only local hosts ([#95](https://github.com/jasuoh/browser/issues/95)). In review.
+- **No AI:** Chromium loads its Gemini integration (`glic`) into every profile; switching it off
+  is [#95](https://github.com/jasuoh/browser/issues/95). In review.
 
 ## Run it
 
