@@ -17,7 +17,7 @@ the URLs compiled into `libcef.so`:
 | Host | Cause | Turned off by |
 |---|---|---|
 | `dl.google.com` | component updater CRX payload downloads (update check: `update.googleapis.com/service/update2/json`) | `--disable-component-update` |
-| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/`) | `--disable-component-update`, `browser.enable_spellchecking` |
+| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `browser-app` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
 | `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`components/omnibox/browser/aim_eligibility_service.cc`, likely: the path is compiled into `libcef.so`, the source file was not checked; #49) | `AimServerRequestOnStartupEnabled` |
@@ -82,7 +82,9 @@ the public IP, but breaks calls unless a proxy that supports UDP is configured.
 | `webrtc.ip_handling_policy` | `"default_public_interface_only"` | Profile | Same as the switch, which sets it through the command-line pref store: not user modifiable, so `SetPreference` fails and the read-back confirms the value. | `chrome/common/pref_names.h` |
 | `profile.cookie_controls_mode` | `1` (block third-party) | Profile | Third-party cookies blocked by default. | `components/content_settings/core/common/pref_names.h`, enum in `components/content_settings/core/browser/cookie_settings.h` |
 | `translate.enabled` | `false` | Profile | No translate offers, no translate script or language model downloads. | `components/translate/core/browser/translate_pref_names.h` |
-| `browser.enable_spellchecking` | `false` | Profile | No Hunspell dictionary downloads. | `components/spellcheck/browser/pref_names.h` |
+| `browser.enable_spellchecking` | `false` | Profile | Spellchecking off. Does not stop dictionary downloads on its own (#76): see the next two rows. | `components/spellcheck/browser/pref_names.h` |
+| `spellcheck.dictionaries` | `[]` | Profile | No Hunspell dictionary downloads (`redirector.gvt1.com/edgedl/chrome/dict/`). The spellcheck service is created when a renderer first asks for a dictionary (on demand, e.g. typing in a text field) and then loads every dictionary in this list, downloading the missing ones, whether spellchecking is on or off (`SpellcheckService::LoadDictionaries`, #76). | `components/spellcheck/browser/pref_names.h`, `chrome/browser/spellchecker/spellcheck_service.cc` |
+| `spellcheck.dictionary` | `""` | Profile | Legacy single dictionary, default `"en-US"` (`IDS_SPELLCHECK_DICTIONARY`): the spellcheck service copies it into `spellcheck.dictionaries` when that list is empty, then downloads it (#76). | `components/spellcheck/browser/pref_names.h`, `chrome/browser/spellchecker/spellcheck_factory.cc` |
 | `spellcheck.use_spelling_service` | `false` | Profile | Typed text is never sent to Google's spelling service. | `components/spellcheck/browser/pref_names.h` |
 | `alternate_error_pages.enabled` | `false` | Profile | Error pages do not ask Google for suggestions. | `components/embedder_support/pref_names.h` |
 | `credentials_enable_service` | `false` | Profile | No password manager in M1: no saving, no leak checks or other password requests. | `components/password_manager/core/common/password_manager_pref_names.h` |
@@ -140,8 +142,12 @@ Zero background requests costs security updates that Chromium normally fetches i
 - `--oauth2-client-id` / `--oauth2-client-secret` (`google_apis/gaia/gaia_switches.cc`) set
   OAuth credentials from the command line, bypassing the environment-variable cleanup. `app`
   must filter them out of argv before passing it to CEF.
-- Whether CEF 158 is really silent at idle is checked by the network-log test in `app`, not
-  here. This crate only proves that each entry is present and documented.
+- Whether CEF 158 is really silent is checked by `scripts/check_network.py` (#76), not here.
+  It starts `browser-app` under Xvfb with a fresh profile and a local page, types into a text
+  field, idles (120 s by default) and fails on any connection to a non-local host in the
+  network log. This crate only proves that each entry is present and documented.
+- The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
+  page asks for spellchecking. Idle alone is not enough; the check script types.
 
 ## Sources
 
