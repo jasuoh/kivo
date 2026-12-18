@@ -5,9 +5,13 @@ Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/browser/browser-app
 
-For each tab count (default 1 and 20) the script starts the browser with a fresh, temporary
-profile and that many pages, each from its own local HTTP server on 127.0.0.N (a separate site
-per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
+For each tab count (default 1 and 20) the script starts the browser twice, each time with a
+fresh, temporary profile: "cold" compiles the shield's filter lists into the profile's
+`shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
+later start. `DATA_DIR` is dropped from the environment, so the lists are the ones the binary
+finds by itself (the package's `browser/filters/`); the table says whether any were loaded.
+Each start opens that many pages, each from its own local HTTP server on 127.0.0.N (a separate
+site per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
 load only when shown, so the script then shows every tab once (Ctrl+Tab, needs `xdotool`) and
 returns to the first. It reports:
 
@@ -16,7 +20,7 @@ returns to the first. It reports:
   after the browser has idled for --settle seconds. RSS counts shared pages once per process,
   PSS splits them; PSS is the honest total.
 
-With --discard-after N, every tab count is measured a second time with the browser's discard
+With --discard-after N, every tab count gets a third, warm start with the browser's discard
 threshold set to N seconds (`BROWSER_DISCARD_AFTER_SECS`): after the tabs were shown it waits
 until every hidden tab has been discarded (N seconds plus one check period) and then measures.
 
@@ -28,6 +32,7 @@ import argparse
 import functools
 import http.server
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -89,8 +94,18 @@ def page_painted() -> bool:
 
 
 def measure(
-    binary: str, tabs: int, settle: float, timeout: float, extra: list[str], discard: int | None
+    binary: str,
+    tabs: int,
+    settle: float,
+    timeout: float,
+    extra: list[str],
+    shield: Path,
+    discard: int | None = None,
 ) -> dict:
+    """One start. `shield` holds a cached `shield.dat` (and its stamp) for a warm start, or is
+    empty for a cold one, which leaves the compiled lists there. `discard`: the discard
+    threshold in seconds; the memory is read once every hidden tab is discarded."""
+    warm = any(shield.iterdir())
     with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
         for n in range(1, tabs + 1):
             Path(tmp, f"tab-{n}.html").write_text(PAGE.format(n=n))
@@ -101,17 +116,26 @@ def measure(
             threading.Thread(target=server.serve_forever, daemon=True).start()
             servers.append(server)
             pages.append(f"http://127.0.0.{n + 1}:{server.server_address[1]}/tab-{n}.html")
-        env = dict(os.environ, XDG_DATA_HOME=str(Path(tmp, "data")))
+        data = Path(tmp, "data")
+        for cached in shield.rglob("*"):
+            if cached.is_file():
+                target = data / cached.relative_to(shield)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached, target)
+        env = dict(os.environ, XDG_DATA_HOME=str(data))
+        env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
         if discard is not None:
             env["BROWSER_DISCARD_AFTER_SECS"] = str(discard)
+        log = Path(tmp, "stderr.log")
         start = time.monotonic()
-        browser = subprocess.Popen(
-            [binary, *pages, *extra],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        with log.open("w") as stderr:  # the browser keeps its own copy of the descriptor
+            browser = subprocess.Popen(
+                [binary, *pages, *extra],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                start_new_session=True,
+            )
         try:
             first_paint = None
             while time.monotonic() - start < timeout and browser.poll() is None:
@@ -139,7 +163,21 @@ def measure(
                 browser.wait()
             for server in servers:
                 server.shutdown()
-    return {"tabs": tabs, "first_paint": first_paint, "processes": len(pids), "rss": rss, "pss": pss}
+        lists = "no filter lists" not in log.read_text()
+        if not warm:
+            for cached in data.rglob("shield.dat*"):
+                target = shield / cached.relative_to(data)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached, target)
+    return {
+        "tabs": tabs,
+        "start": "warm" if warm else "cold",
+        "lists": lists,
+        "first_paint": first_paint,
+        "processes": len(pids),
+        "rss": rss,
+        "pss": pss,
+    }
 
 
 def main() -> None:
@@ -156,25 +194,32 @@ def main() -> None:
         "--discard-after",
         type=int,
         metavar="N",
-        help="also measure with hidden tabs discarded after N seconds",
+        help="also measure a warm start with hidden tabs discarded after N seconds",
     )
     opts = parser.parse_args(args)
     if not os.environ.get("DISPLAY"):
         sys.exit("no DISPLAY: run under xvfb-run (see the docstring)")
 
-    runs = [None] if opts.discard_after is None else [None, opts.discard_after]
-    print("| Tabs | Hidden tabs | First paint | Processes | RSS sum | PSS sum |")
-    print("|---|---|---|---|---|---|")
+    runs = [None, None] if opts.discard_after is None else [None, None, opts.discard_after]
+    print(
+        "| Tabs | Start | Filter lists | Hidden tabs | First paint | Processes "
+        "| RSS sum | PSS sum |"
+    )
+    print("|---|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
-        for discard in runs:
-            r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra, discard)
-            paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
-            hidden = "loaded" if discard is None else f"discarded after {discard} s"
-            print(
-                f"| {tabs} | {hidden} | {paint} | {r['processes']} "
-                f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
-                flush=True,
-            )
+        with tempfile.TemporaryDirectory(prefix="browser-shield-") as shield:
+            for discard in runs:  # cold, warm, then warm with discarding
+                r = measure(
+                    opts.binary, tabs, opts.settle, opts.timeout, extra, Path(shield), discard
+                )
+                paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
+                lists = "loaded" if r["lists"] else "none (blocks nothing)"
+                hidden = "loaded" if discard is None else f"discarded after {discard} s"
+                print(
+                    f"| {tabs} | {r['start']} | {lists} | {hidden} | {paint} "
+                    f"| {r['processes']} | {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

@@ -5,30 +5,56 @@ numbers they come from.
 
 ## Budgets
 
-| What | Budget | Measured (2026-12-17) | Checked by |
+All numbers are for the package as shipped, with the five filter lists of `data/README.md`
+(decision [0003](decisions/0003-ship-filter-lists.md)).
+
+| What | Budget | Measured (2026-12-18, with lists) | Checked by |
 |---|---|---|---|
-| Package, unpacked | 360 MB | 342 MB | CI job `package` (`scripts/package.sh`) |
-| Package, compressed (`tar.xz`) | 120 MB | 111 MB | CI job `package` |
-| Memory, 1 tab, idle (PSS sum) | 500 MB | 422–457 MB | `scripts/measure.py`, by hand |
-| Memory, 20 tabs, idle (PSS sum) | 900 MB | 820–852 MB | `scripts/measure.py`, by hand |
-| Memory, 20 tabs, hidden tabs discarded (PSS sum) | — | 617–628 MB (2026-12-18) | `scripts/measure.py --discard-after 5`, by hand |
-| Start to first painted page | 1 s | 0.40–0.47 s | `scripts/measure.py`, by hand |
+| Package, unpacked | 360 MB | 349 MB | CI job `package` (`scripts/package.sh`), with the sample list |
+| Package, compressed (`tar.xz`) | 120 MB | 113 MB | CI job `package`, with the sample list |
+| Memory, 1 tab, idle (PSS sum) | 500 MB | 470–480 MB | `scripts/measure.py`, by hand |
+| Memory, 20 tabs, idle (PSS sum) | 900 MB | 874–884 MB | `scripts/measure.py`, by hand |
+| Start to first painted page, warm (`shield.dat` cached) | 1 s | 0.40–0.47 s | `scripts/measure.py`, by hand |
+| Start to first painted page, cold (fresh profile, lists compiled) | 1 s | 0.48–0.58 s, outliers 1.12–1.25 s | `scripts/measure.py`, by hand |
+
+The cold start is the very first start of a profile only; every later start is warm. Its
+outliers (2 of 8 cold starts over the 1 s budget, each the first start after a pause) are
+reported, the budget is not raised. The same package without lists, measured the same day:
+454–455 MB (1 tab) and 851–856 MB (20 tabs) idle, so the compiled lists cost about 15–30 MB PSS;
+without lists the package is 342 MB / 111 MB.
 
 Memory and startup run under Xvfb with local pages only and are not checked in CI yet. The memory
 budgets hold today's numbers. Tabs hidden for longer than `BROWSER_DISCARD_AFTER_SECS` (default
-600 s) are discarded (#88): their renderer process exits until the tab is shown again.
+600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
+"Discarded tabs" below).
 
 ## The package
 
 `scripts/package.sh` turns a release build into `target/package/browser/` and
 `target/package/browser-linux-x86_64.tar.xz`, and fails when either is over its budget
-(`MAX_UNPACKED_MB`, `MAX_COMPRESSED_MB`):
+(`MAX_UNPACKED_MB`, `MAX_COMPRESSED_MB`) or when it finds no filter lists:
 
 ```bash
 export CEF_PATH=$HOME/.cache/cef
+python3 scripts/fetch_filters.py   # once: the lists, into $DATA_DIR/filters
 cargo build --release -p browser-app
 scripts/package.sh
 ```
+
+The filter lists come from `FILTERS_DIR` (default `$DATA_DIR/filters`, else `data/raw/filters`);
+the script itself downloads nothing. They go to `browser/filters/` with the GPLv3 text
+(`COPYING`) and a `CREDITS` file naming each list's source, licence and dates (fetched, upstream,
+and the modification of the uBlock Origin lists). A list without a credits entry in the script
+fails the package. `browser/filters/` is the first directory the app searches and only the first
+directory with lists is used (`app/src/filters.rs`), so a package ignores lists in
+`$DATA_DIR/filters` or the profile's `filters/` until #82 changes the order. The lists add
+6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
+in the background.
+
+CI never calls external services, so the CI job `package` packages the committed sample list
+(`FILTERS_DIR=data/sample/filters`, 1 KB): it checks the copy and credits step, and its sizes
+(343 MB / 111 MB) are 6.4 MB unpacked and 1.6 MB compressed below a real package. Keep that
+headroom in mind when the CI numbers approach the budget.
 
 What makes it small:
 
@@ -39,7 +65,7 @@ What makes it small:
 - Our binary from the release profile in `Cargo.toml` (LTO, one codegen unit, stripped): 24 MB.
 
 What is left, unpacked: `libcef.so` 272 MB, `resources.pak` 26 MB, our binary 24 MB,
-`icudtl.dat` 11 MB, `CREDITS.html` 5 MB, everything else 6 MB. Chromium itself is about 90 % of
+`icudtl.dat` 11 MB, filter lists 6 MB, `CREDITS.html` 5 MB, everything else 6 MB. Chromium itself is about 90 % of
 the package; the only way to go much smaller is a smaller engine build.
 
 ## Memory and startup
@@ -49,16 +75,23 @@ xvfb-run -a -s "-screen 0 1280x800x24" \
   python3 scripts/measure.py target/package/browser/browser-app -- --no-sandbox
 ```
 
-(`--no-sandbox` only when running as root in a container.) For 1 and 20 tabs it starts the browser
-with a fresh profile and local pages, each tab its own site on `127.0.0.N`, shows every tab once
+(`--no-sandbox` only when running as root in a container.) The script drops `DATA_DIR`, so the
+browser uses only the lists next to the binary, and its table says whether lists were loaded
+("none (blocks nothing)" means the numbers are not for the shipped browser). For 1 and 20 tabs
+it starts the browser twice: cold, with a fresh profile that first compiles the lists into
+`shield.dat`, and warm, with a fresh profile that only gets that `shield.dat`. Each start opens
+local pages, each tab its own site on `127.0.0.N`, shows every tab once
 (tabs from the command line load only when shown), lets it idle for 10 s and sums memory over all
 browser processes. PSS splits shared pages between processes and is the number to compare; RSS
 counts them once per process (1 tab: about 1 GB, 20 tabs: about 3.3 GB). First paint is the time
 until the page's colour shows on the X screen. Needs Pillow and `xdotool`.
 
-`--discard-after N` measures every tab count a second time with the discard threshold at N
-seconds and waits until every hidden tab is discarded. Run on 2026-12-18 (release build, no
-filter lists in the profile, the same kind of machine as below, three runs):
+### Discarded tabs
+
+`--discard-after N` adds a third, warm start per tab count with the discard threshold at N
+seconds and reads the memory once every hidden tab is discarded. Run on 2026-12-18 before the
+lists shipped (#87): release build, no filter lists, the same kind of machine as below, three
+runs; "loaded" and "discarded" come from the same runs:
 
 | Tabs | Hidden tabs | Processes | PSS sum |
 |---|---|---|---|
@@ -69,8 +102,8 @@ filter lists in the profile, the same kind of machine as below, three runs):
 
 With 20 tabs, discarding the 19 hidden ones ends their renderer processes and saves about
 260 MB PSS (30 %); what is left is the browser, GPU and utility processes and the one visible
-tab. First paint was 0.45–1.23 s in these runs: the machine was busier than on 2026-12-17.
+tab. These runs were on a busier machine than the budget rows (first paint 0.45–1.23 s).
 
 Numbers above: Linux x86_64, 4 cores (Xeon 2.1 GHz), 16 GB, Xvfb (software rendering), warm
-disk cache, three runs. With 20 tabs there are 28 processes: one renderer per site plus browser,
+disk cache, three runs (1 tab cold and warm: five). With 20 tabs there are 28 processes: one renderer per site plus browser,
 GPU, zygotes and utilities.
