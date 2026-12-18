@@ -16,8 +16,9 @@ use gpui::{
 
 use crate::session::Session;
 use crate::tabs::{
-    Keep, apply_tab_event, dialog_request, discard_threshold, discarded_tabs, fullscreen_on_screen,
-    page_may_close, retain_open_tabs, revived_tab, should_discard, tabs_to_open, visible_tabs,
+    Keep, apply_tab_event, close_page_opened_tab, dialog_request, discard_threshold,
+    discarded_tabs, fullscreen_on_screen, page_may_close, reopen_url, retain_open_tabs,
+    revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -46,7 +47,10 @@ pub struct Browser {
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
-    opened_by_page: HashSet<String>,
+    /// Values: the tab whose page opened it, shown again when it closes itself.
+    opened_by_page: HashMap<String, String>,
+    /// The last URL each tab's page committed in this run: a discarded tab reopens there.
+    committed: HashMap<String, String>,
     /// Tabs whose browser died without the app closing it: no new webview until a user action
     /// ([`revived_tab`]).
     dead: HashSet<String>,
@@ -117,7 +121,8 @@ impl Browser {
             hidden_since: HashMap::new(),
             discard_after: discard_threshold(std::env::var_os("BROWSER_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
-            opened_by_page: HashSet::new(),
+            opened_by_page: HashMap::new(),
+            committed: HashMap::new(),
             dead: HashSet::new(),
             fullscreen: HashSet::new(),
             fullscreen_shown: Vec::new(),
@@ -301,7 +306,8 @@ impl Browser {
                             }
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));
                             self.adopt(&new_id, view, window, cx);
-                            self.opened_by_page.insert(new_id.clone());
+                            self.opened_by_page
+                                .insert(new_id.clone(), tab_id.to_owned());
                             self.focus_tab(&new_id, window, cx);
                         }
                         None => {
@@ -316,7 +322,7 @@ impl Browser {
                     let url = url.clone();
                     self.open_page(&new_id, &url, window, cx);
                     self.with_page(&new_id, cx, |p| p.set_opened_by_page());
-                    self.opened_by_page.insert(new_id);
+                    self.opened_by_page.insert(new_id, tab_id.to_owned());
                 }
             }
             Event::BlockedCount(count) => {
@@ -380,19 +386,24 @@ impl Browser {
                     self.sync(window, cx);
                     return;
                 }
-                self.on_command(
-                    Command::CloseTab {
-                        tab_id: tab_id.to_owned(),
-                    },
-                    window,
-                    cx,
-                );
-                return;
+                // Its opener is shown again, not the neighbour (which may be discarded).
+                let opener = self.opened_by_page.get(tab_id).cloned();
+                if let Ok(Effect::Closed { tab_ids }) =
+                    close_page_opened_tab(&mut self.state, tab_id, opener.as_deref())
+                {
+                    for id in tab_ids {
+                        self.pages.remove(&id);
+                        self.forget(&id, cx);
+                    }
+                }
             }
             Event::Tooltip(_) | Event::StatusMessage(_) => return,
             event => {
                 if !apply_tab_event(&mut self.state, tab_id, event) {
                     return;
+                }
+                if let (Event::AddressChanged(_), Some(tab)) = (event, self.state.tab_mut(tab_id)) {
+                    self.committed.insert(tab_id.to_owned(), tab.url.clone());
                 }
             }
         }
@@ -416,7 +427,6 @@ impl Browser {
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
         self.dead.remove(tab_id);
-        self.hidden_since.remove(tab_id);
     }
 
     /// Gives keyboard focus to the tab's webview (after it was opened or loaded), or to its
@@ -441,9 +451,10 @@ impl Browser {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A dialog whose tab is gone is cancelled (dropping it answers Cancel / Stay).
         retain_open_tabs(&mut self.dialogs, &self.state);
+        retain_open_tabs(&mut self.committed, &self.state);
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
-            if let Some(url) = self.state.tab_mut(&id).map(|t| t.url.clone()) {
+            if let Some(url) = reopen_url(&self.state, &self.committed, &id) {
                 self.open_page(&id, &url, window, cx);
             }
         }
@@ -452,12 +463,12 @@ impl Browser {
             page.view.read(cx).page().set_hidden(!visible.contains(id));
         }
         // The discard clock of each hidden page starts when it is hidden.
-        let now = Instant::now();
-        self.hidden_since
-            .retain(|id, _| self.pages.contains_key(id) && !visible.contains(id));
-        for id in self.pages.keys().filter(|id| !visible.contains(*id)) {
-            self.hidden_since.entry(id.clone()).or_insert(now);
-        }
+        track_hidden(
+            &mut self.hidden_since,
+            self.pages.keys(),
+            &visible,
+            Instant::now(),
+        );
         // A hidden page never keeps keyboard focus.
         let hidden_focused = self
             .pages

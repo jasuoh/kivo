@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
-use browser_model::{Command, Effect, State, loadable_url, origin};
+use browser_model::{Command, Effect, ModelError, State, loadable_url, origin};
 use browser_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
@@ -112,9 +112,14 @@ pub fn favicon_data_url(png: &[u8]) -> String {
 }
 
 /// Whether a page's own close (`window.close()`) closes `tab_id`: only a tab that still exists
-/// and that a page opened (`opened_by_page`); typed and restored tabs stay open.
-pub fn page_may_close(state: &State, opened_by_page: &HashSet<String>, tab_id: &str) -> bool {
-    opened_by_page.contains(tab_id)
+/// and that a page opened (`opened_by_page`: tab → the tab whose page opened it); typed and
+/// restored tabs stay open.
+pub fn page_may_close(
+    state: &State,
+    opened_by_page: &HashMap<String, String>,
+    tab_id: &str,
+) -> bool {
+    opened_by_page.contains_key(tab_id)
         && state
             .spaces
             .iter()
@@ -216,6 +221,69 @@ pub fn should_discard(hidden_for: Option<Duration>, threshold: Duration, keep: K
     !threshold.is_zero()
         && hidden_for.is_some_and(|hidden| hidden >= threshold)
         && !(audio || fullscreen || dialog || typed)
+}
+
+/// Closes a tab whose page closed itself (`window.close()`, see [`page_may_close`]). If it
+/// was its space's active tab and its `opener` is still in the same space, the opener is
+/// shown again instead of the neighbour that closing would show: a page's own close never
+/// picks another tab (which may be discarded) to show. Otherwise it closes as after Ctrl+W.
+pub fn close_page_opened_tab(
+    state: &mut State,
+    tab_id: &str,
+    opener: Option<&str>,
+) -> Result<Effect, ModelError> {
+    let space_of = |state: &State, id: &str| {
+        state
+            .spaces
+            .iter()
+            .position(|s| s.pinned.iter().chain(&s.tabs).any(|t| t.id == id))
+    };
+    let space = space_of(state, tab_id);
+    let was_active =
+        space.is_some_and(|si| state.spaces[si].active_tab_id.as_deref() == Some(tab_id));
+    let effect = state.apply(Command::CloseTab {
+        tab_id: tab_id.to_owned(),
+    })?;
+    if let (true, Some(si), Some(opener)) = (was_active, space, opener)
+        && space_of(state, opener) == Some(si)
+    {
+        state.spaces[si].active_tab_id = Some(opener.to_owned());
+    }
+    Ok(effect)
+}
+
+/// The URL a tab without a page opens at when it is shown: the last URL its page committed in
+/// this run (`committed`), not `tab.url`, which a typed navigation sets before it commits (a
+/// download, a 204 or "Stay" on "Leave site?" never commits). Restored tabs have no committed
+/// URL yet and open at their saved one.
+pub fn reopen_url(
+    state: &State,
+    committed: &HashMap<String, String>,
+    tab_id: &str,
+) -> Option<String> {
+    let tab = state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs))
+        .find(|t| t.id == tab_id)?;
+    Some(committed.get(tab_id).unwrap_or(&tab.url).clone())
+}
+
+/// Keeps `hidden_since` to the pages that are hidden now: a page that is hidden and has no entry
+/// starts its clock at `now`, a visible page or a page that is gone (closed, discarded) loses its
+/// entry, so a page shown and hidden again starts over.
+pub fn track_hidden<'a>(
+    hidden_since: &mut HashMap<String, Instant>,
+    pages: impl IntoIterator<Item = &'a String>,
+    visible: &[String],
+    now: Instant,
+) {
+    let mut kept = HashMap::new();
+    for id in pages.into_iter().filter(|id| !visible.contains(id)) {
+        let since = hidden_since.get(id).copied().unwrap_or(now);
+        kept.insert(id.clone(), since);
+    }
+    *hidden_since = kept;
 }
 
 /// The tabs the chrome shows as discarded: no page (discarded, or restored and not shown yet)
@@ -446,7 +514,7 @@ mod tests {
         let opened = state
             .open_page_tab(&typed, "https://b.example/", false)
             .unwrap();
-        let by_page = HashSet::from([opened.clone()]);
+        let by_page = HashMap::from([(opened.clone(), typed.clone())]);
         assert!(
             !page_may_close(&state, &by_page, &typed),
             "typed tab survives"
@@ -457,7 +525,7 @@ mod tests {
         );
         // A restored tab: same id, but no page opened it in this run.
         let restored_state = restored(state.clone());
-        assert!(!page_may_close(&restored_state, &HashSet::new(), &opened));
+        assert!(!page_may_close(&restored_state, &HashMap::new(), &opened));
         // A tab that is already gone.
         state
             .apply(Command::CloseTab {
@@ -679,6 +747,83 @@ mod tests {
             .unwrap();
         assert_eq!(to_open(&state), std::slice::from_ref(&a));
         assert_eq!(state.tab_mut(&a).unwrap().url, "https://a.example/next");
+    }
+
+    #[test]
+    fn a_page_that_closes_itself_shows_its_opener_not_a_discarded_neighbour() {
+        let (mut state, ids) = with_tabs(&["a.example", "c.example"]);
+        let (a, c) = (ids[0].clone(), ids[1].clone());
+        // A's page opens P (placed right after A, before C) and P becomes active.
+        let p = state.open_page_tab(&a, "https://p.example/", true).unwrap();
+        let effect = close_page_opened_tab(&mut state, &p, Some(&a)).unwrap();
+        assert_eq!(effect, Effect::Closed { tab_ids: vec![p] });
+        assert_eq!(
+            visible_tabs(&state),
+            std::slice::from_ref(&a),
+            "the opener, not C"
+        );
+
+        // Opener gone: closes as after Ctrl+W (the neighbour is shown).
+        let p = state.open_page_tab(&a, "https://p.example/", true).unwrap();
+        state
+            .apply(Command::CloseTab { tab_id: a.clone() })
+            .unwrap();
+        state
+            .apply(Command::ActivateTab { tab_id: p.clone() })
+            .unwrap();
+        close_page_opened_tab(&mut state, &p, Some(&a)).unwrap();
+        assert_eq!(visible_tabs(&state), std::slice::from_ref(&c));
+
+        // Not the active tab: nothing else changes.
+        let p = state
+            .open_page_tab(&c, "https://p.example/", false)
+            .unwrap();
+        close_page_opened_tab(&mut state, &p, Some(&c)).unwrap();
+        assert_eq!(visible_tabs(&state), [c]);
+    }
+
+    #[test]
+    fn a_discarded_tab_reopens_at_its_last_committed_url() {
+        let (mut state, ids) = with_tabs(&["a.example"]);
+        let a = ids[0].clone();
+        let mut committed = HashMap::new();
+        // Restored or new: no commit yet, the saved URL.
+        assert_eq!(
+            reopen_url(&state, &committed, &a).as_deref(),
+            Some("https://a.example/")
+        );
+        committed.insert(a.clone(), "https://a.example/page".to_owned());
+        // A typed navigation that never commits (download, 204, "Stay"): tab.url is the target...
+        state
+            .apply(Command::Navigate {
+                input: "b.example".into(),
+            })
+            .unwrap();
+        assert_eq!(state.tab_mut(&a).unwrap().url, "https://b.example/");
+        // ...but the page is still a.example/page, and that is what reopens.
+        assert_eq!(
+            reopen_url(&state, &committed, &a).as_deref(),
+            Some("https://a.example/page")
+        );
+        assert_eq!(reopen_url(&state, &committed, "gone"), None);
+    }
+
+    #[test]
+    fn the_hidden_clock_starts_when_a_page_is_hidden_and_restarts_after_it_was_shown() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(5);
+        let t2 = t0 + Duration::from_secs(9);
+        let mut since = HashMap::new();
+        let pages = ids(&["a", "b", "c"]);
+        track_hidden(&mut since, &pages, &ids(&["a"]), t0);
+        assert_eq!(since, HashMap::from([("b".into(), t0), ("c".into(), t0)]));
+        // Still hidden later: the clock keeps its start. a is hidden now, b is shown.
+        track_hidden(&mut since, &pages, &ids(&["b"]), t1);
+        assert_eq!(since, HashMap::from([("a".into(), t1), ("c".into(), t0)]));
+        // b hidden again restarts; c closed or discarded (no page) loses its entry.
+        track_hidden(&mut since, &ids(&["a", "b"]), &ids(&[]), t2);
+        assert_eq!(since, HashMap::from([("a".into(), t1), ("b".into(), t2)]));
     }
 
     #[test]
