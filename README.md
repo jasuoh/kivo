@@ -104,8 +104,9 @@ is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
   you allow it per site; until then no component download at all. In review.
 - **History and bookmarks** per space, stored only on your machine and clearable
   ([#99](https://github.com/jasuoh/browser/issues/99)). In review.
-- **No AI:** Chromium loads its Gemini integration (`glic`) into every profile; switching it off
-  is [#95](https://github.com/jasuoh/browser/issues/95). In review.
+- **No AI:** Chromium's Gemini integration (`glic`), which it loads into every profile, is
+  switched off ([#95](https://github.com/jasuoh/browser/issues/95)), and switches that load
+  extensions or apps from the command line are stripped ([#92](https://github.com/jasuoh/browser/issues/92)).
 
 ## Run it
 
