@@ -12,7 +12,7 @@ mod text_input;
 pub mod theme;
 
 pub use assets::Assets;
-pub use chrome::{Chrome, ExitFullscreen};
+pub use chrome::{Chrome, ExitFullscreen, ProtectedContentReply};
 pub use dialog::{DialogKind, DialogReply, DialogRequest};
 pub use palette::BarMode;
 pub use theme::Theme;

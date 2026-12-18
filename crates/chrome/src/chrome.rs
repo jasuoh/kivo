@@ -58,6 +58,10 @@ pub struct Chrome {
     /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
     /// still on `about:blank` ([`Chrome::set_opener`]).
     openers: HashMap<String, String>,
+    /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
+    protected_prompts: HashMap<String, String>,
+    protected_allow: FocusHandle,
+    protected_not_now: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -161,6 +165,16 @@ impl EventEmitter<ExitFullscreen> for Chrome {}
 /// The user answered a page's JavaScript dialog ([`Chrome::show_dialog`]).
 impl EventEmitter<DialogReply> for Chrome {}
 
+/// The user answered "Play protected content on <origin>?" for `tab_id`
+/// ([`Chrome::set_protected_content_prompts`]): `allow` is Allow, otherwise Not now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProtectedContentReply {
+    pub tab_id: String,
+    pub allow: bool,
+}
+
+impl EventEmitter<ProtectedContentReply> for Chrome {}
+
 impl Focusable for Chrome {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -233,6 +247,9 @@ impl Chrome {
             focus_dialog: None,
             favicons,
             openers: HashMap::new(),
+            protected_prompts: HashMap::new(),
+            protected_allow: cx.focus_handle().tab_stop(true),
+            protected_not_now: cx.focus_handle().tab_stop(true),
             _subscriptions: vec![subscription, interceptor],
         }
     }
@@ -448,6 +465,30 @@ impl Chrome {
         }
         cx.notify();
         None
+    }
+
+    /// The open "Play protected content on <origin>?" prompts: tab id to the origin shown (#89).
+    /// The active tab's prompt is drawn at the top of the content card; it does not block the
+    /// page. Answered with a [`ProtectedContentReply`].
+    pub fn set_protected_content_prompts(
+        &mut self,
+        prompts: HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.protected_prompts != prompts {
+            self.protected_prompts = prompts;
+            cx.notify();
+        }
+    }
+
+    fn answer_protected_content(&mut self, tab_id: &str, allow: bool, cx: &mut Context<Self>) {
+        if self.protected_prompts.remove(tab_id).is_some() {
+            cx.emit(ProtectedContentReply {
+                tab_id: tab_id.to_owned(),
+                allow,
+            });
+            cx.notify();
+        }
     }
 
     /// The page dropped its dialog (it navigated, or CEF reset it): hide it without an answer.
@@ -1669,6 +1710,7 @@ impl Chrome {
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let tab = active_tab(&self.state);
+        let protected_prompt = tab.and_then(|tab| self.protected_content_prompt(&tab.id, cx));
         // In split view each slot draws its own tab's dialog.
         let dialog = match (&split, tab) {
             (None, Some(tab)) => self.dialog_overlay(&tab.id, cx),
@@ -1725,6 +1767,7 @@ impl Chrome {
                     )
                     .child(body)
                     .when_some(dialog, |d, dialog| d.child(dialog))
+                    .when_some(protected_prompt, |d, prompt| d.child(prompt))
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
                     })
@@ -1733,6 +1776,140 @@ impl Chrome {
                     })
                     .when(self.bar.is_some(), |d| d.child(self.command_bar(cx))),
             )
+    }
+
+    /// "Play protected content on <origin>?" with Allow / Not now, at the top of the card
+    /// (#89). Not modal: the page stays usable; the origin is the tab's page, never page text.
+    fn protected_content_prompt(
+        &self,
+        tab_id: &str,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let origin = self.protected_prompts.get(tab_id)?.clone();
+        let t = &self.theme;
+        let look = self.look();
+        let title = format!("Play protected content on {origin}?");
+        let button =
+            |key: &'static str, label: &'static str, handle: &FocusHandle, allow: bool| {
+                let id = tab_id.to_owned();
+                div()
+                    .id(key)
+                    .debug_selector(move || key.into())
+                    .track_focus(handle)
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .h(px(t.size.row_height))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(t.radius.small))
+                    .text_size(px(t.font.row))
+                    .text_color(if allow { look.ink } else { look.ink_2 })
+                    .bg(if allow {
+                        look.active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .hover(move |s| s.bg(look.hover).text_color(look.ink))
+                    .active(move |s| s.bg(look.active))
+                    .border(px(look.ring_width))
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |s| s.border_color(look.ring))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_protected_content(&id, allow, cx)
+                    }))
+                    .child(label)
+            };
+        let id = tab_id.to_owned();
+        let (allow, not_now) = (self.protected_allow.clone(), self.protected_not_now.clone());
+        let panel = div()
+            .id("protected-content")
+            .debug_selector(|| "protected-content".into())
+            .occlude()
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .w(px(t.size.command_bar_width * 0.75))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(16.))
+            .rounded(px(t.radius.overlay))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(look.line)
+            .shadow(vec![BoxShadow {
+                color: t.color.shadow.into(),
+                offset: point(px(0.), px(12.)),
+                blur_radius: px(32.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            // Enter or Space activates the focused button; Escape is Not now.
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                match e.keystroke.key.as_str() {
+                    "escape" => this.answer_protected_content(&id, false, cx),
+                    "enter" | "space" if allow.is_focused(window) => {
+                        this.answer_protected_content(&id, true, cx)
+                    }
+                    "enter" | "space" if not_now.is_focused(window) => {
+                        this.answer_protected_content(&id, false, cx)
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(
+                div()
+                    .debug_selector(|| "protected-content-title".into())
+                    .text_size(px(t.font.input))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.ink)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(t.font.row))
+                    .text_color(look.ink_2)
+                    .child(
+                        "The page wants DRM-protected video or audio. Allow turns on Chromium\u{2019}s \
+                         component updater: it downloads Google\u{2019}s Widevine module and keeps \
+                         it and other built-in components (such as certificate revocation lists) \
+                         up to date from Google\u{2019}s servers. It works after a restart; turn it \
+                         off again in the command bar.",
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button(
+                        "protected-content-not-now",
+                        "Not now",
+                        &self.protected_not_now,
+                        false,
+                    ))
+                    .child(button(
+                        "protected-content-allow",
+                        "Allow",
+                        &self.protected_allow,
+                        true,
+                    )),
+            );
+        Some(
+            div()
+                .absolute()
+                .top(px(16.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .px(px(16.))
+                .child(panel)
+                .into_any_element(),
+        )
     }
 
     fn fullscreen_notice_view(&self) -> impl IntoElement {
