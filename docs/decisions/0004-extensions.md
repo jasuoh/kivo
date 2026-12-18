@@ -57,8 +57,8 @@ below forbid this:
 
 What this means for the two target extensions:
 
-- **React DevTools:** usable today from the command line. Content scripts and DevTools panels
-  are the parts it needs. Its toolbar popup (the "this page uses React" icon) has nowhere to appear.
+- **React DevTools:** usable today from the command line (until #92; the switch is now
+  stripped). Content scripts and DevTools panels are the parts it needs. Its toolbar popup (the "this page uses React" icon) has nowhere to appear.
 - **Bitwarden:** the vault UI renders and the service worker runs. Bitwarden, like most
   password managers, finds "the current tab" with `tabs.query({active: true})`, and that returns
   nothing for our tabs. So fill-from-popup and the keyboard shortcut cannot work. Inline autofill

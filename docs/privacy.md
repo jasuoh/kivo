@@ -6,6 +6,7 @@ missing from this page.
 
 Every switch, feature and pref below was checked against the Chromium source at tag
 `158.0.8127.108` (the Chromium of CEF 158.0.7), commit `5ff9b21a37fbc784561076fb23670ae4694bb605`.
+Rows that say otherwise were checked elsewhere.
 Column "Defined in" names the file. Nothing here is unverified, but see "Limits" below:
 a name existing in the source does not prove the request is gone; the idle network-log test does.
 
@@ -21,7 +22,6 @@ the URLs compiled into `libcef.so`:
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
 | `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`components/omnibox/browser/aim_eligibility_service.cc`, likely: the path is compiled into `libcef.so`, the source file was not checked; #49) | `AimServerRequestOnStartupEnabled` |
-| `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
 | `clients2.google.com` | network time query `/time/1/current` at startup (`network_time_tracker.cc`; #49) | `NetworkTimeServiceQuerying` |
 
 ## Switches
@@ -77,6 +77,7 @@ where extension code comes from: `--load-extension`, `--disable-extensions-excep
 | `OptimizationGuideModelExecution` | Server- and on-device AI model execution (no AI, ever). | `components/optimization_guide/core/optimization_guide_features.cc` |
 | `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
 | `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
+| `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
 
 **Component extensions (#95).** A fresh CEF 158 profile lists two component extensions
 (location 5) in `Default/Preferences` → `extensions.settings`, also without `--load-extension`:
@@ -181,8 +182,8 @@ per-process network log (`--log-net-log`), never through the proxy log alone.
 | `clients2.google.com` and `addons.mozilla.org` during the #88 measurement (`scripts/measure.py`, 20 tabs) | `scripts/measure.py --tabs 20 --settle 60` (cold and warm start) with a network log per start: only loopback hosts | not ours (`addons.mozilla.org` is nothing Chromium contacts) |
 | | `scripts/check_network.py --idle 150` (typing, then idle): `OK: only loopback hosts in the network log` | |
 
-The measurements used a debug build; the packaged release build runs the same CEF with the
-same switches.
+The measurements used a debug build. The release build uses the same CEF and the same
+`apply_switches`; it was not measured separately.
 
 ## Sources
 
