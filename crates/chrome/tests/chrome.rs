@@ -1132,6 +1132,44 @@ async fn the_protected_content_prompt_ignores_clicks_until_it_settled(cx: &mut T
 }
 
 #[gpui::test]
+async fn an_ignored_early_click_leaves_no_focus_for_a_later_key(cx: &mut TestAppContext) {
+    for key in ["space", "enter"] {
+        let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+        let id = tab_ids(&h)[0].clone();
+        // Focus events need an active window (test windows start inactive).
+        h.cx.update(|window, _| window.activate_window());
+        let replies = protected_prompt(&mut h, &id, "https://a.example");
+        // GPUI focuses a button on mouse down: the ignored click must not leave Allow focused,
+        // or a later Space (video play/pause) or Enter would answer it.
+        click(&mut h, "protected-content-allow".into());
+        wait_out_the_input_delay(&mut h);
+        h.cx.simulate_keystrokes(key);
+        assert_eq!(*replies.borrow(), [], "{key}");
+        assert!(h.cx.debug_bounds("protected-content").is_some(), "{key}");
+        // Focus that comes back to Allow after the prompt settled counts.
+        h.cx.simulate_keystrokes("tab shift-tab");
+        h.cx.simulate_keystrokes(key);
+        assert_eq!(*replies.borrow(), [reply(&id, true)], "{key}");
+    }
+}
+
+#[gpui::test]
+async fn the_input_delay_restarts_when_the_window_is_activated_again(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = protected_prompt(&mut h, &id, "https://a.example");
+    wait_out_the_input_delay(&mut h);
+    h.cx.deactivate_window();
+    h.cx.update(|window, _| window.activate_window());
+    h.cx.run_until_parked();
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*replies.borrow(), []);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*replies.borrow(), [reply(&id, true)]);
+}
+
+#[gpui::test]
 async fn not_now_and_escape_answer_no(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let id = tab_ids(&h)[0].clone();

@@ -67,6 +67,10 @@ pub struct Chrome {
     /// The prompt on screen (tab id, origin) and since when it is there unmoved: its buttons
     /// ignore input for [`PROMPT_INPUT_DELAY`] (clickjacking).
     protected_shown: Option<(String, String, Instant)>,
+    /// When one of the prompt's buttons last took keyboard focus. Enter/Space count only if
+    /// that happened after the prompt settled: GPUI focuses a button on mouse down, so an
+    /// ignored early click would otherwise leave Allow focused for a later Space or Enter.
+    protected_focused: Option<Instant>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,6 +88,15 @@ struct DialogUi {
 /// click, Enter or Space: the page chooses when the prompt appears, so it could time it under
 /// a click the user aimed at the page (as Chromium's `InputEventActivationProtector`).
 pub const PROMPT_INPUT_DELAY: Duration = Duration::from_millis(750);
+
+/// How an answer to the protected content prompt came in ([`PROMPT_INPUT_DELAY`]).
+#[derive(Clone, Copy)]
+enum Activation {
+    Click,
+    /// Enter or Space on a focused button.
+    Key,
+    Escape,
+}
 
 /// Gap between the two pages in split view; the app divides `ContentBounds` the same way
 /// (`docs/contracts/bridge.md`, `ContentBounds`).
@@ -222,6 +235,22 @@ impl Chrome {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let protected_allow = cx.focus_handle().tab_stop(true);
+        let protected_not_now = cx.focus_handle().tab_stop(true);
+        let focused = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+            this.protected_focused = Some(Instant::now());
+        };
+        let allow_focused = cx.on_focus(&protected_allow, window, focused);
+        let not_now_focused = cx.on_focus(&protected_not_now, window, focused);
+        // Like Chromium's input protection: the prompt's input delay starts again whenever the
+        // window comes back, so a page cannot time a click to a window switch.
+        let activation = cx.observe_window_activation(window, |this, window, _| {
+            if window.is_window_active()
+                && let Some((_, _, since)) = &mut this.protected_shown
+            {
+                *since = Instant::now();
+            }
+        });
         let ground = theme.ground(&active_space(&state).color);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
@@ -259,10 +288,17 @@ impl Chrome {
             favicons,
             openers: HashMap::new(),
             protected_prompts: HashMap::new(),
-            protected_allow: cx.focus_handle().tab_stop(true),
-            protected_not_now: cx.focus_handle().tab_stop(true),
+            protected_allow,
+            protected_not_now,
             protected_shown: None,
-            _subscriptions: vec![subscription, interceptor],
+            protected_focused: None,
+            _subscriptions: vec![
+                subscription,
+                interceptor,
+                allow_focused,
+                not_now_focused,
+                activation,
+            ],
         }
     }
 
@@ -502,20 +538,30 @@ impl Chrome {
         }
     }
 
-    /// Answers the tab's prompt. A button (`from_button`: click, Enter, Space) counts only once
-    /// the prompt was on screen, unmoved, for [`PROMPT_INPUT_DELAY`]; Escape counts at once.
+    /// Answers the tab's prompt. A button counts only once the prompt was on screen, unmoved,
+    /// for [`PROMPT_INPUT_DELAY`]; for Enter/Space (`Activation::Key`) the button must also have
+    /// taken focus after that. Escape (`Activation::Escape`) counts at once.
     fn answer_protected_content(
         &mut self,
         tab_id: &str,
         allow: bool,
-        from_button: bool,
+        activation: Activation,
         cx: &mut Context<Self>,
     ) {
-        let settled = self
+        let settled_at = self
             .protected_shown
             .as_ref()
-            .is_some_and(|(tab, _, since)| tab == tab_id && since.elapsed() >= PROMPT_INPUT_DELAY);
-        if from_button && !settled {
+            .filter(|(tab, _, _)| tab == tab_id)
+            .map(|(_, _, since)| *since + PROMPT_INPUT_DELAY)
+            .filter(|at| *at <= Instant::now());
+        let counts = match activation {
+            Activation::Escape => true,
+            Activation::Click => settled_at.is_some(),
+            Activation::Key => settled_at
+                .zip(self.protected_focused)
+                .is_some_and(|(settled, focused)| focused >= settled),
+        };
+        if !counts {
             return;
         }
         if self.protected_prompts.remove(tab_id).is_some() {
@@ -1880,7 +1926,7 @@ impl Chrome {
                 .border_color(gpui::transparent_black())
                 .focus_visible(move |s| s.border_color(look.ring))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.answer_protected_content(&id, allow, true, cx)
+                    this.answer_protected_content(&id, allow, Activation::Click, cx)
                 }))
                 .child(label)
         };
@@ -1912,12 +1958,12 @@ impl Chrome {
             // Enter or Space activates the focused button; Escape is Not now.
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 match e.keystroke.key.as_str() {
-                    "escape" => this.answer_protected_content(&id, false, false, cx),
+                    "escape" => this.answer_protected_content(&id, false, Activation::Escape, cx),
                     "enter" | "space" if allow.is_focused(window) => {
-                        this.answer_protected_content(&id, true, true, cx)
+                        this.answer_protected_content(&id, true, Activation::Key, cx)
                     }
                     "enter" | "space" if not_now.is_focused(window) => {
-                        this.answer_protected_content(&id, false, true, cx)
+                        this.answer_protected_content(&id, false, Activation::Key, cx)
                     }
                     _ => return,
                 }
