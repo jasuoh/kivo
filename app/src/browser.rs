@@ -6,8 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use browser_chrome::{Chrome, DialogReply, ExitFullscreen, Theme};
-use browser_model::{Command, Effect, State};
+use browser_chrome::{Chrome, DialogReply, ExitFullscreen, ProtectedContentReply, Theme};
+use browser_model::{Command, Effect, ProtectedContentPrompts, State};
 use browser_webview::{Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
@@ -48,10 +48,12 @@ pub struct Browser {
     /// The JavaScript dialog each tab's page waits on; the chrome draws it. Dropping one
     /// unanswered cancels it.
     dialogs: HashMap<String, JsDialog>,
+    /// "Play protected content on <origin>?" prompts and the page loads that asked (#89).
+    protected: ProtectedContentPrompts,
     shield_enabled: bool,
     session: Session,
     save_generation: u64,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Browser {
@@ -93,6 +95,20 @@ impl Browser {
                 }
             },
         );
+        // The user answered "Play protected content?": Allow turns the setting on (it takes
+        // effect at the next start); the asking page gets the normal EME failure either way.
+        let protected = cx.subscribe_in(
+            &chrome,
+            window,
+            |this, _, reply: &ProtectedContentReply, window, cx| {
+                this.protected.answer(&reply.tab_id);
+                if reply.allow {
+                    this.on_command(Command::SetProtectedContent { enabled: true }, window, cx);
+                } else {
+                    this.sync(window, cx);
+                }
+            },
+        );
         // The last changes are written on quit, without waiting for the debounce. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -111,9 +127,10 @@ impl Browser {
             fullscreen: HashSet::new(),
             fullscreen_shown: Vec::new(),
             dialogs: HashMap::new(),
+            protected: ProtectedContentPrompts::default(),
             session,
             save_generation: 0,
-            _subscriptions: [commands, exit_fullscreen, replies, quit],
+            _subscriptions: [commands, exit_fullscreen, replies, protected, quit],
         };
         this.sync(window, cx);
         this
@@ -319,8 +336,20 @@ impl Browser {
                 );
                 return;
             }
+            Event::ProtectedContentRequested { page_url, load } => {
+                // At most one prompt per page load; none once allowed (#89).
+                if !self
+                    .protected
+                    .request(self.state.protected_content, tab_id, *load, page_url)
+                {
+                    return;
+                }
+            }
             Event::Tooltip(_) | Event::StatusMessage(_) => return,
             event => {
+                if let Event::AddressChanged(url) = event {
+                    self.protected.navigated(tab_id, url);
+                }
                 if !apply_tab_event(&mut self.state, tab_id, event) {
                     return;
                 }
@@ -342,6 +371,7 @@ impl Browser {
     /// Drops what the browser knew about a tab's page (its webview is gone).
     fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.dismiss_dialog(tab_id, cx);
+        self.protected.forget(tab_id);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
@@ -414,9 +444,14 @@ impl Browser {
             .iter()
             .map(|(id, p)| (id.clone(), p.view.clone().into()))
             .collect();
+        if self.state.protected_content {
+            self.protected.close_all();
+        }
+        let prompts = self.protected.open().clone();
         let state = self.state.clone();
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_views(views, cx);
+            chrome.set_protected_content_prompts(prompts, cx);
             if chrome.state() != &state {
                 chrome.set_state(state, cx);
             }
