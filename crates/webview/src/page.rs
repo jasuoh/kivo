@@ -1172,8 +1172,11 @@ impl Drop for DialogReply {
 #[derive(Clone)]
 pub struct JsDialog {
     pub kind: DialogKind,
-    /// The page origin, to show with the dialog (empty for `beforeunload`).
+    /// The URL of the frame that asked, to show its origin (for `beforeunload` the main frame).
     pub origin: String,
+    /// The main frame's current URL as CEF reports it: the page that asks, also while a typed
+    /// navigation away from it waits on `beforeunload` (the model already holds the target).
+    pub page_url: String,
     pub message: String,
     pub default_prompt: String,
     reply: Arc<DialogReply>,
@@ -1201,6 +1204,14 @@ impl JsDialog {
     }
 }
 
+/// The main frame's current (committed) URL, empty if CEF gives none.
+fn main_frame_url(browser: Option<&mut Browser>) -> String {
+    browser
+        .and_then(|b| b.main_frame())
+        .map(|f| CefString::from(&f.url()).to_string())
+        .unwrap_or_default()
+}
+
 wrap_jsdialog_handler! {
     struct PageJsDialogHandler {
         shared: Arc<Shared>,
@@ -1209,7 +1220,7 @@ wrap_jsdialog_handler! {
     impl JsdialogHandler {
         fn on_jsdialog(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             origin_url: Option<&CefString>,
             dialog_type: JsdialogType,
             message_text: Option<&CefString>,
@@ -1226,6 +1237,7 @@ wrap_jsdialog_handler! {
             self.shared.send(Event::Dialog(JsDialog {
                 kind,
                 origin: text(origin_url),
+                page_url: main_frame_url(browser),
                 message: policy::plain_text(&text(message_text), TEXT_MAX_CHARS),
                 default_prompt: policy::plain_text(&text(default_prompt_text), TEXT_MAX_CHARS),
                 reply: Arc::new(DialogReply(Mutex::new(Some(callback.clone())))),
@@ -1235,15 +1247,17 @@ wrap_jsdialog_handler! {
 
         fn on_before_unload_dialog(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             message_text: Option<&CefString>,
             is_reload: i32,
             callback: Option<&mut JsdialogCallback>,
         ) -> i32 {
             let Some(callback) = callback else { return 0 };
+            let page_url = main_frame_url(browser);
             self.shared.send(Event::Dialog(JsDialog {
                 kind: DialogKind::BeforeUnload { reload: is_reload == 1 },
-                origin: String::new(),
+                origin: page_url.clone(),
+                page_url,
                 message: policy::plain_text(&text(message_text), TEXT_MAX_CHARS),
                 default_prompt: String::new(),
                 reply: Arc::new(DialogReply(Mutex::new(Some(callback.clone())))),

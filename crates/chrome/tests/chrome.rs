@@ -10,8 +10,8 @@ use browser_chrome::{
 use browser_model::Split;
 use browser_model::{Command, State};
 use gpui::{
-    AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseExitEvent, Pixels, Point,
-    TestAppContext, VisualTestContext, point, px,
+    AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, MouseExitEvent,
+    Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 
 struct Harness<'a> {
@@ -1010,9 +1010,18 @@ async fn a_dialog_never_takes_focus_from_the_command_bar(cx: &mut TestAppContext
     h.cx.simulate_input("x");
     assert!(h.bar_open());
     assert_eq!(*replies.borrow(), []);
+    // Closing the bar returns focus to the tab, which means its dialog.
     h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open());
+    assert!(dialog_focused(&mut h, &id));
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(replies.borrow().len(), 1, "Escape reached the dialog");
+
+    // Focus elsewhere in the chrome: clicking the dialog gives it focus.
+    show_with(&mut h, &id, dialog(DialogKind::Confirm, "?"), false);
+    let chrome = h.chrome.clone();
+    h.cx.update(|window, cx| window.focus(&chrome.focus_handle(cx), cx));
     assert!(!dialog_focused(&mut h, &id));
-    // Clicking the dialog gives it focus.
     let panel = h.bounds(format!("dialog-{id}").leak());
     h.cx.simulate_click(
         point(panel.origin.x + px(8.), panel.origin.y + px(8.)),

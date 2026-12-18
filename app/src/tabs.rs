@@ -46,14 +46,15 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
     true
 }
 
-/// What the chrome needs to draw a page's JavaScript dialog. The origin comes from the URL of
-/// the frame that asked (from CEF, never from page text). "Leave site?" has none, so it shows
-/// the tab's committed URL; any other dialog without one shows a neutral label. Counts and
-/// blocks go by the tab's committed URL (`page_url`).
+/// What the chrome needs to draw a page's JavaScript dialog. Both URLs come from CEF, never
+/// from page text and never from the model's `tab.url` (a typed navigation sets that to the
+/// target before the page that asks has left): `frame_url` is the frame that asked, shown as
+/// its origin; `page_url` is the main frame's URL, the key of counts and blocks. "Leave site?"
+/// without a frame URL shows `page_url`; any other dialog without one a neutral label.
 pub fn dialog_request(
     kind: DialogKind,
     frame_url: &str,
-    tab_url: &str,
+    page_url: &str,
     message: &str,
     default_prompt: &str,
 ) -> DialogRequest {
@@ -64,13 +65,13 @@ pub fn dialog_request(
         DialogKind::BeforeUnload { reload } => ChromeDialogKind::Leave { reload },
     };
     let url = match kind {
-        ChromeDialogKind::Leave { .. } if frame_url.is_empty() => tab_url,
+        ChromeDialogKind::Leave { .. } if frame_url.is_empty() => page_url,
         _ => frame_url,
     };
     DialogRequest {
         kind,
         url: url.to_owned(),
-        page_url: tab_url.to_owned(),
+        page_url: page_url.to_owned(),
         message: message.to_owned(),
         default_prompt: default_prompt.to_owned(),
     }
@@ -486,5 +487,27 @@ mod tests {
             HashMap::from([(ids[0].clone(), 1), ("gone".to_owned(), 2)]);
         retain_open_tabs(&mut pending, &state);
         assert_eq!(pending, HashMap::from([(ids[0].clone(), 1)]));
+    }
+
+    #[test]
+    fn leave_site_shows_and_keys_on_the_page_that_asks_not_the_typed_target() {
+        // On a.example the user types b.example: the model already shows the target...
+        let (mut state, ids) = with_tabs(&["a.example"]);
+        state
+            .apply(Command::Navigate {
+                input: "b.example".into(),
+            })
+            .unwrap();
+        assert_eq!(state.tab_mut(&ids[0]).unwrap().url, "https://b.example/");
+        // ...but a.example's beforeunload asks: CEF reports its main frame URL.
+        let leave = dialog_request(
+            DialogKind::BeforeUnload { reload: false },
+            "",
+            "https://a.example/",
+            "",
+            "",
+        );
+        assert_eq!(leave.url, "https://a.example/");
+        assert_eq!(leave.page_url, "https://a.example/");
     }
 }

@@ -252,16 +252,13 @@ impl Browser {
             }
             Event::Dialog(dialog) => {
                 // Drawn by the chrome over this tab only (bridge.md, Trust: Prompts); the page
-                // waits, everything else stays usable. A site the user blocked is answered now.
-                let tab_url = self
-                    .state
-                    .tab_mut(tab_id)
-                    .map(|t| t.url.clone())
-                    .unwrap_or_default();
+                // waits, everything else stays usable. A page the user blocked is answered now.
+                // Both URLs come from CEF: `tab.url` may already be a typed target that the
+                // asking page (a "Leave site?") has not left yet.
                 let request = dialog_request(
                     dialog.kind,
                     &dialog.origin,
-                    &tab_url,
+                    &dialog.page_url,
                     &dialog.message,
                     &dialog.default_prompt,
                 );
@@ -341,8 +338,18 @@ impl Browser {
         self.dead.remove(tab_id);
     }
 
-    /// Gives keyboard focus to the tab's webview (after it was opened or loaded).
+    /// Gives keyboard focus to the tab's webview (after it was opened or loaded), or to its
+    /// open dialog.
     fn focus_tab(&self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A page waiting on its dialog: the dialog takes the focus (keys must reach it).
+        let id = tab_id.to_owned();
+        if self.dialogs.contains_key(tab_id)
+            && self
+                .chrome
+                .update(cx, |chrome, cx| chrome.focus_dialog_of(&id, cx))
+        {
+            return;
+        }
         if let Some(page) = self.pages.get(tab_id) {
             window.focus(&page.view.focus_handle(cx), cx);
         }

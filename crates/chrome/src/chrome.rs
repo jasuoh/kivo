@@ -597,8 +597,25 @@ impl Chrome {
         if let Some(bar) = self.bar.take() {
             let target = bar.return_focus.unwrap_or_else(|| self.focus.clone());
             window.focus(&target, cx);
+            // Focus goes back to the tab: if the active tab's page waits on a dialog that
+            // never got focus, the dialog takes it (Escape, Enter must reach it).
+            if let Some(tab) = active_tab(&self.state).map(|t| t.id.clone()) {
+                self.focus_dialog_of(&tab, cx);
+            }
             cx.notify();
         }
+    }
+
+    /// Focus is going to `tab_id`'s page (the app calls this when it focuses a page): if the
+    /// tab has an open dialog, the dialog gets keyboard focus instead, at the next frame.
+    /// Returns whether it did.
+    pub fn focus_dialog_of(&mut self, tab_id: &str, cx: &mut Context<Self>) -> bool {
+        if !self.dialog_ui.contains_key(tab_id) {
+            return false;
+        }
+        self.focus_dialog = Some(tab_id.to_owned());
+        cx.notify();
+        true
     }
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
