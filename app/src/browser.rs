@@ -19,8 +19,8 @@ use gpui::{
 use crate::session::Session;
 use crate::tabs::{
     Keep, apply_tab_event, close_page_opened_tab, dialog_request, discard_threshold,
-    discarded_tabs, fullscreen_on_screen, page_may_close, reopen_url, retain_open_tabs,
-    revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
+    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, reopen_url,
+    retain_open_tabs, revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -208,6 +208,22 @@ impl Browser {
     /// Applies a chrome command and executes its effect.
     pub fn on_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         let user_command = command.clone();
+        // A bookmark names a committed page only: not a typed target still loading, whose tab
+        // still has the old page's title.
+        if command == Command::ToggleBookmark
+            && let Some(tab_id) = self.active_tab_id()
+            && navigation_pending(
+                &self.state,
+                &self.committed,
+                self.pages.contains_key(&tab_id),
+                &tab_id,
+            )
+        {
+            self.chrome.update(cx, |chrome, cx| {
+                chrome.show_error("Wait until the page has loaded to bookmark it.", cx)
+            });
+            return;
+        }
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -216,6 +232,13 @@ impl Browser {
                 return;
             }
         };
+        // Clearing history and deleting a space delete visits.
+        crate::history::on_effect(
+            &mut self.history.borrow_mut(),
+            &user_command,
+            &effect,
+            crate::history::now(),
+        );
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
@@ -245,19 +268,8 @@ impl Browser {
                 }
                 self.focus_tab(&tab_id, window, cx);
             }
-            Effect::ClearHistory { space_id, range } => {
-                let since = range.since(crate::history::now());
-                if let Err(error) = self.history.borrow_mut().clear(&space_id, since) {
-                    eprintln!("app: cannot write the history: {error}");
-                }
-            }
+            Effect::ClearHistory { .. } => {}
             Effect::Closed { tab_ids } => {
-                // A deleted space takes its history with it.
-                if let Command::DeleteSpace { space_id } = &user_command
-                    && let Err(error) = self.history.borrow_mut().clear(space_id, None)
-                {
-                    eprintln!("app: cannot write the history: {error}");
-                }
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
                     self.pages.remove(&id);
@@ -543,6 +555,15 @@ impl Browser {
             }
         });
         self.schedule_save(cx);
+    }
+
+    /// The active space's active tab.
+    fn active_tab_id(&self) -> Option<String> {
+        self.state
+            .spaces
+            .iter()
+            .find(|s| s.id == self.state.active_space_id)
+            .and_then(|s| s.active_tab_id.clone())
     }
 
     fn state_active(&self, tab_id: &str) -> bool {
