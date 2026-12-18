@@ -5,9 +5,13 @@ Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/browser/browser-app
 
-For each tab count (default 1 and 20) the script starts the browser with a fresh, temporary
-profile and that many pages, each from its own local HTTP server on 127.0.0.N (a separate site
-per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
+For each tab count (default 1 and 20) the script starts the browser twice, each time with a
+fresh, temporary profile: "cold" compiles the shield's filter lists into the profile's
+`shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
+later start. `DATA_DIR` is dropped from the environment, so the lists are the ones the binary
+finds by itself (the package's `browser/filters/`); the table says whether any were loaded.
+Each start opens that many pages, each from its own local HTTP server on 127.0.0.N (a separate
+site per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
 load only when shown, so the script then shows every tab once (Ctrl+Tab, needs `xdotool`) and
 returns to the first. It reports:
 
@@ -22,6 +26,7 @@ Needs Pillow (`PIL.ImageGrab`) for the screen polling.
 
 import argparse
 import functools
+import shutil
 import http.server
 import os
 import signal
@@ -84,7 +89,12 @@ def page_painted() -> bool:
     return hits > 160 * 100 // 10
 
 
-def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[str]) -> dict:
+def measure(
+    binary: str, tabs: int, settle: float, timeout: float, extra: list[str], shield: Path
+) -> dict:
+    """One start. `shield` holds a cached `shield.dat` (and its stamp) for a warm start, or is
+    empty for a cold one, which leaves the compiled lists there."""
+    warm = any(shield.iterdir())
     with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
         for n in range(1, tabs + 1):
             Path(tmp, f"tab-{n}.html").write_text(PAGE.format(n=n))
@@ -95,13 +105,21 @@ def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[s
             threading.Thread(target=server.serve_forever, daemon=True).start()
             servers.append(server)
             pages.append(f"http://127.0.0.{n + 1}:{server.server_address[1]}/tab-{n}.html")
-        env = dict(os.environ, XDG_DATA_HOME=str(Path(tmp, "data")))
+        data = Path(tmp, "data")
+        for cached in shield.rglob("*"):
+            if cached.is_file():
+                target = data / cached.relative_to(shield)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached, target)
+        env = dict(os.environ, XDG_DATA_HOME=str(data))
+        env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
+        stderr = Path(tmp, "stderr.log").open("w+")
         start = time.monotonic()
         browser = subprocess.Popen(
             [binary, *pages, *extra],
             env=env,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=stderr,
             start_new_session=True,
         )
         try:
@@ -128,7 +146,23 @@ def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[s
                 browser.wait()
             for server in servers:
                 server.shutdown()
-    return {"tabs": tabs, "first_paint": first_paint, "processes": len(pids), "rss": rss, "pss": pss}
+        stderr.seek(0)
+        lists = "no filter lists" not in stderr.read()
+        stderr.close()
+        if not warm:
+            for cached in data.rglob("shield.dat*"):
+                target = shield / cached.relative_to(data)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached, target)
+    return {
+        "tabs": tabs,
+        "start": "warm" if warm else "cold",
+        "lists": lists,
+        "first_paint": first_paint,
+        "processes": len(pids),
+        "rss": rss,
+        "pss": pss,
+    }
 
 
 def main() -> None:
@@ -145,16 +179,19 @@ def main() -> None:
     if not os.environ.get("DISPLAY"):
         sys.exit("no DISPLAY: run under xvfb-run (see the docstring)")
 
-    print("| Tabs | First paint | Processes | RSS sum | PSS sum |")
-    print("|---|---|---|---|---|")
+    print("| Tabs | Start | Filter lists | First paint | Processes | RSS sum | PSS sum |")
+    print("|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
-        r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra)
-        paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
-        print(
-            f"| {tabs} | {paint} | {r['processes']} "
-            f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
-            flush=True,
-        )
+        with tempfile.TemporaryDirectory(prefix="browser-shield-") as shield:
+            for _ in ("cold", "warm"):
+                r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra, Path(shield))
+                paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
+                lists = "loaded" if r["lists"] else "none (blocks nothing)"
+                print(
+                    f"| {tabs} | {r['start']} | {lists} | {paint} | {r['processes']} "
+                    f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":
