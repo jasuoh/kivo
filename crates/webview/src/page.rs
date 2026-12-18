@@ -25,8 +25,12 @@ pub enum Event {
     /// The main frame committed a new URL (the only address the chrome may show).
     AddressChanged(String),
     TitleChanged(String),
-    /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]).
-    FaviconChanged(Vec<u8>),
+    /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]) and the main
+    /// frame URL when its download started: drop it if the tab is on another site by now.
+    FaviconChanged {
+        png: Vec<u8>,
+        page_url: String,
+    },
     LoadingChanged {
         loading: bool,
         can_go_back: bool,
@@ -883,8 +887,15 @@ wrap_display_handler! {
             let Some(url) = urls.into_iter().find(|u| policy::page_url(u).is_some()) else {
                 return;
             };
-            if let Some(host) = browser.and_then(|b| b.host()) {
-                let mut callback = FaviconCallback::new(self.shared.clone());
+            let Some(browser) = browser else { return };
+            // The page the icon belongs to: a download that finishes after the tab moved on to
+            // another site must not label it.
+            let page_url = browser
+                .main_frame()
+                .map(|f| CefString::from(&f.url()).to_string())
+                .unwrap_or_default();
+            if let Some(host) = browser.host() {
+                let mut callback = FaviconCallback::new(self.shared.clone(), page_url);
                 host.download_image(
                     Some(&CefString::from(url.as_str())),
                     1,
@@ -929,6 +940,7 @@ wrap_display_handler! {
 wrap_download_image_callback! {
     struct FaviconCallback {
         shared: Arc<Shared>,
+        page_url: String,
     }
 
     impl DownloadImageCallback {
@@ -950,7 +962,10 @@ wrap_download_image_callback! {
             }
             let mut bytes = vec![0u8; size];
             if png.data(Some(&mut bytes), 0) == size {
-                self.shared.send(Event::FaviconChanged(bytes));
+                self.shared.send(Event::FaviconChanged {
+                    png: bytes,
+                    page_url: self.page_url.clone(),
+                });
             }
         }
     }

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
-use browser_model::{Command, Effect, State, loadable_url};
+use browser_model::{Command, Effect, State, loadable_url, origin};
 use browser_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
@@ -46,7 +46,13 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
         },
         // Already plain text and capped by the webview.
         Event::TitleChanged(title) => tab.title = title.clone(),
-        Event::FaviconChanged(png) => tab.favicon = Some(favicon_data_url(png)),
+        // A download that finishes after the tab moved on to another site is dropped.
+        Event::FaviconChanged { png, page_url } => {
+            if origin(page_url) != origin(&tab.url) {
+                return false;
+            }
+            tab.favicon = Some(favicon_data_url(png));
+        }
         Event::LoadingChanged { loading, .. } => tab.loading = *loading,
         _ => return false,
     }
@@ -93,19 +99,6 @@ pub fn retain_open_tabs<T>(map: &mut HashMap<String, T>, state: &State) {
             .iter()
             .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| &t.id == id))
     });
-}
-
-/// The origin part of a serialized URL (`scheme://host[:port]`, user info dropped); the whole
-/// text for URLs without an authority (`about:blank`).
-fn origin(url: &str) -> String {
-    let Some(start) = url.find("://").map(|i| i + 3) else {
-        return url.to_owned();
-    };
-    let end = url[start..]
-        .find(['/', '?', '#'])
-        .map_or(url.len(), |i| start + i);
-    let host = url[start..end].rsplit('@').next().unwrap_or_default();
-    format!("{}{host}", &url[..start])
 }
 
 /// A favicon's PNG bytes as the `data:` URL the model stores.
@@ -259,7 +252,10 @@ mod tests {
         assert!(apply_tab_event(
             &mut state,
             id,
-            &Event::FaviconChanged(vec![1, 2, 3])
+            &Event::FaviconChanged {
+                png: vec![1, 2, 3],
+                page_url: "https://a.example/".into(),
+            }
         ));
         assert_eq!(
             tab(&state).favicon.as_deref(),
@@ -313,7 +309,14 @@ mod tests {
         let (mut state, ids) = with_tabs(&["https://bank.example/"]);
         let id = &ids[0];
         let favicon = |state: &State| state.spaces[0].tabs[0].favicon.clone();
-        apply_tab_event(&mut state, id, &Event::FaviconChanged(vec![1, 2, 3]));
+        apply_tab_event(
+            &mut state,
+            id,
+            &Event::FaviconChanged {
+                png: vec![1, 2, 3],
+                page_url: "https://bank.example/".into(),
+            },
+        );
         // Same origin (another page, a fragment): the icon stays until a new one arrives.
         for url in [
             "https://bank.example/login",
@@ -332,10 +335,48 @@ mod tests {
             "http://bank.example@evil.example/",
             "about:blank",
         ] {
-            apply_tab_event(&mut state, id, &Event::FaviconChanged(vec![1, 2, 3]));
+            let page_url = state.spaces[0].tabs[0].url.clone();
+            assert!(apply_tab_event(
+                &mut state,
+                id,
+                &Event::FaviconChanged {
+                    png: vec![1, 2, 3],
+                    page_url,
+                }
+            ));
             apply_tab_event(&mut state, id, &Event::AddressChanged(url.into()));
             assert_eq!(favicon(&state), None, "{url}");
         }
+    }
+
+    #[test]
+    fn a_late_favicon_of_the_previous_site_is_ignored() {
+        let (mut state, ids) = with_tabs(&["https://bank.example/"]);
+        let id = &ids[0];
+        apply_tab_event(
+            &mut state,
+            id,
+            &Event::AddressChanged("https://evil.example/".into()),
+        );
+        // The bank's favicon download finishes only now.
+        assert!(!apply_tab_event(
+            &mut state,
+            id,
+            &Event::FaviconChanged {
+                png: vec![1, 2, 3],
+                page_url: "https://bank.example/".into(),
+            }
+        ));
+        assert_eq!(state.spaces[0].tabs[0].favicon, None);
+        assert!(apply_tab_event(
+            &mut state,
+            id,
+            &Event::FaviconChanged {
+                png: vec![1, 2, 3],
+                page_url: "https://evil.example/other".into(),
+            }
+        ));
+        assert!(state.spaces[0].tabs[0].favicon.is_some());
     }
 
     #[test]
