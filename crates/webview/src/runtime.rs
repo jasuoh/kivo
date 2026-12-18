@@ -392,7 +392,11 @@ mod tests {
         };
         set(&mut command_line, "remote-debugging-port", "9222");
         set(&mut command_line, "remote-debugging-pipe", "");
-        for name in CODE_LOADING_SWITCHES {
+        // The switches #92 names, then the whole list.
+        let code_loading = ["load-extension", "disable-extensions-except", "load-apps"]
+            .iter()
+            .chain(CODE_LOADING_SWITCHES);
+        for name in code_loading.clone() {
             set(&mut command_line, name, "/tmp/x");
         }
         set(&mut command_line, "disable-features", "Foo");
@@ -400,10 +404,7 @@ mod tests {
         let has = |name: &str| command_line.has_switch(Some(&CefString::from(name))) == 1;
         assert!(!has("remote-debugging-port"));
         assert!(!has("remote-debugging-pipe"));
-        for name in ["load-extension", "disable-extensions-except", "load-apps"] {
-            assert!(!has(name), "{name}");
-        }
-        for name in CODE_LOADING_SWITCHES {
+        for name in code_loading {
             assert!(!has(name), "{name}");
         }
         assert!(has("disable-component-update"));
