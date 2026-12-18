@@ -26,9 +26,9 @@ Needs Pillow (`PIL.ImageGrab`) for the screen polling.
 
 import argparse
 import functools
-import shutil
 import http.server
 import os
+import shutil
 import signal
 import subprocess
 import sys
