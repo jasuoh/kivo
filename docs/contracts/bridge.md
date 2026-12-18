@@ -29,7 +29,9 @@ the browser.** Therefore:
   the dimensions checked before any pixels are allocated. The address shown is always the
   committed URL, never one the page chose. URL user info is never shown: tab labels, letter
   tiles and the placeholder use the parsed host (`https://bank@evil.example/` shows as
-  `https://evil.example/`). A tab drops its favicon when its committed origin changes.
+  `https://evil.example/`). A tab drops its favicon when its origin changes (a typed navigation
+  or a commit), and a favicon download that finishes after the tab moved on to another origin
+  is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
   (command bar, new/close/switch tab, DevTools, compact mode, Escape while a chrome overlay is
   open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
