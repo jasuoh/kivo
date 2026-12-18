@@ -1,18 +1,20 @@
 //! The chrome view: window ground, sidebar, content card and command bar.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use browser_model::{Command, Icon, Space, Split, State, Tab};
 use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
     DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Role, SharedString,
-    Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, percentage, point,
-    prelude::*, px, relative, svg,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderImage, Role,
+    SharedString, Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, img,
+    percentage, point, prelude::*, px, relative, svg,
 };
 
-use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog};
+use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin};
+use crate::favicon;
 use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
@@ -51,6 +53,11 @@ pub struct Chrome {
     dialog_ui: HashMap<String, DialogUi>,
     /// A tab whose dialog takes keyboard focus at the next frame if the tab is on screen.
     focus_dialog: Option<String>,
+    /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
+    favicons: HashMap<String, Option<Arc<RenderImage>>>,
+    /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
+    /// still on `about:blank` ([`Chrome::set_opener`]).
+    openers: HashMap<String, String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -188,6 +195,8 @@ impl Chrome {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let ground = theme.ground(&active_space(&state).color);
+        let mut favicons = HashMap::new();
+        decode_favicons(&state, &mut favicons);
         Self {
             state,
             theme,
@@ -218,6 +227,8 @@ impl Chrome {
             dialogs: Dialogs::default(),
             dialog_ui: HashMap::new(),
             focus_dialog: None,
+            favicons,
+            openers: HashMap::new(),
             _subscriptions: vec![subscription, interceptor],
         }
     }
@@ -264,6 +275,34 @@ impl Chrome {
         &self.state
     }
 
+    /// `tab_id` is a popup on `about:blank` that the page at `opener_url` opened (the URL CEF
+    /// reports for the opener's frame): while the tab stays on `about:blank`, the chrome shows
+    /// that page's origin instead of `about:blank`, because the opener can write the popup's
+    /// content (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits
+    /// another URL or closes.
+    pub fn set_opener(&mut self, tab_id: &str, opener_url: &str, cx: &mut Context<Self>) {
+        self.openers.insert(tab_id.to_owned(), origin(opener_url));
+        cx.notify();
+    }
+
+    /// The address a tab shows: the opener's origin for a popup on `about:blank`, otherwise
+    /// the tab's URL without user info.
+    fn shown_url(&self, tab: &Tab) -> String {
+        match self.openers.get(&tab.id) {
+            Some(origin) if tab.url == "about:blank" => origin.clone(),
+            _ => without_userinfo(&tab.url),
+        }
+    }
+
+    /// A tab's label: its title, or its shown address while it has no title of its own.
+    fn tab_label(&self, tab: &Tab) -> String {
+        if tab.title.is_empty() || tab.title == tab.url {
+            self.shown_url(tab)
+        } else {
+            tab.title.clone()
+        }
+    }
+
     /// Shows a new state (after every applied command or webview event).
     pub fn set_state(&mut self, state: State, cx: &mut Context<Self>) {
         let old_color = active_space(&self.state).color.clone();
@@ -306,6 +345,11 @@ impl Chrome {
             .collect();
         self.dialogs.retain_tabs(&tab_ids);
         self.dialog_ui.retain(|id, _| tab_ids.contains(id));
+        decode_favicons(&self.state, &mut self.favicons);
+        // A popup shows its opener's origin only until it commits another URL.
+        let state = &self.state;
+        self.openers
+            .retain(|id, _| find_tab(state, id).is_some_and(|t| t.url == "about:blank"));
         let live: std::collections::HashSet<String> = self
             .state
             .spaces
@@ -545,15 +589,8 @@ impl Chrome {
 
     /// Makes an element a drag source for `tab`.
     fn draggable(&self, el: Stateful<Div>, tab: &Tab, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label: SharedString = plain(
-            if tab.title.is_empty() {
-                &tab.url
-            } else {
-                &tab.title
-            },
-            self.theme.size.title_max_chars,
-        )
-        .into();
+        let label: SharedString =
+            plain(&self.tab_label(tab), self.theme.size.title_max_chars).into();
         let (look, theme) = (self.look(), self.theme.clone());
         let this = cx.entity().downgrade();
         el.on_drag(
@@ -872,11 +909,43 @@ fn icon_path(icon: Icon) -> &'static str {
     }
 }
 
-/// The host of a URL, for the letter tile and the placeholder.
-fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let end = rest.find(['/', '?', '#', ':']).unwrap_or(rest.len());
-    rest[..end].trim_start_matches("www.")
+/// `url` without its user info (`https://bank@evil.example/` shows as
+/// `https://evil.example/`), so it cannot pose as another site; unparsable text unchanged.
+fn without_userinfo(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.into()
+        }
+        _ => url.to_owned(),
+    }
+}
+
+/// The tab with `id` in any space.
+fn find_tab<'a>(state: &'a State, id: &str) -> Option<&'a Tab> {
+    state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs))
+        .find(|t| t.id == id)
+}
+
+/// Decodes the favicons of `state`'s tabs that are not in `cache` yet and drops the ones no
+/// tab uses any more, so each favicon is decoded once, not on every frame.
+fn decode_favicons(state: &State, cache: &mut HashMap<String, Option<Arc<RenderImage>>>) {
+    let used: std::collections::HashSet<&str> = state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs))
+        .filter_map(|t| t.favicon.as_deref())
+        .collect();
+    cache.retain(|url, _| used.contains(url.as_str()));
+    for url in used {
+        if !cache.contains_key(url) {
+            cache.insert(url.to_owned(), favicon::decode(url));
+        }
+    }
 }
 
 /// Everything a component needs to draw itself, derived from the theme and the active space.
@@ -961,13 +1030,17 @@ impl Chrome {
                 )
                 .into_any_element();
         }
-        // Favicons arrive as `data:` URLs from the app; decoding them is a follow-up, so every
-        // tab shows its host's first letter.
-        let letter = host(&tab.url)
-            .chars()
-            .find(|c| c.is_alphanumeric())
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "\u{00b7}".into());
+        // A decoded favicon, drawn only as an image; a popup on `about:blank` shows its
+        // opener's tile instead of a favicon the opener could have chosen.
+        let image = tab
+            .favicon
+            .as_ref()
+            .filter(|_| !(tab.url == "about:blank" && self.openers.contains_key(&tab.id)))
+            .and_then(|url| self.favicons.get(url).cloned().flatten());
+        if let Some(image) = image {
+            return img(image).size(size).flex_none().into_any_element();
+        }
+        let letter = favicon::tile_letter(&self.shown_url(tab));
         div()
             .size(size)
             .flex_none()
@@ -992,14 +1065,7 @@ impl Chrome {
     ) -> impl IntoElement {
         let t = self.theme.clone();
         let look = self.look();
-        let title = plain(
-            if tab.title.is_empty() {
-                &tab.url
-            } else {
-                &tab.title
-            },
-            t.size.title_max_chars,
-        );
+        let title = plain(&self.tab_label(tab), t.size.title_max_chars);
         let title = if title.is_empty() {
             "New tab".to_owned()
         } else {
@@ -1121,14 +1187,7 @@ impl Chrome {
             let handle = self.handle(format!("tab:{}", tab.id), cx);
             let tab_id = tab.id.clone();
             let (own_id, space_id) = (tab.id.clone(), space.id.clone());
-            let label = plain(
-                if tab.title.is_empty() {
-                    &tab.url
-                } else {
-                    &tab.title
-                },
-                t.size.title_max_chars,
-            );
+            let label = plain(&self.tab_label(tab), t.size.title_max_chars);
             let favicon = self.favicon(tab, ElementId::Name(format!("spin-{}", tab.id).into()), cx);
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             grid = grid.child(
@@ -1438,7 +1497,7 @@ impl Chrome {
                         .text_size(px(t.font.caption))
                         .text_color(look.ink_3)
                         .truncate()
-                        .child(plain(&tab.url, t.size.title_max_chars)),
+                        .child(plain(&self.shown_url(tab), t.size.title_max_chars)),
                 ),
             None => div()
                 .text_size(px(t.font.caption))
@@ -2252,6 +2311,97 @@ mod tests {
         cx.simulate_keystrokes("home");
         cx.run_until_parked();
         input.read_with(cx, |input, _| assert_eq!(input.scroll_x, px(0.)));
+    }
+
+    #[test]
+    fn user_info_is_never_shown() {
+        assert_eq!(
+            without_userinfo("https://bank.example.com:pw@evil.example/a"),
+            "https://evil.example/a"
+        );
+        assert_eq!(
+            without_userinfo("https://example.org/"),
+            "https://example.org/"
+        );
+        assert_eq!(without_userinfo("about:blank"), "about:blank");
+    }
+
+    fn one_tab(url: &str) -> State {
+        let mut state = State::default();
+        state
+            .apply(Command::NewTab {
+                input: Some(url.into()),
+            })
+            .unwrap();
+        state
+    }
+
+    #[gpui::test]
+    fn favicons_are_decoded_once_and_dropped_with_their_tab(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = one_tab("https://example.org/");
+        let icon = crate::favicon::tests::png_data_url(16, 16);
+        state.spaces[0].tabs[0].favicon = Some(icon.clone());
+        let (chrome, cx) = cx.add_window_view({
+            let state = state.clone();
+            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+        });
+        cx.run_until_parked();
+        let decoded = chrome.read_with(cx, |chrome, _| chrome.favicons.get(&icon).cloned());
+        assert!(matches!(decoded, Some(Some(_))), "decoded on start");
+
+        let refused = "data:image/svg+xml;base64,PHN2Zy8+".to_owned();
+        state.spaces[0].tabs[0].favicon = Some(refused.clone());
+        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
+        cx.run_until_parked();
+        chrome.read_with(cx, |chrome, _| {
+            assert!(!chrome.favicons.contains_key(&icon), "dropped with its tab");
+            assert!(matches!(chrome.favicons.get(&refused), Some(None)));
+        });
+    }
+
+    #[gpui::test]
+    fn an_about_blank_popup_shows_its_openers_origin(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = one_tab("https://opener.example/");
+        let opener = state.spaces[0].tabs[0].id.clone();
+        let popup = state.open_page_tab(&opener, "about:blank", true).unwrap();
+        let (chrome, cx) = cx.add_window_view({
+            let state = state.clone();
+            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+        });
+        let shown = |chrome: &Entity<Chrome>, cx: &mut gpui::VisualTestContext| {
+            chrome.read_with(cx, |chrome, _| {
+                let tab = find_tab(&chrome.state, &popup).unwrap();
+                (chrome.tab_label(tab), chrome.shown_url(tab))
+            })
+        };
+        assert_eq!(shown(&chrome, cx).1, "about:blank", "without an opener");
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_opener(
+                &popup,
+                "https://user:pw@login.opener.example:8443/a?b#c",
+                cx,
+            )
+        });
+        let origin = "https://login.opener.example:8443".to_owned();
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin.clone()));
+        chrome.read_with(cx, |chrome, _| {
+            let tab = find_tab(&chrome.state, &popup).unwrap();
+            assert_eq!(favicon::tile_letter(&chrome.shown_url(tab)), "L");
+        });
+        // A state update keeps it while the popup stays on about:blank ...
+        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
+        assert_eq!(shown(&chrome, cx).1, origin);
+        // ... and drops it once the popup commits another URL, for good.
+        let tab = state.tab_mut(&popup).unwrap();
+        tab.url = "https://elsewhere.example/".into();
+        tab.title = tab.url.clone();
+        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
+        assert_eq!(shown(&chrome, cx).1, "https://elsewhere.example/");
+        state.tab_mut(&popup).unwrap().url = "about:blank".into();
+        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
+        assert_eq!(shown(&chrome, cx).1, "about:blank");
     }
 
     #[gpui::test]

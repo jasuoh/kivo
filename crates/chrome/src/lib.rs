@@ -5,6 +5,7 @@
 mod assets;
 mod chrome;
 pub mod dialog;
+mod favicon;
 pub mod in_memory;
 pub mod palette;
 mod text_input;

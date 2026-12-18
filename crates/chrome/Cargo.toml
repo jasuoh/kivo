@@ -7,9 +7,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Favicons arrive as `data:` URLs; same version the app and gpui use (already in the tree).
+base64 = "0.22.1"
 browser-model = { version = "0.1.0", path = "../model" }
 # GPUI is pre-1.0 and breaks between releases: pin exactly (decision 0002).
 gpui = "=0.3.0"
+# Favicons are decoded as PNG only, with size limits; same version gpui uses (already in the tree).
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "0.9"
 unicode-segmentation = "1.14"
