@@ -170,7 +170,11 @@ impl Focusable for Chrome {
 impl Chrome {
     pub fn new(state: State, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let colors = input_colors(&theme, &active_space(&state).color);
-        let input = cx.new(|cx| TextInput::new("Search or enter address", colors, cx));
+        let input = cx.new(|cx| {
+            TextInput::new("Search or enter address", colors, cx)
+                .labelled("Address and search")
+                .key_shortcuts("Ctrl+L")
+        });
         let subscription = cx.subscribe(&input, |this: &mut Self, _, _: &Changed, cx| {
             this.refresh_suggestions(cx);
         });
@@ -412,14 +416,22 @@ impl Chrome {
             return Some(answer);
         }
         let take_focus = page_focused || self.is_dialog_focused(tab_id, window, cx);
-        let default = self
+        let (default, label) = self
             .dialogs
             .get(tab_id)
-            .map(|d| d.default_prompt.clone())
+            .map(|d| {
+                // The field is named by the page's (plain, capped) question, else the title.
+                let label = if d.message.is_empty() {
+                    format!("{} says", d.origin)
+                } else {
+                    d.message.clone()
+                };
+                (d.default_prompt.clone(), label)
+            })
             .unwrap_or_default();
         let colors = input_colors(&self.theme, &active_space(&self.state).color);
         let input = cx.new(|cx| {
-            let mut input = TextInput::new("", colors, cx);
+            let mut input = TextInput::new("", colors, cx).labelled(label);
             input.set_text(default, cx);
             input
         });

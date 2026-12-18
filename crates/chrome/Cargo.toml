@@ -21,6 +21,8 @@ unicode-segmentation = "1.14"
 url = "2.5.9"
 
 [dev-dependencies]
+# Reads GPUI's a11y tree dump in tests; already in the tree (browser-model).
+serde_json = "1.0.157"
 gpui = { version = "=0.3.0", features = ["test-support"] }
 # Without a backend feature GPUI silently runs headless (decision 0002).
 gpui_platform = { version = "=0.3.0", features = ["x11"] }
