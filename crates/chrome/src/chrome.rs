@@ -12,6 +12,7 @@ use gpui::{
     prelude::*, px, relative, svg,
 };
 
+use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog};
 use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
@@ -45,7 +46,22 @@ pub struct Chrome {
     peek: Peek,
     /// Whether the drag in progress (if any) is a tab, not the split view divider.
     tab_drag: bool,
+    /// JavaScript dialogs, tab-modal: drawn over their tab's slot only.
+    dialogs: Dialogs,
+    dialog_ui: HashMap<String, DialogUi>,
+    /// A tab whose dialog takes keyboard focus at the next frame if the tab is on screen.
+    focus_dialog: Option<String>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The controls of an open dialog.
+struct DialogUi {
+    input: Entity<TextInput>,
+    accept: FocusHandle,
+    cancel: FocusHandle,
+    block_box: FocusHandle,
+    /// "Don't allow more dialogs from this site" is ticked.
+    block: bool,
 }
 
 /// Gap between the two pages in split view; the app divides `ContentBounds` the same way
@@ -135,6 +151,9 @@ pub struct ExitFullscreen;
 
 impl EventEmitter<ExitFullscreen> for Chrome {}
 
+/// The user answered a page's JavaScript dialog ([`Chrome::show_dialog`]).
+impl EventEmitter<DialogReply> for Chrome {}
+
 impl Focusable for Chrome {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -196,6 +215,9 @@ impl Chrome {
                 generation: 0,
             },
             tab_drag: false,
+            dialogs: Dialogs::default(),
+            dialog_ui: HashMap::new(),
+            focus_dialog: None,
             _subscriptions: vec![subscription, interceptor],
         }
     }
@@ -268,7 +290,22 @@ impl Chrome {
             self.peek.open = false;
             self.peek.from = 0.0;
         }
+        let was_active = active_tab(&self.state).map(|t| t.id.clone());
         self.state = state;
+        if let Some(tab) = active_tab(&self.state)
+            && was_active.as_deref() != Some(tab.id.as_str())
+            && self.dialog_ui.contains_key(&tab.id)
+        {
+            self.focus_dialog = Some(tab.id.clone());
+        }
+        let tab_ids: std::collections::HashSet<String> = self
+            .state
+            .spaces
+            .iter()
+            .flat_map(|s| s.pinned.iter().chain(&s.tabs).map(|t| t.id.clone()))
+            .collect();
+        self.dialogs.retain_tabs(&tab_ids);
+        self.dialog_ui.retain(|id, _| tab_ids.contains(id));
         let live: std::collections::HashSet<String> = self
             .state
             .spaces
@@ -305,6 +342,91 @@ impl Chrome {
             .ok();
         })
         .detach();
+        cx.notify();
+    }
+
+    /// A page in `tab_id` asks for a JavaScript dialog. It is drawn over that tab's content
+    /// slot only (tab-modal: other tabs and the chrome stay usable) with the origin of
+    /// `request.url`, and answered with a [`DialogReply`] event. Returns the answer to give the
+    /// page right away instead when the user blocked this page's dialogs in this tab.
+    ///
+    /// The dialog takes keyboard focus only if focus already is in that tab: in its page
+    /// (`page_focused`, which the app knows) or in its previous dialog. Otherwise a page could
+    /// pull keys away from the user (typing into another half's prompt, Enter answering OK);
+    /// it gets focus once the user activates its tab or clicks it.
+    pub fn show_dialog(
+        &mut self,
+        tab_id: &str,
+        request: DialogRequest,
+        page_focused: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        if let Some(answer) = self.dialogs.request(tab_id, request) {
+            return Some(answer);
+        }
+        let take_focus = page_focused || self.is_dialog_focused(tab_id, window, cx);
+        let default = self
+            .dialogs
+            .get(tab_id)
+            .map(|d| d.default_prompt.clone())
+            .unwrap_or_default();
+        let colors = input_colors(&self.theme, &active_space(&self.state).color);
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new("", colors, cx);
+            input.set_text(default, cx);
+            input
+        });
+        let ui = DialogUi {
+            input,
+            accept: cx.focus_handle().tab_stop(true),
+            cancel: cx.focus_handle().tab_stop(true),
+            block_box: cx.focus_handle().tab_stop(true),
+            block: false,
+        };
+        self.dialog_ui.insert(tab_id.to_owned(), ui);
+        if take_focus {
+            self.focus_dialog = Some(tab_id.to_owned());
+        }
+        cx.notify();
+        None
+    }
+
+    /// The page dropped its dialog (it navigated, or CEF reset it): hide it without an answer.
+    pub fn close_dialog(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        self.dialogs.close(tab_id);
+        if self.dialog_ui.remove(tab_id).is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Whether keyboard focus is on one of the controls of `tab_id`'s dialog.
+    pub fn is_dialog_focused(&self, tab_id: &str, window: &Window, cx: &App) -> bool {
+        self.dialog_ui.get(tab_id).is_some_and(|ui| {
+            [
+                &ui.accept,
+                &ui.cancel,
+                &ui.block_box,
+                &ui.input.focus_handle(cx),
+            ]
+            .iter()
+            .any(|h| h.is_focused(window))
+        })
+    }
+
+    /// Whether a JavaScript dialog is open for `tab_id`.
+    pub fn has_dialog(&self, tab_id: &str) -> bool {
+        self.dialogs.get(tab_id).is_some()
+    }
+
+    fn answer_dialog(&mut self, tab_id: &str, accept: bool, cx: &mut Context<Self>) {
+        let Some(ui) = self.dialog_ui.remove(tab_id) else {
+            return;
+        };
+        let input = ui.input.read(cx).text().to_owned();
+        if let Some(reply) = self.dialogs.answer(tab_id, accept, &input, ui.block) {
+            cx.emit(reply);
+        }
         cx.notify();
     }
 
@@ -475,8 +597,25 @@ impl Chrome {
         if let Some(bar) = self.bar.take() {
             let target = bar.return_focus.unwrap_or_else(|| self.focus.clone());
             window.focus(&target, cx);
+            // Focus goes back to the tab: if the active tab's page waits on a dialog that
+            // never got focus, the dialog takes it (Escape, Enter must reach it).
+            if let Some(tab) = active_tab(&self.state).map(|t| t.id.clone()) {
+                self.focus_dialog_of(&tab, cx);
+            }
             cx.notify();
         }
+    }
+
+    /// Focus is going to `tab_id`'s page (the app calls this when it focuses a page): if the
+    /// tab has an open dialog, the dialog gets keyboard focus instead, at the next frame.
+    /// Returns whether it did.
+    pub fn focus_dialog_of(&mut self, tab_id: &str, cx: &mut Context<Self>) -> bool {
+        if !self.dialog_ui.contains_key(tab_id) {
+            return false;
+        }
+        self.focus_dialog = Some(tab_id.to_owned());
+        cx.notify();
+        true
     }
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -678,6 +817,19 @@ fn active_tab(state: &State) -> Option<&Tab> {
 
 /// The tab `step` places after (or before, if negative) the active one in the active space,
 /// wrapping around; the first tab if none is active.
+/// The tabs whose pages are on screen: the active tab, or both tabs of its split while the
+/// split is visible (`docs/contracts/bridge.md`, State).
+fn visible_tab_ids(state: &State) -> Vec<String> {
+    let space = active_space(state);
+    let Some(active) = space.active_tab_id.clone() else {
+        return Vec::new();
+    };
+    match &space.split {
+        Some(s) if s.left == active || s.right == active => vec![s.left.clone(), s.right.clone()],
+        _ => vec![active],
+    }
+}
+
 fn neighbour_tab(state: &State, step: isize) -> Option<String> {
     let space = active_space(state);
     let order: Vec<&Tab> = space.pinned.iter().chain(&space.tabs).collect();
@@ -1334,6 +1486,7 @@ impl Chrome {
                         .when(!is_active, |d| d.opacity(0.7))
                         .child(self.placeholder(tab.as_ref())),
                 })
+                .children(self.dialog_overlay(tab_id, cx))
         };
         let left = slot("split-left", &split.left, ratio);
         let right = slot("split-right", &split.right, 1.0 - ratio);
@@ -1440,6 +1593,11 @@ impl Chrome {
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let tab = active_tab(&self.state);
+        // In split view each slot draws its own tab's dialog.
+        let dialog = match (&split, tab) {
+            (None, Some(tab)) => self.dialog_overlay(&tab.id, cx),
+            _ => None,
+        };
         let body = match (&split, tab.and_then(|t| self.views.get(&t.id))) {
             (Some(split), _) => self.split_view(split, cx).into_any_element(),
             (None, Some(view)) => div()
@@ -1490,6 +1648,7 @@ impl Chrome {
                         .size_full(),
                     )
                     .child(body)
+                    .when_some(dialog, |d, dialog| d.child(dialog))
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
                     })
@@ -1689,6 +1848,268 @@ impl Chrome {
 }
 
 impl Chrome {
+    /// The tab's JavaScript dialog over its content slot: a scrim that keeps the pointer from
+    /// the page, and a panel with the origin (from the URL the chrome was given, never from
+    /// the page's text), the message as plain text and the buttons.
+    fn dialog_overlay(&self, tab_id: &str, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let dialog: &OpenDialog = self.dialogs.get(tab_id)?;
+        let ui = self.dialog_ui.get(tab_id)?;
+        let t = &self.theme;
+        let look = self.look();
+        // "Leave site?" shows the origin under the title and our own text, never the page's.
+        let (title, caption, message) = match dialog.kind {
+            DialogKind::Leave { reload } => (
+                if reload {
+                    "Reload site?"
+                } else {
+                    "Leave site?"
+                }
+                .to_owned(),
+                Some(dialog.origin.clone()),
+                "Changes you made may not be saved.".to_owned(),
+            ),
+            _ => (
+                format!("{} says", dialog.origin),
+                None,
+                dialog.message.clone(),
+            ),
+        };
+        let (accept_label, cancel_label) = match dialog.kind {
+            DialogKind::Alert => ("OK", None),
+            DialogKind::Confirm | DialogKind::Prompt => ("OK", Some("Cancel")),
+            DialogKind::Leave { reload: false } => ("Leave", Some("Stay")),
+            DialogKind::Leave { reload: true } => ("Reload", Some("Stay")),
+        };
+        let button = |key: &'static str,
+                      label: &'static str,
+                      handle: &FocusHandle,
+                      primary: bool,
+                      accept: bool| {
+            let id = tab_id.to_owned();
+            div()
+                .id(key)
+                .debug_selector(move || format!("{key}-{id}"))
+                .track_focus(handle)
+                .role(Role::Button)
+                .aria_label(label)
+                .h(px(t.size.row_height))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded(px(t.radius.small))
+                .text_size(px(t.font.row))
+                .text_color(if primary { look.ink } else { look.ink_2 })
+                .bg(if primary {
+                    look.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |s| s.bg(look.hover).text_color(look.ink))
+                .active(move |s| s.bg(look.active))
+                .border(px(look.ring_width))
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |s| s.border_color(look.ring))
+                .on_click({
+                    let id = tab_id.to_owned();
+                    cx.listener(move |this, _, _, cx| this.answer_dialog(&id, accept, cx))
+                })
+                .child(label)
+        };
+        let block = dialog.offer_block.then(|| {
+            let id = tab_id.to_owned();
+            let checked = ui.block;
+            div()
+                .id("dialog-block")
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("dialog-block-{id}")
+                })
+                .track_focus(&ui.block_box)
+                .role(Role::CheckBox)
+                .aria_toggled(checked.into())
+                .aria_label("Don’t allow more dialogs from this site")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(t.size.row_height))
+                .px(px(4.))
+                .self_start()
+                .mx(px(-4. - look.ring_width))
+                .rounded(px(t.radius.small))
+                .text_size(px(t.font.caption))
+                .text_color(look.ink_2)
+                .hover(move |s| s.bg(look.hover).text_color(look.ink))
+                .border(px(look.ring_width))
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |s| s.border_color(look.ring))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(ui) = this.dialog_ui.get_mut(&id) {
+                        ui.block = !ui.block;
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(look.ink_3)
+                        .when(checked, |d| d.bg(look.ring).border_color(look.ring)),
+                )
+                .child("Don’t allow more dialogs from this site")
+        });
+        let id = tab_id.to_owned();
+        let prompt = dialog.kind == DialogKind::Prompt;
+        let (accept, cancel, block_box) =
+            (ui.accept.clone(), ui.cancel.clone(), ui.block_box.clone());
+        let panel = div()
+            .id("dialog")
+            .debug_selector({
+                let id = id.clone();
+                move || format!("dialog-{id}")
+            })
+            .role(Role::AlertDialog)
+            .aria_label(title.clone())
+            .w(px(t.size.command_bar_width * 0.75))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(px(t.radius.overlay))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(look.line)
+            .shadow(vec![BoxShadow {
+                color: t.color.shadow.into(),
+                offset: point(px(0.), px(12.)),
+                blur_radius: px(32.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            // A click anywhere on the dialog gives it focus (a control takes it itself).
+            .on_mouse_down(MouseButton::Left, {
+                let id = tab_id.to_owned();
+                cx.listener(move |this, _, window, cx| {
+                    if !this.is_dialog_focused(&id, window, cx) {
+                        this.focus_dialog = Some(id.clone());
+                        cx.notify();
+                    }
+                })
+            })
+            // Escape answers Cancel / Stay. Enter or Space activates the focused button or
+            // check box; Enter elsewhere (the prompt's field) answers OK.
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                let key = e.keystroke.key.as_str();
+                let on_control = [&accept, &cancel, &block_box]
+                    .iter()
+                    .any(|h| h.is_focused(window));
+                match key {
+                    "escape" => this.answer_dialog(&id, false, cx),
+                    "enter" | "space" if block_box.is_focused(window) => {
+                        if let Some(ui) = this.dialog_ui.get_mut(&id) {
+                            ui.block = !ui.block;
+                            cx.notify();
+                        }
+                    }
+                    "enter" | "space" if cancel.is_focused(window) => {
+                        this.answer_dialog(&id, false, cx)
+                    }
+                    "enter" => this.answer_dialog(&id, true, cx),
+                    "space" if on_control => this.answer_dialog(&id, true, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    // The origin wraps, never truncates: its end (the registrable domain) is
+                    // what tells sites apart.
+                    .child(
+                        div()
+                            .debug_selector({
+                                let id = tab_id.to_owned();
+                                move || format!("dialog-title-{id}")
+                            })
+                            .text_size(px(t.font.input))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.ink)
+                            .child(title),
+                    )
+                    .when_some(caption, |d, caption| {
+                        d.child(
+                            div()
+                                .text_size(px(t.font.caption))
+                                .text_color(look.ink_3)
+                                .child(caption),
+                        )
+                    }),
+            )
+            .when(!message.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("dialog-message")
+                        .debug_selector({
+                            let id = tab_id.to_owned();
+                            move || format!("dialog-message-{id}")
+                        })
+                        .max_h(px(t.size.row_height * 8.0))
+                        .overflow_y_scroll()
+                        .text_size(px(t.font.row))
+                        .text_color(look.ink_2)
+                        .child(message),
+                )
+            })
+            .when(prompt, |d| {
+                d.child(
+                    div()
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(t.radius.row))
+                        .bg(look.hover)
+                        .border_1()
+                        .border_color(look.line)
+                        .overflow_hidden()
+                        .child(ui.input.clone()),
+                )
+            })
+            .children(block)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .when_some(cancel_label, |d, label| {
+                        d.child(button("dialog-cancel", label, &ui.cancel, false, false))
+                    })
+                    .child(button("dialog-ok", accept_label, &ui.accept, true, true)),
+            );
+        let card_h = self
+            .content_bounds
+            .map_or(600.0, |b| f32::from(b.size.height));
+        Some(
+            div()
+                .id("dialog-scrim")
+                .absolute()
+                .inset_0()
+                // The page beneath gets no pointer input while its dialog is open.
+                .occlude()
+                .bg(t.color.shadow)
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(16.))
+                .pt(px(card_h * t.size.command_bar_top))
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+
     /// Compact mode: the sidebar as a floating overlay over the card, sliding in from the
     /// left (`sidebar_slide_ms`, ease-out quint; instant with reduced motion).
     fn sidebar_overlay(
@@ -1749,6 +2170,21 @@ impl Render for Chrome {
             self.tab_drag = false;
         }
         let overlay = self.sidebar_overlay(window, cx);
+        if let Some(tab_id) = self.focus_dialog.take()
+            && visible_tab_ids(&self.state).contains(&tab_id)
+            && let Some(ui) = self.dialog_ui.get(&tab_id)
+        {
+            let prompt = self
+                .dialogs
+                .get(&tab_id)
+                .is_some_and(|d| d.kind == DialogKind::Prompt);
+            let target = if prompt {
+                ui.input.focus_handle(cx)
+            } else {
+                ui.accept.clone()
+            };
+            window.focus(&target, cx);
+        }
         let t = &self.theme;
         let (from, to) = (self.fade.from, self.fade.to);
         let fade = Animation::new(Duration::from_millis(t.motion.space_fade_ms))
