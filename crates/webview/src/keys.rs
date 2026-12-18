@@ -249,8 +249,13 @@ mod tests {
         assert!(key_edits_text(code("delete"), 0));
         assert!(key_edits_text(code("v"), CONTROL));
         assert!(key_edits_text(code("x"), COMMAND));
-        assert!(!key_edits_text(code("v"), 0), "the CHAR event counts for a plain v");
-        for key in ["up", "down", "left", "right", "pagedown", "pageup", "home", "end", "space"] {
+        assert!(
+            !key_edits_text(code("v"), 0),
+            "the CHAR event counts for a plain v"
+        );
+        for key in [
+            "up", "down", "left", "right", "pagedown", "pageup", "home", "end", "space",
+        ] {
             assert!(!key_edits_text(code(key), 0), "{key}");
         }
     }
