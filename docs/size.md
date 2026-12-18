@@ -24,8 +24,9 @@ reported, the budget is not raised. The same package without lists, measured the
 without lists the package is 342 MB / 111 MB.
 
 Memory and startup run under Xvfb with local pages only and are not checked in CI yet. The memory
-budgets hold today's numbers; discarding long-hidden tabs and a cap on renderer processes (#66,
-task 4) should lower them.
+budgets hold today's numbers. Tabs hidden for longer than `BROWSER_DISCARD_AFTER_SECS` (default
+600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
+"Discarded tabs" below).
 
 ## The package
 
@@ -84,6 +85,24 @@ local pages, each tab its own site on `127.0.0.N`, shows every tab once
 browser processes. PSS splits shared pages between processes and is the number to compare; RSS
 counts them once per process (1 tab: about 1 GB, 20 tabs: about 3.3 GB). First paint is the time
 until the page's colour shows on the X screen. Needs Pillow and `xdotool`.
+
+### Discarded tabs
+
+`--discard-after N` adds a third, warm start per tab count with the discard threshold at N
+seconds and reads the memory once every hidden tab is discarded. Run on 2026-12-18 before the
+lists shipped (#87): release build, no filter lists, the same kind of machine as below, three
+runs; "loaded" and "discarded" come from the same runs:
+
+| Tabs | Hidden tabs | Processes | PSS sum |
+|---|---|---|---|
+| 1 | loaded | 9 | 486–488 MB |
+| 1 | discarded after 5 s | 9 | 486 MB |
+| 20 | loaded | 28 | 883–885 MB |
+| 20 | discarded after 5 s | 8 | 617–628 MB |
+
+With 20 tabs, discarding the 19 hidden ones ends their renderer processes and saves about
+260 MB PSS (30 %); what is left is the browser, GPU and utility processes and the one visible
+tab. These runs were on a busier machine than the budget rows (first paint 0.45–1.23 s).
 
 Numbers above: Linux x86_64, 4 cores (Xeon 2.1 GHz), 16 GB, Xvfb (software rendering), warm
 disk cache, three runs (1 tab cold and warm: five). With 20 tabs there are 28 processes: one renderer per site plus browser,

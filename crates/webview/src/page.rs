@@ -14,6 +14,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::CursorStyle;
 
 use crate::eme;
+use crate::keys;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -189,6 +190,10 @@ pub(crate) struct Shared {
     opened_by_page: AtomicBool,
     /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
     hidden: AtomicBool,
+    /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
+    typed: AtomicBool,
+    /// The current document played sound.
+    played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
     /// the opener's frame.
     opener: Mutex<Option<(UnboundedSender<Msg>, String, String)>>,
@@ -233,6 +238,8 @@ impl Page {
             close_requested: AtomicBool::new(false),
             opened_by_page: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
+            typed: AtomicBool::new(false),
+            played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
             eme_reported: AtomicU64::new(0),
@@ -355,6 +362,21 @@ impl Page {
         }
     }
 
+    /// Whether the user edited text in the current document since it committed (printable
+    /// characters, IME text, Backspace, Delete, cut or paste; see [`keys::char_edits_text`]): it
+    /// may hold input a discard would lose. CEF cannot tell whether a form is dirty or whether a
+    /// `beforeunload` handler would ask. Keys that only move or scroll do not count.
+    pub fn typed(&self) -> bool {
+        self.0.typed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the current document became audible since it committed. CEF reports only the
+    /// start of sound (`AudioHandler::get_audio_parameters`), never its end, so this stays set
+    /// until the next document.
+    pub fn played_audio(&self) -> bool {
+        self.0.played_audio.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn take_receiver(&self) -> Option<UnboundedReceiver<Msg>> {
         lock(&self.0.rx).take()
     }
@@ -428,6 +450,9 @@ impl Page {
 
     /// A key down or up with a Windows virtual-key code.
     pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
+        if down && keys::key_edits_text(windows_key_code, modifiers) {
+            self.0.typed.store(true, Ordering::SeqCst);
+        }
         self.send_key(KeyEvent {
             type_: if down {
                 KeyEventType::RAWKEYDOWN
@@ -443,6 +468,9 @@ impl Page {
     /// Typed text: one `CHAR` event per UTF-16 unit.
     pub(crate) fn chars(&self, text: &str, modifiers: u32) {
         for unit in text.encode_utf16() {
+            if keys::char_edits_text(unit) {
+                self.0.typed.store(true, Ordering::SeqCst);
+            }
             self.send_key(KeyEvent {
                 type_: KeyEventType::CHAR,
                 modifiers,
@@ -475,6 +503,7 @@ impl Page {
     }
 
     pub(crate) fn ime_commit(&self, text: &str) {
+        self.0.typed.store(true, Ordering::SeqCst);
         if let Some(host) = self.host() {
             host.ime_commit_text(Some(&CefString::from(text)), None, 0);
         }
@@ -659,6 +688,9 @@ wrap_client! {
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(PageFocusHandler::new(self.shared.clone()))
+        }
+        fn audio_handler(&self) -> Option<AudioHandler> {
+            Some(AudibleWatcher::new(self.shared.clone()))
         }
 
         fn on_process_message_received(
@@ -1019,6 +1051,9 @@ wrap_load_handler! {
             let Some(frame) = frame else { return };
             if frame.is_main() == 1 {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
+                // A new document: nothing typed into it and no sound yet.
+                self.shared.typed.store(false, Ordering::SeqCst);
+                self.shared.played_audio.store(false, Ordering::SeqCst);
                 let count = lock(&self.shared.blocked).committed();
                 self.shared.send(Event::BlockedCount(count));
             } else {
@@ -1528,6 +1563,25 @@ wrap_focus_handler! {
         }
 
         fn on_take_focus(&self, _browser: Option<&mut Browser>, _next: i32) {}
+    }
+}
+
+wrap_audio_handler! {
+    struct AudibleWatcher {
+        shared: Arc<Shared>,
+    }
+
+    impl AudioHandler {
+        fn audio_parameters(
+            &self,
+            _browser: Option<&mut Browser>,
+            _params: Option<&mut AudioParameters>,
+        ) -> i32 {
+            // CEF asks each time the page becomes audible. Refusing the capture keeps normal
+            // playback (accepting it would mute the page); only the fact is kept.
+            self.shared.played_audio.store(true, Ordering::SeqCst);
+            0
+        }
     }
 }
 

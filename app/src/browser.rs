@@ -4,7 +4,7 @@
 //! the session (debounced). Contract: `docs/contracts/bridge.md`.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use browser_chrome::{Chrome, DialogReply, ExitFullscreen, ProtectedContentReply, Theme};
 use browser_model::{Command, Effect, ProtectedContentPrompts, State};
@@ -16,12 +16,16 @@ use gpui::{
 
 use crate::session::Session;
 use crate::tabs::{
-    apply_tab_event, dialog_request, fullscreen_on_screen, page_may_close, retain_open_tabs,
-    revived_tab, tabs_to_open, visible_tabs,
+    Keep, apply_tab_event, close_page_opened_tab, dialog_request, discard_threshold,
+    discarded_tabs, fullscreen_on_screen, page_may_close, reopen_url, retain_open_tabs,
+    revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// The longest pause between two checks for hidden pages to discard.
+const DISCARD_CHECK_MAX: Duration = Duration::from_secs(30);
 
 struct Page {
     view: Entity<WebView>,
@@ -33,11 +37,20 @@ pub struct Browser {
     chrome: Entity<Chrome>,
     /// One webview per tab that has been shown (or opened by a page), by tab id. A tab gets its
     /// webview when it first becomes visible, so a restored session loads only what is shown.
+    /// A page hidden for longer than `discard_after` is dropped (discarded); showing its tab
+    /// again opens a new one at the tab's last committed URL.
     pages: HashMap<String, Page>,
+    /// When each hidden page was hidden.
+    hidden_since: HashMap<String, Instant>,
+    /// The `BROWSER_DISCARD_AFTER_SECS` setting; zero turns discarding off.
+    discard_after: Duration,
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
-    opened_by_page: HashSet<String>,
+    /// Values: the tab whose page opened it, shown again when it closes itself.
+    opened_by_page: HashMap<String, String>,
+    /// The last URL each tab's page committed in this run: a discarded tab reopens there.
+    committed: HashMap<String, String>,
     /// Tabs whose browser died without the app closing it: no new webview until a user action
     /// ([`revived_tab`]).
     dead: HashSet<String>,
@@ -121,8 +134,11 @@ impl Browser {
             state,
             chrome,
             pages: HashMap::new(),
+            hidden_since: HashMap::new(),
+            discard_after: discard_threshold(std::env::var_os("BROWSER_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
-            opened_by_page: HashSet::new(),
+            opened_by_page: HashMap::new(),
+            committed: HashMap::new(),
             dead: HashSet::new(),
             fullscreen: HashSet::new(),
             fullscreen_shown: Vec::new(),
@@ -133,7 +149,66 @@ impl Browser {
             _subscriptions: [commands, exit_fullscreen, replies, protected, quit],
         };
         this.sync(window, cx);
+        this.start_discard_timer(window, cx);
         this
+    }
+
+    /// Checks for hidden pages to discard on a timer (never per frame): every `discard_after`,
+    /// at most every [`DISCARD_CHECK_MAX`], so a page goes at most that much after its time.
+    fn start_discard_timer(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.discard_after.is_zero() {
+            return;
+        }
+        let period = self
+            .discard_after
+            .clamp(Duration::from_secs(1), DISCARD_CHECK_MAX);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(period).await;
+                if this
+                    .update_in(cx, |this, window, cx| this.discard_hidden(window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Drops the pages that have been hidden for `discard_after` and that nothing keeps
+    /// ([`should_discard`]): their browsers close and their renderer memory is released. The
+    /// tabs stay as they are in the model; only showing one opens it again (`sync`).
+    fn discard_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let discard: Vec<String> = self
+            .pages
+            .iter()
+            .filter(|(id, page)| {
+                let page = page.view.read(cx).page();
+                let keep = Keep {
+                    audio: page.played_audio(),
+                    fullscreen: self.fullscreen.contains(*id),
+                    dialog: self.dialogs.contains_key(*id),
+                    typed: page.typed(),
+                };
+                let hidden_for = self.hidden_since.get(*id).map(|since| now - *since);
+                should_discard(hidden_for, self.discard_after, keep)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if discard.is_empty() {
+            return;
+        }
+        for id in &discard {
+            // Dropping the webview closes its browser without `beforeunload`.
+            self.pages.remove(id);
+            self.forget(id, cx);
+            if let Some(tab) = self.state.tab_mut(id) {
+                tab.loading = false;
+            }
+        }
+        self.sync(window, cx);
     }
 
     /// Applies a chrome command and executes its effect.
@@ -248,7 +323,8 @@ impl Browser {
                             }
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));
                             self.adopt(&new_id, view, window, cx);
-                            self.opened_by_page.insert(new_id.clone());
+                            self.opened_by_page
+                                .insert(new_id.clone(), tab_id.to_owned());
                             self.focus_tab(&new_id, window, cx);
                         }
                         None => {
@@ -263,7 +339,7 @@ impl Browser {
                     let url = url.clone();
                     self.open_page(&new_id, &url, window, cx);
                     self.with_page(&new_id, cx, |p| p.set_opened_by_page());
-                    self.opened_by_page.insert(new_id);
+                    self.opened_by_page.insert(new_id, tab_id.to_owned());
                 }
             }
             Event::BlockedCount(count) => {
@@ -327,14 +403,16 @@ impl Browser {
                     self.sync(window, cx);
                     return;
                 }
-                self.on_command(
-                    Command::CloseTab {
-                        tab_id: tab_id.to_owned(),
-                    },
-                    window,
-                    cx,
-                );
-                return;
+                // Its opener is shown again, not the neighbour (which may be discarded).
+                let opener = self.opened_by_page.get(tab_id).cloned();
+                if let Ok(Effect::Closed { tab_ids }) =
+                    close_page_opened_tab(&mut self.state, tab_id, opener.as_deref())
+                {
+                    for id in tab_ids {
+                        self.pages.remove(&id);
+                        self.forget(&id, cx);
+                    }
+                }
             }
             Event::ProtectedContentRequested { page_url, load } => {
                 // At most one prompt per page load; none once allowed (#89).
@@ -352,6 +430,9 @@ impl Browser {
                 }
                 if !apply_tab_event(&mut self.state, tab_id, event) {
                     return;
+                }
+                if let (Event::AddressChanged(_), Some(tab)) = (event, self.state.tab_mut(tab_id)) {
+                    self.committed.insert(tab_id.to_owned(), tab.url.clone());
                 }
             }
         }
@@ -400,9 +481,10 @@ impl Browser {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A dialog whose tab is gone is cancelled (dropping it answers Cancel / Stay).
         retain_open_tabs(&mut self.dialogs, &self.state);
+        retain_open_tabs(&mut self.committed, &self.state);
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
-            if let Some(url) = self.state.tab_mut(&id).map(|t| t.url.clone()) {
+            if let Some(url) = reopen_url(&self.state, &self.committed, &id) {
                 self.open_page(&id, &url, window, cx);
             }
         }
@@ -410,6 +492,13 @@ impl Browser {
         for (id, page) in &self.pages {
             page.view.read(cx).page().set_hidden(!visible.contains(id));
         }
+        // The discard clock of each hidden page starts when it is hidden.
+        track_hidden(
+            &mut self.hidden_since,
+            self.pages.keys(),
+            &visible,
+            Instant::now(),
+        );
         // A hidden page never keeps keyboard focus.
         let hidden_focused = self
             .pages
@@ -448,9 +537,11 @@ impl Browser {
             self.protected.close_all();
         }
         let prompts = self.protected.open().clone();
+        let discarded = discarded_tabs(&self.state, |id| self.pages.contains_key(id), &self.dead);
         let state = self.state.clone();
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_views(views, cx);
+            chrome.set_discarded(discarded, cx);
             chrome.set_protected_content_prompts(prompts, cx);
             if chrome.state() != &state {
                 chrome.set_state(state, cx);

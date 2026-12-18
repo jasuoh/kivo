@@ -131,6 +131,27 @@ pub fn control_char(key: &str) -> Option<u16> {
     (key == "enter").then_some(u16::from(b'\r'))
 }
 
+/// Whether a typed character (a CEF `CHAR` event) edits text: printable characters do;
+/// Space, Enter, Tab, Escape and other control characters do not (they also scroll, submit,
+/// move focus or close). Used to keep a page that may hold unsubmitted input loaded.
+pub fn char_edits_text(unit: u16) -> bool {
+    !(unit <= 0x20 || unit == 0x7f || (0x80..0xa0).contains(&unit))
+}
+
+/// Whether a key press edits text: Backspace, Delete, and cut or paste (Ctrl or Command with X
+/// or V). Arrows, Page Up/Down, Home/End and other keys only move or scroll.
+pub fn key_edits_text(windows_key_code: i32, modifiers: u32) -> bool {
+    const BACKSPACE: i32 = 0x08;
+    const DELETE: i32 = 0x2e;
+    const X: i32 = 0x58;
+    const V: i32 = 0x56;
+    match windows_key_code {
+        BACKSPACE | DELETE => true,
+        X | V => modifiers & (CONTROL | COMMAND) != 0,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +234,30 @@ mod tests {
         assert_eq!(windows_key_code("fn"), None);
         assert_eq!(windows_key_code("ä"), None);
         assert_eq!(windows_key_code("unknown"), None);
+    }
+
+    #[test]
+    fn only_text_edits_count_as_typing() {
+        for c in ['a', 'Z', '1', '.', 'ü', '€'] {
+            assert!(char_edits_text(c as u16), "{c:?}");
+        }
+        for c in [' ', '\r', '\t', '\u{1b}', '\u{7f}'] {
+            assert!(!char_edits_text(c as u16), "{c:?}");
+        }
+        let code = |k: &str| windows_key_code(k).unwrap();
+        assert!(key_edits_text(code("backspace"), 0));
+        assert!(key_edits_text(code("delete"), 0));
+        assert!(key_edits_text(code("v"), CONTROL));
+        assert!(key_edits_text(code("x"), COMMAND));
+        assert!(
+            !key_edits_text(code("v"), 0),
+            "the CHAR event counts for a plain v"
+        );
+        for key in [
+            "up", "down", "left", "right", "pagedown", "pageup", "home", "end", "space",
+        ] {
+            assert!(!key_edits_text(code(key), 0), "{key}");
+        }
     }
 
     #[test]

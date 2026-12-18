@@ -1,6 +1,6 @@
 //! The chrome view: window ground, sidebar, content card and command bar.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,8 @@ pub struct Chrome {
     content_bounds: Option<Bounds<Pixels>>,
     /// The pages (`crates/webview` views) by tab id; only the visible tabs' views are drawn.
     views: HashMap<String, AnyView>,
+    /// Tabs without a loaded page (discarded, or restored and not shown yet): drawn dimmed.
+    discarded: HashSet<String>,
     /// The active page is fullscreen: Escape asks to leave it ([`ExitFullscreen`]).
     fullscreen: bool,
     /// The fullscreen notice and the generation of its timer.
@@ -224,6 +226,7 @@ impl Chrome {
             handles: HashMap::new(),
             content_bounds: None,
             views: HashMap::new(),
+            discarded: HashSet::new(),
             fullscreen: false,
             fullscreen_notice: None,
             fade: Fade {
@@ -261,6 +264,15 @@ impl Chrome {
     pub fn set_views(&mut self, views: HashMap<String, AnyView>, cx: &mut Context<Self>) {
         self.views = views;
         cx.notify();
+    }
+
+    /// The tabs whose page is not loaded (discarded, or restored and not shown yet). Their
+    /// rows and tiles are dimmed; showing one loads it again.
+    pub fn set_discarded(&mut self, discarded: HashSet<String>, cx: &mut Context<Self>) {
+        if self.discarded != discarded {
+            self.discarded = discarded;
+            cx.notify();
+        }
     }
 
     /// A page on screen entered (`true`) or the last one left fullscreen: entering shows a
@@ -1095,11 +1107,18 @@ impl Chrome {
                 )
                 .into_any_element();
         }
+        // A discarded tab's icon recedes like the shield when it is off.
+        let dim = self.discarded.contains(&tab.id);
         if let Some(image) = self.favicon_image(tab) {
-            return img(image).size(size).flex_none().into_any_element();
+            return img(image)
+                .size(size)
+                .flex_none()
+                .when(dim, |d| d.opacity(0.6))
+                .into_any_element();
         }
         let letter = favicon::tile_letter(&self.shown_url(tab));
         div()
+            .when(dim, |d| d.opacity(0.6))
             .size(size)
             .flex_none()
             .flex()
@@ -1159,7 +1178,13 @@ impl Chrome {
             .items_center()
             .gap(px(gap))
             .rounded(px(radius))
-            .text_color(if active { look.ink } else { look.ink_2 })
+            .text_color(if active {
+                look.ink
+            } else if self.discarded.contains(&tab.id) {
+                look.ink_3
+            } else {
+                look.ink_2
+            })
             .when(active, |d| {
                 d.bg(look.active).font_weight(FontWeight::MEDIUM)
             })
