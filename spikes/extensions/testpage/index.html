@@ -1,0 +1,14 @@
+<!doctype html><title>start</title>
+<h1>Extension spike page</h1>
+<form><input name="username" autocomplete="username" placeholder="user"><input type="password" name="password" autocomplete="current-password" placeholder="password"><button>Log in</button></form>
+<div id="out" style="font:16px monospace;white-space:pre-wrap"></div>
+<script>
+let added = 0;
+new MutationObserver(m => m.forEach(r => r.addedNodes.forEach(n => { if (n.nodeType === 1 && n.id !== 'out') added++; }))).observe(document.documentElement, {childList: true, subtree: true});
+setInterval(() => {
+  const h = window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+  const s = 'page: reactHook=' + typeof h + (h && h.renderers ? ' renderers=' + h.renderers.size : '') + ' addedNodes=' + added + ' injected=' + (document.body.dataset.injected || 'no') + ' customEls=' + [...document.querySelectorAll('*')].filter(e => e.tagName.includes('-')).map(e => e.tagName).join(',');
+  document.getElementById('out').textContent = s;
+  if (!document.title.startsWith('probe')) document.title = s;
+}, 1000);
+</script>
