@@ -1,0 +1,12 @@
+<!-- Manual test page (#59): cosmetic CSS in every frame. Serve this folder twice:
+     python3 -m http.server 8001 --bind 127.0.0.1 and python3 -m http.server 8002 --bind 127.0.0.1,
+     put a list with `##div.ad-banner` where the app finds lists (app/src/filters.rs) and open
+     http://127.0.0.1:8001/shield-frames.html. localhost is another site than 127.0.0.1, so the
+     second iframe runs in its own renderer process. No red box may show. -->
+<!doctype html><meta charset="utf-8"><title>shield-frames</title>
+<body style="font:16px sans-serif">
+<h3>main frame</h3>
+<div class="ad-banner" style="background:red;color:#fff;padding:8px">AD IN MAIN FRAME</div>
+<p>same-origin iframe:</p><iframe src="/shield-frames-child.html" width="500" height="110"></iframe>
+<p>cross-site iframe (localhost:8002):</p><iframe src="http://localhost:8002/shield-frames-child.html" width="500" height="110"></iframe>
+</body>

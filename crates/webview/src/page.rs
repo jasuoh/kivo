@@ -50,6 +50,8 @@ pub enum Event {
     /// `alert`, `confirm`, `prompt` or `beforeunload`: draw it tab-modal with the origin.
     /// Dropping every clone without answering cancels it.
     Dialog(JsDialog),
+    /// CEF dropped the page's pending dialog (navigation, reload): hide it unanswered.
+    DialogReset,
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
@@ -935,13 +937,14 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            // Called once the main frame committed: the new document's blocked count, then the
-            // shield's cosmetic CSS for it.
-            let Some(frame) = frame.filter(|f| f.is_main() == 1) else {
-                return;
-            };
-            let count = lock(&self.shared.blocked).committed();
-            self.shared.send(Event::BlockedCount(count));
+            // Called once a frame committed. The main frame: the new document's blocked count.
+            // Every frame, iframes in other processes included: the shield's cosmetic CSS for
+            // its own URL (`shield::cosmetic_script` says why in the page's main world).
+            let Some(frame) = frame else { return };
+            if frame.is_main() == 1 {
+                let count = lock(&self.shared.blocked).committed();
+                self.shared.send(Event::BlockedCount(count));
+            }
             let url = CefString::from(&frame.url()).to_string();
             if let Some(script) = shield::cosmetic_script(&url) {
                 frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
@@ -1169,8 +1172,11 @@ impl Drop for DialogReply {
 #[derive(Clone)]
 pub struct JsDialog {
     pub kind: DialogKind,
-    /// The page origin, to show with the dialog (empty for `beforeunload`).
+    /// The URL of the frame that asked, to show its origin (for `beforeunload` the main frame).
     pub origin: String,
+    /// The main frame's current URL as CEF reports it: the page that asks, also while a typed
+    /// navigation away from it waits on `beforeunload` (the model already holds the target).
+    pub page_url: String,
     pub message: String,
     pub default_prompt: String,
     reply: Arc<DialogReply>,
@@ -1198,6 +1204,14 @@ impl JsDialog {
     }
 }
 
+/// The main frame's current (committed) URL, empty if CEF gives none.
+fn main_frame_url(browser: Option<&mut Browser>) -> String {
+    browser
+        .and_then(|b| b.main_frame())
+        .map(|f| CefString::from(&f.url()).to_string())
+        .unwrap_or_default()
+}
+
 wrap_jsdialog_handler! {
     struct PageJsDialogHandler {
         shared: Arc<Shared>,
@@ -1206,7 +1220,7 @@ wrap_jsdialog_handler! {
     impl JsdialogHandler {
         fn on_jsdialog(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             origin_url: Option<&CefString>,
             dialog_type: JsdialogType,
             message_text: Option<&CefString>,
@@ -1223,6 +1237,7 @@ wrap_jsdialog_handler! {
             self.shared.send(Event::Dialog(JsDialog {
                 kind,
                 origin: text(origin_url),
+                page_url: main_frame_url(browser),
                 message: policy::plain_text(&text(message_text), TEXT_MAX_CHARS),
                 default_prompt: policy::plain_text(&text(default_prompt_text), TEXT_MAX_CHARS),
                 reply: Arc::new(DialogReply(Mutex::new(Some(callback.clone())))),
@@ -1232,15 +1247,17 @@ wrap_jsdialog_handler! {
 
         fn on_before_unload_dialog(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             message_text: Option<&CefString>,
             is_reload: i32,
             callback: Option<&mut JsdialogCallback>,
         ) -> i32 {
             let Some(callback) = callback else { return 0 };
+            let page_url = main_frame_url(browser);
             self.shared.send(Event::Dialog(JsDialog {
                 kind: DialogKind::BeforeUnload { reload: is_reload == 1 },
-                origin: String::new(),
+                origin: page_url.clone(),
+                page_url,
                 message: policy::plain_text(&text(message_text), TEXT_MAX_CHARS),
                 default_prompt: String::new(),
                 reply: Arc::new(DialogReply(Mutex::new(Some(callback.clone())))),
@@ -1248,7 +1265,9 @@ wrap_jsdialog_handler! {
             1
         }
 
-        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {}
+        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {
+            self.shared.send(Event::DialogReset);
+        }
 
         fn on_dialog_closed(&self, _browser: Option<&mut Browser>) {}
     }

@@ -1,5 +1,6 @@
 //! Ad and tracker blocking in the page handlers (`crates/shield`): one shield for every page,
-//! checked on CEF's IO thread for each request, and the cosmetic CSS injected on page load.
+//! checked on CEF's IO thread for each request, and the cosmetic CSS injected into every frame
+//! on load.
 
 use std::sync::RwLock;
 
@@ -36,7 +37,15 @@ pub(crate) fn check(url: &str, source_url: &str, kind: ResourceType) -> Decision
 }
 
 /// JavaScript that adds the shield's cosmetic CSS for `url` as a `<style>` element, or `None`
-/// when there is nothing to hide. App-to-page only: the script reports nothing back.
+/// when there is nothing to hide. App-to-page only: the script reports nothing back. Run in
+/// every frame with that frame's URL (`PageLoadHandler::on_load_start`).
+///
+/// It runs in the page's main world, so the page can see and remove the `<style>` element.
+/// CEF 158 offers nothing better: `ExecuteJavaScript` and the V8 contexts of the render process
+/// handler are main world only, there is no user-origin stylesheet (the browser setting
+/// `user_style_sheet_location` is gone, extensions' `insertCSS` is not available), and an
+/// isolated world through DevTools (`Page.addScriptToEvaluateOnNewDocument` with `worldName`)
+/// hides only the script: its `<style>` element lives in the same DOM the page sees.
 pub(crate) fn cosmetic_script(url: &str) -> Option<String> {
     let css = SHIELD
         .read()

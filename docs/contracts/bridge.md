@@ -57,7 +57,26 @@ the browser.** Therefore:
   Escape left fullscreen; the page saw neither key).
 - **Prompts are drawn by the chrome, tab-modal and show the origin.** None of them blocks the
   chrome or closing the tab:
-  - JS dialogs (`alert`, `confirm`, `prompt`, `beforeunload`).
+  - JS dialogs (`alert`, `confirm`, `prompt`, `beforeunload`): drawn over the tab's own content
+    slot only (in split view, its half); other tabs and the chrome stay usable and the page
+    beneath gets no pointer input. The sender is shown as its WHATWG origin only,
+    `scheme://host[:port]` (punycode host) of the URL CEF reports for the frame, never a path,
+    query or user info; opaque origins show only the scheme (`data:`, `file:`, `blob:` without
+    an inner origin) or `about:blank` / `about:srcdoc`. `beforeunload` shows the main frame URL
+    CEF reports when it asks (the page being left, never the model's `tab.url`, which already
+    holds a typed target); another dialog without a frame URL shows "This page". Message and
+    prompt default are plain text capped at 1000 characters; the `beforeunload` message is never
+    shown ("Leave site?" / "Reload site?" with Stay and Leave). A new dialog takes keyboard
+    focus only if focus is already in its tab (its page or its previous dialog); otherwise it
+    waits until the user activates its tab, clicks it, or focus comes back to its tab's page
+    (the command bar closes). Dialogs are counted per tab and the origin of the main frame URL
+    CEF reports (not the frame that asks, so other subdomains or ports do not escape): from the
+    2nd one the dialog offers to block more; once blocked, until the tab closes (navigation does
+    not reset it), that page origin's dialogs in that tab are answered at once: alerts
+    dismissed, confirm and prompt cancelled, `beforeunload` leaves. A user navigation (load,
+    back, forward, reload) cancels the tab's pending dialog first; `Event::DialogReset` (CEF
+    dropped the dialog on navigation or close) hides it unanswered, and closing the tab cancels
+    it.
   - Permissions (camera, microphone, location, notifications, clipboard read, screen capture,
     MIDI, …): denied by default in M1 without a prompt; prompting and remembering per site
     come later.
@@ -130,9 +149,9 @@ draws the webview of each visible tab in its content card (split view: one per h
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
-requests, links opened in a new tab, fullscreen changes, JS dialogs and `Closed`. A page's
-`window.close()` closes its tab only if a page opened that tab (popup or link opened in a new
-tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
+requests, links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
+dropped the pending dialog) and `Closed`. A page's `window.close()` closes its tab only if a
+page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
 app adds it as a tab in the opener's space without going through `NewTab` or `resolve_input`
 with `State::open_page_tab`.
