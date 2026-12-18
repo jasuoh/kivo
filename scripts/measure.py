@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Startup time and memory of the browser (#66), with local pages only.
+
+Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build:
+
+    xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/browser/browser-app
+
+For each tab count (default 1 and 20) the script starts the browser with a fresh, temporary
+profile and that many pages, each from its own local HTTP server on 127.0.0.N (a separate site
+per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
+load only when shown, so the script then shows every tab once (Ctrl+Tab, needs `xdotool`) and
+returns to the first. It reports:
+
+- first paint: seconds from start until the page's colour shows on the X screen (polled);
+- RSS and PSS, summed over the browser process and all its children (renderers, GPU, utility),
+  after the browser has idled for --settle seconds. RSS counts shared pages once per process,
+  PSS splits them; PSS is the honest total.
+
+Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
+Needs Pillow (`PIL.ImageGrab`) for the screen polling.
+"""
+
+import argparse
+import functools
+import http.server
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PIL import ImageGrab
+
+# A colour no chrome element uses: when enough of the screen has it, a page has painted.
+PAGE_RGB = (255, 0, 255)
+PAGE = "<!doctype html><title>{n}</title><body style='margin:0;background:#ff00ff'>tab {n}</body>"
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def descendants(root: int) -> list[int]:
+    children: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+        except OSError:
+            continue
+        # The command name may contain spaces and parentheses: the ppid follows the last ')'.
+        ppid = int(stat.rsplit(")", 1)[1].split()[1])
+        children.setdefault(ppid, []).append(int(entry.name))
+    found, todo = [], [root]
+    while todo:
+        pid = todo.pop()
+        found.append(pid)
+        todo.extend(children.get(pid, []))
+    return found
+
+
+def memory_kib(pids: list[int]) -> tuple[int, int]:
+    rss = pss = 0
+    for pid in pids:
+        try:
+            for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+                if line.startswith("Rss:"):
+                    rss += int(line.split()[1])
+                elif line.startswith("Pss:"):
+                    pss += int(line.split()[1])
+        except OSError:
+            pass  # exited in between
+    return rss, pss
+
+
+def page_painted() -> bool:
+    image = ImageGrab.grab(xdisplay=None).convert("RGB").resize((160, 100))
+    hits = sum(1 for pixel in image.get_flattened_data() if pixel == PAGE_RGB)
+    return hits > 160 * 100 // 10
+
+
+def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[str]) -> dict:
+    with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
+        for n in range(1, tabs + 1):
+            Path(tmp, f"tab-{n}.html").write_text(PAGE.format(n=n))
+        handler = functools.partial(QuietHandler, directory=tmp)
+        servers, pages = [], []
+        for n in range(1, tabs + 1):
+            server = http.server.ThreadingHTTPServer((f"127.0.0.{n + 1}", 0), handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            servers.append(server)
+            pages.append(f"http://127.0.0.{n + 1}:{server.server_address[1]}/tab-{n}.html")
+        env = dict(os.environ, XDG_DATA_HOME=str(Path(tmp, "data")))
+        start = time.monotonic()
+        browser = subprocess.Popen(
+            [binary, *pages, *extra],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            first_paint = None
+            while time.monotonic() - start < timeout and browser.poll() is None:
+                if page_painted():
+                    first_paint = time.monotonic() - start
+                    break
+                time.sleep(0.02)
+            if browser.poll() is not None:
+                sys.exit(f"browser exited with {browser.returncode} before the first paint")
+            for _ in range(tabs if tabs > 1 else 0):
+                subprocess.run(["xdotool", "key", "ctrl+Tab"], check=True)
+                time.sleep(0.5)
+            time.sleep(settle)
+            pids = descendants(browser.pid)
+            rss, pss = memory_kib(pids)
+        finally:
+            os.killpg(browser.pid, signal.SIGTERM)
+            try:
+                browser.wait(10)
+            except subprocess.TimeoutExpired:
+                os.killpg(browser.pid, signal.SIGKILL)
+                browser.wait()
+            for server in servers:
+                server.shutdown()
+    return {"tabs": tabs, "first_paint": first_paint, "processes": len(pids), "rss": rss, "pss": pss}
+
+
+def main() -> None:
+    args, extra = sys.argv[1:], []
+    if "--" in args:
+        at = args.index("--")
+        args, extra = args[:at], args[at + 1 :]
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("binary", help="browser-app executable")
+    parser.add_argument("--tabs", type=int, nargs="+", default=[1, 20])
+    parser.add_argument("--settle", type=float, default=10.0, help="idle seconds before memory")
+    parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a paint")
+    opts = parser.parse_args(args)
+    if not os.environ.get("DISPLAY"):
+        sys.exit("no DISPLAY: run under xvfb-run (see the docstring)")
+
+    print("| Tabs | First paint | Processes | RSS sum | PSS sum |")
+    print("|---|---|---|---|---|")
+    for tabs in opts.tabs:
+        r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra)
+        paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
+        print(
+            f"| {tabs} | {paint} | {r['processes']} "
+            f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    main()
