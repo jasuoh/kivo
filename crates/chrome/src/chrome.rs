@@ -17,9 +17,7 @@ use gpui::{
 
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin};
 use crate::favicon;
-use crate::palette::{
-    BarMode, HISTORY_ROWS, Suggestion, SuggestionKind, new_space_command, plain, suggestions,
-};
+use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 
@@ -701,10 +699,13 @@ impl Chrome {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let history =
-            self.history
-                .borrow()
-                .search(&self.state.active_space_id, &query, now, HISTORY_ROWS);
+        // More than fit: pages already listed as tabs or bookmarks are skipped.
+        let history = self.history.borrow().search(
+            &self.state.active_space_id,
+            &query,
+            now,
+            self.theme.size.command_bar_rows,
+        );
         bar.suggestions = suggestions(
             &query,
             bar.mode,

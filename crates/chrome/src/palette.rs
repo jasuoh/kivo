@@ -43,7 +43,7 @@ impl SuggestionKind {
 /// At most this many bookmark rows, so actions still fit below them.
 pub const BOOKMARK_ROWS: usize = 3;
 
-/// At most this many history rows; the chrome asks the history for this many.
+/// At most this many history rows.
 pub const HISTORY_ROWS: usize = 3;
 
 /// One row of the command bar.
@@ -175,16 +175,21 @@ pub fn suggestions(
             .filter(|b| {
                 b.title.to_lowercase().contains(&needle) || b.url.to_lowercase().contains(&needle)
             })
-            .map(|b| (SuggestionKind::Bookmark, b.url.as_str(), b.title.as_str()))
-            .take(BOOKMARK_ROWS);
+            .map(|b| (SuggestionKind::Bookmark, b.url.as_str(), b.title.as_str()));
         let visits = history
             .iter()
-            .map(|h| (SuggestionKind::History, h.url.as_str(), h.title.as_str()))
-            .take(HISTORY_ROWS);
+            .map(|h| (SuggestionKind::History, h.url.as_str(), h.title.as_str()));
+        // The caps count rows shown: URLs already listed do not use them up.
+        let (mut n_marks, mut n_visits) = (0, 0);
         for (kind, url, title) in marks.chain(visits) {
-            if !shown.insert(url) {
+            let n = match kind {
+                SuggestionKind::Bookmark => (&mut n_marks, BOOKMARK_ROWS),
+                _ => (&mut n_visits, HISTORY_ROWS),
+            };
+            if *n.0 == n.1 || !shown.insert(url) {
                 continue;
             }
+            *n.0 += 1;
             let title = plain(title, title_max_chars);
             out.push(Suggestion {
                 kind,
@@ -671,6 +676,41 @@ mod tests {
         );
         assert_eq!(SuggestionKind::Bookmark.label(), "Bookmark");
         assert_eq!(SuggestionKind::History.label(), "History");
+    }
+
+    #[test]
+    fn duplicates_do_not_use_up_the_history_rows() {
+        let state = state_with_tabs();
+        let found = history(&[
+            ("https://rust-lang.org/", "Rust"),
+            ("https://rust-lang.org/", "Rust again"),
+            ("https://a.example/", "Rust a"),
+            ("https://b.example/", "Rust b"),
+            ("https://c.example/", "Rust c"),
+            ("https://d.example/", "Rust d"),
+        ]);
+        let s = suggestions(
+            "rust",
+            BarMode::Navigate,
+            &state,
+            &found,
+            &palette(),
+            200,
+            8,
+        );
+        let rows: Vec<_> = s
+            .iter()
+            .filter(|s| s.kind == SuggestionKind::History)
+            .map(|s| s.detail.as_str())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "https://a.example/",
+                "https://b.example/",
+                "https://c.example/"
+            ]
+        );
     }
 
     #[test]
