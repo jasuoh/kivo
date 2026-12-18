@@ -1,8 +1,8 @@
-# 0004 – Extensions: CEF's built-in support, contained, before a Chromium fork
+# 0004 – Extensions: CEF's built-in support now, a patched CEF for password managers next
 
 - **Date:** 2026-12-18
-- **Status:** proposed (the owner decides on #19)
-- **Deciders:** Jakob (owner); spike and write-up with Claude Code
+- **Status:** accepted (owner, 2026-12-18, issue #19)
+- **Deciders:** Jakob (owner decision on #19: "We need extensions and password managers."); spike and write-up with Claude Code
 
 ## Context
 
@@ -19,9 +19,24 @@ Setup: the `single` webview example (`crates/webview/examples/single.rs`, unchan
 its command line on to CEF), a fresh profile, and `--load-extension=<unpacked dir>`. Test page
 and probe extension: `spikes/extensions/` (`run.sh` repeats the run). Extensions tested:
 `spikes/extensions/probe` (ours, MV3), React Developer Tools built from `facebook/react@9b68ed6`
-(`yarn build-for-devtools-prod`, `yarn build:chrome`, because the project publishes no
-release archive), and Bitwarden `dist-chrome-2026.9.3.zip` from the `browser-v2026.9.3` GitHub
+(because the project publishes no release archive), and Bitwarden `dist-chrome-2026.9.3.zip` from the `browser-v2026.9.3` GitHub
 release (sha256 `7185bad74d44b1d7e81b3dc9858a206bf9debff272d7e5bfc7f56a4b9d942ca0`). Downloads stayed in `/tmp`; none are committed.
+
+The React check is reproducible without a CDN or the Web Store:
+`spikes/extensions/react/build.sh <facebook/react checkout>` builds React
+(`yarn build-for-devtools-prod`) and the extension (`yarn build:chrome`). It also bundles
+`react/app.js` (`App > Counter`) against that local React build into `testpage/react-app.js`,
+which `testpage/react.html` loads. Then:
+`run.sh <checkout>/packages/react-devtools-extensions/chrome/build/unpacked react.html`.
+
+To test an extension page as a top-level page, one line of `crates/webview/src/policy.rs`
+(`top_level_allowed`) was changed locally. It was reverted and is not committed; the Trust rules
+below forbid this:
+
+```diff
+-        "http" | "https" => url.host_str().is_some_and(|h| !h.is_empty()),
++        "http" | "https" | "chrome-extension" => url.host_str().is_some_and(|h| !h.is_empty()),
+```
 
 | What | Result |
 |---|---|
@@ -34,9 +49,10 @@ release (sha256 `7185bad74d44b1d7e81b3dc9858a206bf9debff272d7e5bfc7f56a4b9d942ca
 | `chrome.action.openPopup()` without a Chrome window | fails: "Could not find an active browser window" |
 | **`chrome.windows.create({url})`** | **opens a native Chrome-style browser window with Chrome's own toolbar, address bar and extensions menu, outside our chrome.** `openPopup` then works in it. A Chrome-style window does not get the client that applies our navigation and popup rules or the shield (we did not measure blocking in it) |
 | DevTools (F12) with an extension's `devtools_page` | works. Probe panel created; React DevTools adds Components, Profiler and Suspense, and Components shows the tree `App > Counter` |
-| Extension pages (`chrome-extension://<id>/popup.html`) in an off-screen browser | render, with working `chrome.*` APIs. We had to relax the top-level scheme rule for this test (local only, reverted); the Bitwarden popup shows its start screen |
+| Extension pages (`chrome-extension://<id>/popup.html`) in an off-screen browser | render, with working `chrome.*` APIs. For this test we had to relax the top-level scheme rule (the patch above); the Bitwarden popup shows its start screen |
 | Bitwarden service worker | starts and writes its storage. At startup it contacted `api.bitwarden.com` (the sandbox proxy blocked it). Log-in and autofill were not tested: no account and no network |
-| Requests nobody asked for | one React DevTools run also showed 4 requests to `dl.google.com` and 2 to `edgedl.me.gvt1.com` (blocked by the sandbox proxy). The next run did not repeat them, and a run without extensions did not show them. Cause unknown |
+| Requests nobody asked for | one React DevTools run also showed 4 requests to `dl.google.com` and 2 to `edgedl.me.gvt1.com` (blocked by the sandbox proxy). The next run did not repeat them, and a run without extensions did not show them. The proxy log covers the whole session, and other agents ran browsers at the same time, so these requests are **not** attributed to extensions. Attributing them needs a net log per process (#95) |
+| Does the shield see extension service-worker requests? | not measured. By code reading, no: the shield hooks only the `CefClient` of our own browsers (`crates/webview/src/page.rs`). Requests from a service worker have no browser and reach only a `CefRequestContextHandler::GetResourceRequestHandler`, which we do not implement |
 | Component extensions in every profile (before and without `--load-extension`) | `pdf` and `glic_extension` (`admccjkmockfdflocgggjfgdacdodkdf`, Chromium's Gemini integration). This finding is separate from extensions; see #95 |
 
 What this means for the two target extensions:
@@ -96,35 +112,56 @@ stay out.
 
 ## Decision
 
-Recommendation (proposed, the owner decides): **A, behind developer mode (#11).** It is cheap,
-it is verified for the developer use case that comes first (DevTools extensions), and it keeps
-B open. Users choose the extensions; the browser contains them. Password managers are not solved
-by A: do not promise them. Decide between A+ and B for them when there are users and build
-servers, as the design doc already plans for B.
+Owner decision (2026-12-18): we need extensions **and** password managers.
 
-Trust rules that must hold before any extension loads (they extend `docs/contracts/bridge.md`;
-the lead owns that file):
-- The browser decides which extensions load. Strip `--load-extension` and
-  `--disable-extensions-except` from the command line, as we already do for remote debugging.
-- An extension never opens a window or a UI that is not ours. Chrome-style windows an extension
-  creates are closed and become tabs under the page-URL rule (`GetDefaultClient` in
-  `cef_browser_process_handler.h` is the hook; not tested).
-- An extension never controls the chrome. It reaches web content only through Chromium's
-  extension APIs, never through our `Command`s. Its badge and popup are drawn by the chrome as
-  plain data.
-- Extension requests count as requests the user caused only after the user installed the
-  extension. The idle network test must also run with extensions loaded.
+- **Now: A.** We use CEF's built-in support, contained. It starts with DevTools extensions in
+  developer mode (#11, #94).
+- **Next: an A+ spike (#97).** Password managers are a near-term requirement for everyday users,
+  not a developer-mode feature. The spike patches CEF so that our tabs and windows exist for the
+  extension system: `chrome.tabs`, `chrome.windows` and `action.openPopup` must work for
+  Bitwarden-class extensions. It measures the cost of building CEF ourselves and ends with a
+  go/no-go.
+- **Fallback: B.** We fork Chromium if A+ proves infeasible or too costly.
+
+Trust rules that must hold before any extension loads. They extend `docs/contracts/bridge.md`;
+the lead owns that file.
+- **The browser decides which extensions load.** Strip `--load-extension` and
+  `--disable-extensions-except` from the command line, as we already do for remote debugging
+  (#92). They stay stripped, and no extension loads in any build we ship, until #93 is verified
+  by a test.
+- **An extension never gets a window that is not ours.** If CEF allows it, prevent creation;
+  otherwise reject the window before it navigates. The CEF 158 headers have no hook that vetoes a
+  window an extension creates. `GetDefaultClient` (`cef_browser_process_handler.h`) is called
+  for windows created through Chrome UI. Its client must cancel every navigation in
+  `OnBeforeBrowse` and close the browser in `OnAfterCreated`. A URL it was asked to open may
+  become a tab only through the page-URL rule. This is untested, and the window may still appear
+  briefly; #93 verifies it. The spike showed why this matters: `windows.create` opens a Chrome
+  window that has neither our navigation client nor the shield.
+- **`chrome-extension://` is never a top-level page from the web.** It loads only in browsers
+  the chrome itself creates for an extension's popup or DevTools panel. It never loads from page
+  navigation, the address bar, `window.open`, links to web-accessible resources, or a window
+  caught by the containment rule. For all other browsers, `top_level_allowed` keeps refusing the
+  scheme.
+- **Extension pages get no `Command`s and no bridge.** An extension never controls the chrome.
+  It reaches web content only through Chromium's extension APIs. Its badge and popup are drawn by
+  the chrome as plain data.
+- **Extension requests are visible and blocked like page requests.** An extension's requests
+  count as caused by the user only after the user installed it. Service-worker requests
+  presumably bypass the shield today (see the spike table). Before extensions ship, the shield
+  hooks them through a `CefRequestContextHandler`, and the idle network test runs with extensions
+  loaded and covers their service-worker requests.
 
 ## Consequences
 
-Developers get React/Vue/Redux DevTools in developer mode at a small cost. Everyday users see no
-change. Every extension can read and change every page it has host permissions for, so the
-browser keeps extensions off by default and shows that power when the user adds one. Containing
-`windows.create` is required: without it, any extension can open an unhardened Chrome window.
-We have to watch for Chromium removing `--load-extension`, and test after every CEF update. If
-password managers become the top request, we need A+ or B, and both mean building Chromium
-ourselves.
+Developers get React/Vue/Redux DevTools in developer mode at a small cost. Everyday users get
+password managers only after A+ (#97), or B if A+ fails. Both mean building Chromium ourselves:
+build machines, CI, and a patch set to rebase every 4 weeks. Every extension can read and change
+every page it has host permissions for. So the browser loads only extensions the user added, and
+shows that power when the user adds one. Containing `windows.create` (#93) is required before
+any extension loads. We have to watch for Chromium removing `--load-extension`, and test after
+every CEF update.
 
 Follow-ups: #92 (strip the extension switches), #93 (contain extension windows), #94 (developer
 mode DevTools extensions, blocked by #11, #92, #93), #95 (the `glic_extension` component and the
-unexplained Google requests).
+unexplained Google requests), #97 (A+ spike: patched CEF for tabs, windows and popups, for
+password managers).
