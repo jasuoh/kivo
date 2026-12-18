@@ -9,8 +9,8 @@
 The shield blocks only what its filter lists name, and `scripts/package.sh` shipped none, so an
 unpacked package blocked nothing. Fetching lists at first start or in the background would break
 the privacy promise that the browser sends no request the user did not cause (`IDEA.md`,
-`docs/privacy.md`). The five lists (`data/README.md`) are about 6.6 MB unpacked and about 1 MB
-in the `tar.xz`; the package budget is 360 MB unpacked / 120 MB compressed (`docs/size.md`).
+`docs/privacy.md`). The five lists (`data/README.md`) add 6.4 MB unpacked and 1.6 MB to the
+`tar.xz` (MiB, measured 2026-12-18); the package budget is 360 MB unpacked / 120 MB compressed (`docs/size.md`).
 uBlock Origin's lists are GPLv3, EasyList and EasyPrivacy are GPLv3 or CC BY-SA 3.0 (dual).
 
 ## Decision
@@ -27,3 +27,7 @@ lists age with the package: until the user updates them, blocking is only as fre
 (tracked in the follow-up issue "shield: update filter lists on request": a button/command, no
 background fetch). Release builds need the lists at package time (`FILTERS_DIR`), and the first
 start compiles them into the profile's `shield.dat`, which costs startup time once (`docs/size.md`).
+The app uses only the first directory that has lists, and `filters/` next to the binary comes
+first (`app/src/filters.rs`), so in a package the shipped lists shadow any in `$DATA_DIR/filters`
+or the profile's `filters/`. #82 must put the profile's `filters/` ahead of the package directory,
+or updated lists never take effect.

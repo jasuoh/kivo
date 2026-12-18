@@ -42,30 +42,41 @@ shopt -u nullglob
 rm -rf "$pkg" "$archive"
 mkdir -p "$pkg/locales"
 
-# The shield's lists, next to the binary where the app looks first (app/src/filters.rs). Only
-# *.txt there is loaded, so the licence and credits must not end in .txt. Sources: data/README.md.
+# The shield's lists, next to the binary: the first directory the app searches, so they shadow
+# lists in $DATA_DIR or the profile (app/src/filters.rs, #82). Only *.txt there is loaded, so the
+# licence and credits must not end in .txt. Sources: data/README.md.
 mkdir -p "$pkg/filters"
 cp "$root/data/licenses/GPL-3.0.txt" "$pkg/filters/COPYING"
-easylist="The EasyList authors, https://easylist.to/ - GPLv3 (distributed under the GPLv3 option of
-  its GPLv3 / CC BY-SA 3.0 dual licence, https://easylist.to/pages/licence.html)"
+easylist="The EasyList authors, https://easylist.to/ - GPLv3 (GPLv3 option of the GPLv3 / CC BY-SA 3.0 dual licence, https://easylist.to/pages/licence.html); from https://github.com/easylist/easylist"
 ubo="uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAssets - GPLv3"
 {
-  echo "Filter lists in this directory, unmodified except that uBlock Origin's !#include lines are"
-  echo "replaced by the included files (scripts/fetch_filters.py). GPLv3 text: COPYING."
+  echo "Filter lists in this directory, fetched by scripts/fetch_filters.py. The uBlock Origin lists"
+  echo "are modified: their !#include lines are replaced by the included files (GPLv3 section 5a);"
+  echo "all other lists are unmodified. GPLv3 text: COPYING."
   echo
   for list in "${lists[@]}"; do
     name=$(basename "$list")
+    # The download date; the upstream date too when the header has a real one.
+    fetched=$(date -r "$list" +%F)
+    upstream=$(grep -m1 '^! Last modified: .*[0-9]' "$list" | sed 's/^! Last modified: //' || true)
+    dates="fetched $fetched${upstream:+, upstream last modified $upstream}"
     case $name in
-      easylist.txt | easyprivacy.txt) credit="$easylist; from https://github.com/easylist/easylist" ;;
-      ubo-filters.txt | ubo-privacy.txt | ubo-badware.txt) credit=$ubo ;;
-      sample.txt) credit="written by this project for its tests (data/sample), no third-party licence" ;;
+      easylist.txt | easyprivacy.txt) credit=$easylist ;;
+      ubo-filters.txt | ubo-privacy.txt | ubo-badware.txt)
+        dates="$dates, modified $fetched: !#include lines inlined"
+        credit=$ubo
+        ;;
+      sample.txt)
+        dates="test sample"
+        credit="written by this project for its tests (data/sample), no third-party licence"
+        ;;
       *)
         echo "no licence entry for filter list $name: add it to scripts/package.sh and data/README.md" >&2
         exit 1
         ;;
     esac
     cp "$list" "$pkg/filters/"
-    echo "- $name: $credit"
+    echo "- $name ($dates): $credit"
   done
 } >"$pkg/filters/CREDITS"
 

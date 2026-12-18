@@ -1,5 +1,6 @@
 //! The shield's filter lists: every `*.txt` in the first of these directories that has any,
-//! compiled once and cached in the profile (mode 0600) for fast startup:
+//! compiled once and cached in the profile (mode 0600) for fast startup. Only that first
+//! directory is used, so a release package, which ships its lists in 1., ignores 2. and 3.:
 //!
 //! 1. `filters/` next to the executable: the release package (`scripts/package.sh` puts the
 //!    binary at `browser/browser-app`, so the lists go to `browser/filters/*.txt`);

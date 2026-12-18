@@ -41,15 +41,18 @@ scripts/package.sh
 ```
 
 The filter lists come from `FILTERS_DIR` (default `$DATA_DIR/filters`, else `data/raw/filters`);
-the script itself downloads nothing. They go to `browser/filters/`, where the app looks first
-(`app/src/filters.rs`), with the GPLv3 text (`COPYING`) and a `CREDITS` file naming each list's
-source and licence. A list without a credits entry in the script fails the package. The lists
-are 6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
+the script itself downloads nothing. They go to `browser/filters/` with the GPLv3 text
+(`COPYING`) and a `CREDITS` file naming each list's source, licence and dates (fetched, upstream,
+and the modification of the uBlock Origin lists). A list without a credits entry in the script
+fails the package. `browser/filters/` is the first directory the app searches and only the first
+directory with lists is used (`app/src/filters.rs`), so a package ignores lists in
+`$DATA_DIR/filters` or the profile's `filters/` until #82 changes the order. The lists add
+6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
 in the background.
 
 CI never calls external services, so the CI job `package` packages the committed sample list
 (`FILTERS_DIR=data/sample/filters`, 1 KB): it checks the copy and credits step, and its sizes
-(343 MB / 111 MB) are about 6 MB unpacked and 2 MB compressed below a real package. Keep that
+(343 MB / 111 MB) are 6.4 MB unpacked and 1.6 MB compressed below a real package. Keep that
 headroom in mind when the CI numbers approach the budget.
 
 What makes it small:

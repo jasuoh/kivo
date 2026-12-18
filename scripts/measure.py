@@ -113,15 +113,16 @@ def measure(
                 shutil.copy2(cached, target)
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
-        stderr = Path(tmp, "stderr.log").open("w+")
+        log = Path(tmp, "stderr.log")
         start = time.monotonic()
-        browser = subprocess.Popen(
-            [binary, *pages, *extra],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=stderr,
-            start_new_session=True,
-        )
+        with log.open("w") as stderr:  # the browser keeps its own copy of the descriptor
+            browser = subprocess.Popen(
+                [binary, *pages, *extra],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                start_new_session=True,
+            )
         try:
             first_paint = None
             while time.monotonic() - start < timeout and browser.poll() is None:
@@ -146,9 +147,7 @@ def measure(
                 browser.wait()
             for server in servers:
                 server.shutdown()
-        stderr.seek(0)
-        lists = "no filter lists" not in stderr.read()
-        stderr.close()
+        lists = "no filter lists" not in log.read_text()
         if not warm:
             for cached in data.rglob("shield.dat*"):
                 target = shield / cached.relative_to(data)
