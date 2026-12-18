@@ -25,8 +25,8 @@ written from scratch in Rust. No AI, no crypto, no telemetry.
 
 A fresh profile, a page with typing and two minutes idle: the browser connects
 to local hosts only. No network-time ping, no spellcheck dictionary, no Gemini component, nothing
-to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats that check, and
-every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
+to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats that check (by
+hand, not yet in CI), and every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
 
 Pages never control the browser. They cannot reach the interface, take its shortcuts, open
 windows without a click, start DevTools, download or launch programs, and they close only the tabs
@@ -56,7 +56,8 @@ sidebar; it slides back from the left edge.</td>
 </tr>
 </table>
 
-Streaming with DRM is off until you allow it for a site; only then is Widevine downloaded.
+Streaming with DRM is off until you allow it for a site. Allowing it lets Chromium's component
+updater download Widevine and contact Google's update servers; until then nothing does.
 
 ## Light by design
 
@@ -64,7 +65,7 @@ Streaming with DRM is off until you allow it for a site; only then is Widevine d
 |---|---|---|
 | Package, `tar.xz` | 113 MB | 120 MB |
 | Memory, 20 tabs idle | 874–884 MB | 900 MB |
-| First painted page | 0.40–0.47 s | 1 s |
+| First painted page, warm start | 0.40–0.47 s | 1 s |
 
 Tabs hidden for 10 minutes are discarded and reload when you return; with 20 tabs that saved
 about 30 % memory in a run without filter lists. Numbers and method: [`docs/size.md`](docs/size.md).
@@ -72,7 +73,7 @@ about 30 % memory in a run without filter lists. Numbers and method: [`docs/size
 ## Next
 
 - **History and bookmarks** per space, stored only on your machine ([#99](https://github.com/jasuoh/browser/issues/99), in review).
-- **Extensions and password managers** ([decision 0004](docs/decisions/0004-extensions.md), spike [#97](https://github.com/jasuoh/browser/issues/97)).
+- **Extensions in a developer mode, then password managers** ([decision 0004](docs/decisions/0004-extensions.md), spike [#97](https://github.com/jasuoh/browser/issues/97)).
 - **Downloads, import, reader mode** ([#100](https://github.com/jasuoh/browser/issues/100)–[#102](https://github.com/jasuoh/browser/issues/102)), then macOS.
 
 ## Run it
