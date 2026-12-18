@@ -14,3 +14,9 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Small, fast release binary (#66): whole-program LTO, one codegen unit, no symbols.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
