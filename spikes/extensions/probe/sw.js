@@ -15,8 +15,8 @@ async function probe(sender) {
   await t('offscreen', async () => typeof chrome.offscreen);
   await t('sidePanel', async () => typeof chrome.sidePanel);
   await t('webNavigation', async () => typeof chrome.webNavigation);
-  await t('tabsCreate', async () => { const tb = await chrome.tabs.create({url: 'http://127.0.0.1:3019/?from=tabs.create'}); return tb.id + ' win ' + tb.windowId; });
-  await t('windowsCreate', async () => { const w = await chrome.windows.create({url: 'http://127.0.0.1:3019/?from=windows.create'}); return 'win ' + w.id; });
+  await t('tabsCreate', async () => { const tb = await chrome.tabs.create({url: new URL(sender.tab.url).origin + '/?from=tabs.create'}); return tb.id + ' win ' + tb.windowId; });
+  await t('windowsCreate', async () => { const w = await chrome.windows.create({url: new URL(sender.tab.url).origin + '/?from=windows.create'}); return 'win ' + w.id; });
   await t('tabsAfter', async () => (await chrome.tabs.query({})).length);
   await t('openPopup', async () => { await chrome.action.openPopup(); return true; });
   return r;
