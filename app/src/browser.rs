@@ -114,7 +114,7 @@ impl Browser {
             &chrome,
             window,
             |this, _, reply: &ProtectedContentReply, window, cx| {
-                this.protected.answer(&reply.tab_id);
+                this.protected.answer(&reply.tab_id, reply.allow);
                 if reply.allow {
                     this.on_command(Command::SetProtectedContent { enabled: true }, window, cx);
                 } else {

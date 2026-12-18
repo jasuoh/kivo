@@ -1,11 +1,12 @@
 //! When the chrome asks "Play protected content on <origin>?" (Widevine opt-in, #89).
 //!
 //! A page asking for the Widevine key system (EME `requestMediaKeySystemAccess`) gets the
-//! prompt at most once per page load, and never once the user allowed protected content. The
+//! prompt at most once per page load, never once the user allowed protected content, and never
+//! again for an origin the user answered "Not now" for (until the browser restarts). The
 //! page learns nothing from it: its request fails as it would without a CDM, whatever the user
 //! answers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::input::origin;
 
@@ -16,18 +17,22 @@ pub struct ProtectedContentPrompts {
     asked: HashMap<String, u64>,
     /// Per tab: the origin its open prompt shows.
     open: HashMap<String, String>,
+    /// Origins the user answered "Not now" for, for the rest of the session (not saved).
+    declined: HashSet<String>,
 }
 
 impl ProtectedContentPrompts {
     /// A page in `tab_id` asked for Widevine during page load `load`; `page_url` is the main
     /// frame URL CEF reports. Opens the tab's prompt and returns `true`, unless protected content
-    /// is already `allowed` or this page load asked before (whatever the answer was).
+    /// is already `allowed`, this page load asked before (whatever the answer was) or the user
+    /// answered "Not now" for its origin in this session.
     pub fn request(&mut self, allowed: bool, tab_id: &str, load: u64, page_url: &str) -> bool {
-        if allowed || self.asked.get(tab_id) == Some(&load) {
+        let origin = origin(page_url);
+        if allowed || self.asked.get(tab_id) == Some(&load) || self.declined.contains(&origin) {
             return false;
         }
         self.asked.insert(tab_id.to_owned(), load);
-        self.open.insert(tab_id.to_owned(), origin(page_url));
+        self.open.insert(tab_id.to_owned(), origin);
         true
     }
 
@@ -36,9 +41,16 @@ impl ProtectedContentPrompts {
         &self.open
     }
 
-    /// The user answered the tab's prompt (Allow or Not now): it closes. `false` if none was open.
-    pub fn answer(&mut self, tab_id: &str) -> bool {
-        self.open.remove(tab_id).is_some()
+    /// The user answered the tab's prompt: it closes; "Not now" (`allow` false) is remembered
+    /// for its origin until the browser restarts. `false` if none was open.
+    pub fn answer(&mut self, tab_id: &str, allow: bool) -> bool {
+        let Some(origin) = self.open.remove(tab_id) else {
+            return false;
+        };
+        if !allow {
+            self.declined.insert(origin);
+        }
+        true
     }
 
     /// The user allowed protected content: every open prompt closes.
@@ -94,12 +106,25 @@ mod tests {
     fn not_now_is_not_asked_again_in_the_same_page_load() {
         let mut p = ProtectedContentPrompts::default();
         p.request(false, "t1", 1, PAGE);
-        assert!(p.answer("t1"));
+        assert!(p.answer("t1", false));
         assert!(!p.request(false, "t1", 1, PAGE));
         assert!(p.open().is_empty());
-        assert!(!p.answer("t1"));
-        // The next page load may ask once more.
-        assert!(p.request(false, "t1", 2, PAGE));
+        assert!(!p.answer("t1", false));
+    }
+
+    #[test]
+    fn not_now_is_remembered_for_the_origin_for_the_session() {
+        let mut p = ProtectedContentPrompts::default();
+        p.request(false, "t1", 1, PAGE);
+        p.answer("t1", false);
+        // A reload, another tab, another page of the same origin: no prompt.
+        assert!(!p.request(false, "t1", 2, PAGE));
+        assert!(!p.request(false, "t2", 3, "https://video.example/other"));
+        // Another origin still asks.
+        assert!(p.request(false, "t2", 4, "https://music.example/"));
+        // A prompt closed without "Not now" (the tab left the origin) is not remembered.
+        p.navigated("t2", "https://elsewhere.example/");
+        assert!(p.request(false, "t2", 5, "https://music.example/"));
     }
 
     #[test]
