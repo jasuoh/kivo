@@ -116,6 +116,12 @@ pub fn disabled_features() -> Vec<Feature> {
             "Asks www.google.com/async/folae at startup whether the profile may use AI Mode in \
              the omnibox; seen in a fresh-profile network log (#49). No AI, ever.",
         ),
+        f(
+            "ApiGlicPrivate",
+            "Loads the `glic_extension` component extension (Gemini in Chrome, \
+             admccjkmockfdflocgggjfgdacdodkdf) into every profile; without the feature the \
+             component loader does not add it (#95). No AI, ever.",
+        ),
     ]
 }
 

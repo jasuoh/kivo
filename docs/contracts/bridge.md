@@ -47,7 +47,16 @@ the browser.** Therefore:
   `chrome:`, `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`).
   The app cancels any *top-level* navigation to another scheme; subframes may use the schemes
   real pages need (`about:srcdoc`, `blob:`, `data:`, the built-in PDF viewer). DevTools open
-  only through `OpenDevTools`, never by navigation, and `--remote-debugging-port` is never set.
+  only through `OpenDevTools`, never by navigation; the remote-debugging switches are removed
+  from the command line (next rule).
+- **The browser decides what code runs.** `app` removes from its own command line, before CEF
+  parses it, every switch that loads or installs code or changes where extension code comes
+  from (`--load-extension`, `--disable-extensions-except`, `--load-apps`,
+  `--load-and-launch-app`, `--install-isolated-web-app-from-file`/`-url`,
+  `--apps-gallery-url`/`-update-url`/`-download-url`), and both remote-debugging switches.
+  Component extensions other than the PDF viewer stay off (`ApiGlicPrivate` disabled). No
+  extension loads in any shipped build until #93 is verified by a test. The list lives in
+  `crates/webview/src/runtime.rs` (`apply_switches`).
 - **Page-supplied URLs are never searched.** URLs that come from a page (popups, drops,
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
