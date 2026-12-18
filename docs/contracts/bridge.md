@@ -91,6 +91,18 @@ the browser.** Therefore:
     several downloads.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
+- **Discarded tabs.** A tab hidden for longer than the threshold (`BROWSER_DISCARD_AFTER_SECS`,
+  default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
+  its browser closed without `beforeunload`, so its renderer memory is released. The model keeps
+  the tab unchanged (URL, title, favicon, pinned, space, position) and the chrome dims it. Tabs
+  restored from the session start this way: they load only when shown. **Only showing a tab
+  reopens it** (activating it, keyboard, split view, the tab shown after another closes), at
+  its last committed URL; a page has no way to wake a discarded tab, because a discarded tab
+  has no page and nothing a page sends names it. Never discarded: visible tabs, fullscreen
+  tabs, tabs with a pending JavaScript dialog, tabs whose current document played sound, and
+  tabs whose current document the user typed into (CEF cannot tell whether a form holds
+  unsubmitted input or a `beforeunload` handler would ask, so any key or IME text counts). Sound
+  and typing are reset when a new document commits. Pinned tabs are discarded like the others.
 - **External protocols** (`mailto:`, `magnet:`, …) are never handed to the operating system in
   M1.
 - **Context menus** are drawn by the chrome; page-supplied text is plain text and actions on
