@@ -115,6 +115,9 @@ struct Blocked {
 impl Blocked {
     fn navigation_started(&mut self) {
         self.next = Some(HashSet::new());
+        // The new document's blocked elements may arrive before its commit: collapse them
+        // again. The old page's only get a second, harmless script.
+        self.collapsed.clear();
     }
 
     /// Counts a blocked URL: the new count for the page on screen, or `None` if it did not change.
@@ -1551,7 +1554,10 @@ mod tests {
         blocked.frame_committed("child");
         assert!(blocked.collapse("child", ad));
         assert!(!blocked.collapse("main", ad));
-        // A new page: every frame starts over.
+        // A new page: every frame starts over, already when its request starts (its blocked
+        // subresources can reach the IO thread before the commit is reported).
+        blocked.navigation_started();
+        assert!(blocked.collapse("main", ad), "reload of the same page");
         blocked.committed();
         assert!(blocked.collapse("main", ad));
         for i in 0..BLOCKED_MAX {
