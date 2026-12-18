@@ -36,8 +36,9 @@ fn main() -> ExitCode {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
+    let exe = std::env::current_exe().ok();
     browser_webview::set_shield(filters::load(
-        &filters::lists_dir(std::env::var_os("DATA_DIR")),
+        &filters::lists_dirs(exe.as_deref(), std::env::var_os("DATA_DIR"), &root),
         &root.join("shield.dat"),
     ));
 

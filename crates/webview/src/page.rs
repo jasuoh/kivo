@@ -935,13 +935,14 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            // Called once the main frame committed: the new document's blocked count, then the
-            // shield's cosmetic CSS for it.
-            let Some(frame) = frame.filter(|f| f.is_main() == 1) else {
-                return;
-            };
-            let count = lock(&self.shared.blocked).committed();
-            self.shared.send(Event::BlockedCount(count));
+            // Called once a frame committed. The main frame: the new document's blocked count.
+            // Every frame, iframes in other processes included: the shield's cosmetic CSS for
+            // its own URL (`shield::cosmetic_script` says why in the page's main world).
+            let Some(frame) = frame else { return };
+            if frame.is_main() == 1 {
+                let count = lock(&self.shared.blocked).committed();
+                self.shared.send(Event::BlockedCount(count));
+            }
             let url = CefString::from(&frame.url()).to_string();
             if let Some(script) = shield::cosmetic_script(&url) {
                 frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
