@@ -3,9 +3,11 @@
 
 mod apply;
 mod input;
+mod protected;
 mod session;
 mod types;
 
 pub use apply::{Effect, ModelError};
 pub use input::{DEFAULT_SEARCH_URL, loadable_url, origin, resolve_input};
+pub use protected::ProtectedContentPrompts;
 pub use types::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};
