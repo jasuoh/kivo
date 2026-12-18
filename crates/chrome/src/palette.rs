@@ -148,6 +148,22 @@ pub fn suggestions(
             Command::Split { split: None },
             split,
         ),
+        // The protected content setting (#89); takes effect at the next start.
+        if state.protected_content {
+            (
+                "Turn off protected content (DRM)",
+                "",
+                Command::SetProtectedContent { enabled: false },
+                true,
+            )
+        } else {
+            (
+                "Allow protected content (DRM)",
+                "",
+                Command::SetProtectedContent { enabled: true },
+                true,
+            )
+        },
     ];
     for (label, detail, command, available) in actions {
         if available && label.to_lowercase().contains(&needle) {
@@ -339,11 +355,30 @@ mod tests {
                 "Example Domain",
                 "New space",
                 "Toggle compact mode",
-                "Open DevTools"
+                "Open DevTools",
+                "Allow protected content (DRM)"
             ]
         );
         let s = suggestions("", BarMode::NewTab, &state, &palette(), 200, 2);
         assert_eq!(s.len(), 2);
+    }
+
+    #[test]
+    fn protected_content_is_switched_on_and_off_in_the_command_bar() {
+        let mut state = State::default();
+        let s = suggestions("drm", BarMode::Navigate, &state, &palette(), 200, 8);
+        assert_eq!(s.last().unwrap().label, "Allow protected content (DRM)");
+        assert_eq!(
+            s.last().unwrap().command,
+            Command::SetProtectedContent { enabled: true }
+        );
+        state.protected_content = true;
+        let s = suggestions("protected", BarMode::Navigate, &state, &palette(), 200, 8);
+        assert_eq!(s.last().unwrap().label, "Turn off protected content (DRM)");
+        assert_eq!(
+            s.last().unwrap().command,
+            Command::SetProtectedContent { enabled: false }
+        );
     }
 
     #[test]

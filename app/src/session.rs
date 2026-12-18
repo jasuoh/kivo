@@ -19,6 +19,20 @@ impl Session {
     /// `State::load`). Any other read error (permissions, I/O) starts the default state too
     /// but keeps the file as it is: nothing is written to it in this run.
     pub fn open(path: PathBuf) -> (Session, State) {
+        // A file that is unreadable or corrupt may hold an Allow for protected content (#89):
+        // read raw first, so dropping it is never silent.
+        let raw = std::fs::read_to_string(&path).ok();
+        let (session, state) = Self::read(path);
+        if protected_content_lost(raw.as_deref(), &state) {
+            eprintln!(
+                "app: warning: the session file allowed protected content but could not be \
+                 read; protected content stays off this run (allow it again in the command bar)"
+            );
+        }
+        (session, state)
+    }
+
+    fn read(path: PathBuf) -> (Session, State) {
         match State::load(&path) {
             Ok(state) => {
                 let state = restored(state);
@@ -56,6 +70,19 @@ impl Session {
             Err(error) => eprintln!("app: cannot save the session: {error}"),
         }
     }
+}
+
+/// Whether the raw session file allowed protected content (`"protectedContent": true`) but
+/// the state read from it does not: the file could not be parsed.
+fn protected_content_lost(raw: Option<&str>, state: &State) -> bool {
+    let stored = raw.is_some_and(|raw| {
+        raw.match_indices("\"protectedContent\"").any(|(i, key)| {
+            let rest = raw[i + key.len()..].trim_start();
+            rest.strip_prefix(':')
+                .is_some_and(|v| v.trim_start().starts_with("true"))
+        })
+    });
+    stored && !state.protected_content
 }
 
 #[cfg(test)]
@@ -116,6 +143,29 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), written);
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("\"loading\": true"), "{text}");
+    }
+
+    #[test]
+    fn a_lost_protected_content_allow_is_noticed() {
+        let on = State {
+            protected_content: true,
+            ..State::default()
+        };
+        let off = State::default();
+        // A corrupt file that allowed it, read as the default state.
+        let corrupt = "{ \"protectedContent\" : true, ";
+        assert!(protected_content_lost(Some(corrupt), &off));
+        // Read fine, or never allowed, or no file: nothing lost.
+        assert!(!protected_content_lost(
+            Some("{\"protectedContent\": true}"),
+            &on
+        ));
+        assert!(!protected_content_lost(
+            Some("{\"protectedContent\": false"),
+            &off
+        ));
+        assert!(!protected_content_lost(Some("{\"compact\": true"), &off));
+        assert!(!protected_content_lost(None, &off));
     }
 
     #[test]

@@ -148,6 +148,54 @@ Zero background requests costs security updates that Chromium normally fetches i
   (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
   Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
 
+## Protected content (Widevine), opt-in
+
+Off by default: no CDM, no component updater, no request (`scripts/check_network.py` passes
+with a fresh profile). A page that asks for the Widevine key system (EME
+`requestMediaKeySystemAccess("com.widevine.…")`) fails with `NotSupportedError`, as before, and
+the chrome asks "Play protected content on <origin>?" (Allow / Not now), at most once per page
+load and not again for an origin answered "Not now" until the browser restarts. The page
+learns nothing from the answer. Allow sets `protectedContent` in the session file; the command
+bar has "Turn off protected content (DRM)" and "Allow protected content (DRM)". Both take
+effect at the next start (CEF reads its switches once). Decision (accepted, path A for the
+Linux beta): `docs/decisions/0005-widevine-opt-in.md`.
+
+**Fingerprinting trade-off while protected content is off.** To notice the request, renderers
+replace `Navigator.prototype.requestMediaKeySystemAccess` in every main frame by a `Proxy` of
+itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a proxy reads
+`function () { [native code] }` without the method's name, and a reference taken before is not
+`===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
+request and sends the site nothing. From the next start after Allow, child processes get
+`--browser-protected-content-allowed` and renderers install nothing; renderers already running
+keep the wrapper until then.
+
+**With protected content on, the only change is that `--disable-component-update` is not
+passed** (`browser_hardening::switches_for`). Chromium's component updater then runs for every
+component CEF 158 registers, not only Widevine. The owner accepted this for now (decision
+0005); limiting it to Widevine and the CRLSet is #103. Measured with `--log-net-log` and
+`--net-log-capture-mode=Everything` on 2026-12-18 (#89), CEF 158.0.7, Linux x86-64:
+
+| When | Request | Host |
+|---|---|---|
+| about 1 min after start, then every few hours | update check (POST, CUP-signed JSON) listing every registered component and its version: 19 app ids, Widevine `oimompecagnajdejgnnjijobebaeigek` among them | `update.googleapis.com` |
+| right after a check that offers updates | CRX or delta download, one per component (Widevine `oimompecagnajdejgnnjijobebaeigek_4.10.3112.0_linux64…crx3`, CRLSet `hfnkpimlhhgieaddgfemjhofmfblmnib`, SSL error assistant, …); each URL is tried in turn over HTTP and HTTPS | `edgedl.me.gvt1.com`, `redirector.gvt1.com`, `dl.google.com`, `www.google.com` |
+| after each download | event ping (install / update result) | `update.googleapis.com` |
+
+In this container the agent proxy let the update checks through (HTTP 200) and refused every
+download host (`dl.google.com`, `edgedl.me.gvt1.com`, `www.google.com`: connection refused by the
+proxy), so the CDM was offered but never downloaded, and playback was not tested. Whether the
+CDM loads and plays after a restart is open (decision record).
+
+Not used: the `component_updates.component_updates_enabled` policy pref (ComponentUpdatesEnabled).
+Tried in #89: it stopped Widevine (`"noupdate","info":"disabled by client"`) while the CRLSet
+and the Subresource Filter rules were still offered and downloaded, the opposite of what is
+needed.
+
+Switching it off: at the next start `app` deletes `WidevineCdm/` in the profile root (where
+the component updater installs the CDM and its Linux hint file) before CEF starts, and passes
+`--disable-component-update` again. Other components it downloaded stay in the profile; whether
+CEF still loads them with the updater off was not checked.
+
 ## Limits
 
 - Profile prefs set through CEF after the profile is created can lose a race against startup

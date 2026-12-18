@@ -95,6 +95,7 @@ impl Default for State {
                 enabled: true,
                 blocked_on_active_tab: 0,
             },
+            protected_content: false,
         }
     }
 }
@@ -266,6 +267,10 @@ impl State {
             }
             Command::SetShield { enabled } => {
                 self.shield.enabled = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::SetProtectedContent { enabled } => {
+                self.protected_content = enabled;
                 Ok(Effect::SendState)
             }
             Command::GoBack => Ok(Effect::GoBack {

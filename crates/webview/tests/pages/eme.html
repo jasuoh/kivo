@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Manual test page for the protected content (Widevine) opt-in (#89). Serve it locally
+     (python3 -m http.server --bind 127.0.0.1) and open it in browser-app: it asks for the
+     Widevine key system on load and again on each button press, and shows every result on the
+     page and in the title (`?noask`: no request on load). Without a CDM the request fails with NotSupportedError, as in a
+     browser without DRM. -->
+<meta charset="utf-8">
+<title>eme: ready</title>
+<style>
+  body { font: 20px sans-serif; margin: 24px; background: #fff; }
+  button { font: inherit; display: block; margin: 8px 0; padding: 8px 16px; width: 360px; }
+  #log { white-space: pre; font-family: monospace; }
+</style>
+<button id="ask">Ask for com.widevine.alpha</button>
+<button id="clear">Ask for org.w3.clearkey</button>
+<button id="frame">Ask from an iframe (never prompts)</button>
+<div id="log"></div>
+<script>
+  const config = [{
+    initDataTypes: ['cenc'],
+    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' },
+                        { contentType: 'video/webm; codecs="vp9"' }],
+  }];
+  let n = 0;
+  const log = (line) => {
+    document.getElementById('log').textContent += line + '\n';
+    document.title = 'eme: ' + line;
+  };
+  const ask = (keySystem) => {
+    const i = ++n;
+    navigator.requestMediaKeySystemAccess(keySystem, config).then(
+      (access) => log(`${i} ${keySystem}: granted (${access.keySystem})`),
+      (e) => log(`${i} ${keySystem}: refused ${e.name}`));
+  };
+  document.getElementById('ask').onclick = () => ask('com.widevine.alpha');
+  document.getElementById('clear').onclick = () => ask('org.w3.clearkey');
+  document.getElementById('frame').onclick = () => {
+    const f = document.createElement('iframe');
+    f.srcdoc = `<script>navigator.requestMediaKeySystemAccess('com.widevine.alpha',
+      ${JSON.stringify(config)}).then(() => parent.postMessage('iframe: granted', '*'),
+      (e) => parent.postMessage('iframe: refused ' + e.name, '*'));<\/script>`;
+    document.body.append(f);
+  };
+  addEventListener('message', (e) => log(String(e.data)));
+  // What a site sees of the method (wrapped only while protected content is off).
+  log('toString: ' + Function.prototype.toString.call(navigator.requestMediaKeySystemAccess));
+  if (!location.search.includes('noask')) ask('com.widevine.alpha');
+</script>
