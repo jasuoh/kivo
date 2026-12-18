@@ -37,7 +37,7 @@ release (sha256 `7185bad74d44b1d7e81b3dc9858a206bf9debff272d7e5bfc7f56a4b9d942ca
 | Extension pages (`chrome-extension://<id>/popup.html`) in an off-screen browser | render, with working `chrome.*` APIs. We had to relax the top-level scheme rule for this test (local only, reverted); the Bitwarden popup shows its start screen |
 | Bitwarden service worker | starts and writes its storage. At startup it contacted `api.bitwarden.com` (the sandbox proxy blocked it). Log-in and autofill were not tested: no account and no network |
 | Requests nobody asked for | one React DevTools run also showed 4 requests to `dl.google.com` and 2 to `edgedl.me.gvt1.com` (blocked by the sandbox proxy). The next run did not repeat them, and a run without extensions did not show them. Cause unknown |
-| Component extensions in every profile (before and without `--load-extension`) | `pdf` and `glic_extension` (`admccjkmockfdflocgggjfgdacdodkdf`, Chromium's Gemini integration). This finding is separate from extensions; see follow-ups |
+| Component extensions in every profile (before and without `--load-extension`) | `pdf` and `glic_extension` (`admccjkmockfdflocgggjfgdacdodkdf`, Chromium's Gemini integration). This finding is separate from extensions; see #95 |
 
 What this means for the two target extensions:
 
@@ -124,3 +124,7 @@ browser keeps extensions off by default and shows that power when the user adds 
 We have to watch for Chromium removing `--load-extension`, and test after every CEF update. If
 password managers become the top request, we need A+ or B, and both mean building Chromium
 ourselves.
+
+Follow-ups: #92 (strip the extension switches), #93 (contain extension windows), #94 (developer
+mode DevTools extensions, blocked by #11, #92, #93), #95 (the `glic_extension` component and the
+unexplained Google requests).
