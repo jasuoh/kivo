@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 use browser_hardening::{PrefScope, PrefValue};
 use cef::{
     App, BrowserProcessHandler, CefString, CefStringUtf16, CommandLine, ImplApp, ImplBrowser,
-    ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplPreferenceManager, ImplValue,
-    LogSeverity, Settings, ValueType, WrapApp, WrapBrowserProcessHandler, api_hash, args::Args,
-    rc::Rc as _, sys, wrap_app, wrap_browser_process_handler,
+    ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplListValue,
+    ImplPreferenceManager, ImplValue, LogSeverity, Settings, ValueType, WrapApp,
+    WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
+    wrap_browser_process_handler,
 };
 
 use crate::profile;
@@ -196,6 +197,14 @@ fn pref_value(value: PrefValue) -> Option<cef::Value> {
         PrefValue::Bool(b) => v.set_bool(b.into()),
         PrefValue::Int(i) => v.set_int(i),
         PrefValue::Str(s) => v.set_string(Some(&CefString::from(s))),
+        PrefValue::StrList(items) => {
+            let mut list = cef::list_value_create()?;
+            list.set_size(items.len());
+            for (i, item) in items.iter().enumerate() {
+                list.set_string(i, Some(&CefString::from(*item)));
+            }
+            v.set_list(Some(&mut list))
+        }
     };
     Some(v)
 }
@@ -206,8 +215,23 @@ fn describe(value: &cef::Value) -> String {
         ValueType::BOOL => format!("Bool({})", value.bool() == 1),
         ValueType::INT => format!("Int({})", value.int()),
         ValueType::STRING => format!("Str({:?})", CefString::from(&value.string()).to_string()),
+        ValueType::LIST => format!("StrList({:?})", strings(value).unwrap_or_default()),
         other => format!("{other:?}"),
     }
+}
+
+/// The entries of a list `value` as strings (a non-string entry reads as its type), `None` if it
+/// is no list.
+fn strings(value: &cef::Value) -> Option<Vec<String>> {
+    let list = value.list()?;
+    Some(
+        (0..list.size())
+            .map(|i| match list.get_type(i) {
+                ValueType::STRING => CefString::from(&list.string(i)).to_string(),
+                other => format!("{other:?}"),
+            })
+            .collect(),
+    )
 }
 
 /// Whether `value` has the type and value of `expected`.
@@ -218,6 +242,9 @@ fn value_matches(value: &cef::Value, expected: PrefValue) -> bool {
         PrefValue::Str(s) => {
             value.get_type() == ValueType::STRING
                 && CefString::from(&value.string()).to_string() == s
+        }
+        PrefValue::StrList(items) => {
+            value.get_type() == ValueType::LIST && strings(value).is_some_and(|list| list == items)
         }
     }
 }
@@ -379,6 +406,8 @@ mod tests {
             PrefValue::Bool(false),
             PrefValue::Int(2),
             PrefValue::Str("default_public_interface_only"),
+            PrefValue::StrList(&[]),
+            PrefValue::StrList(&["en-US", "de"]),
         ] {
             assert!(
                 value_matches(&pref_value(expected).expect("value"), expected),
@@ -397,6 +426,11 @@ mod tests {
             &pref_value(PrefValue::Str("a")).expect("value"),
             PrefValue::Str("b")
         ));
+        // A profile that already holds a dictionary (#76) does not read back as the empty list.
+        let en = pref_value(PrefValue::StrList(&["en-US"])).expect("value");
+        assert!(!value_matches(&en, PrefValue::StrList(&[])));
+        assert!(!value_matches(&en, PrefValue::StrList(&["de"])));
+        assert_eq!(describe(&en), r#"StrList(["en-US"])"#);
     }
 
     #[test]
