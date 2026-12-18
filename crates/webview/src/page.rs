@@ -15,6 +15,7 @@ use gpui::CursorStyle;
 
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
+use crate::keys;
 use crate::shield;
 use browser_shield::Decision;
 
@@ -347,9 +348,10 @@ impl Page {
         }
     }
 
-    /// Whether the user typed into the current document (keys or IME text since it
-    /// committed): it may hold input a discard would lose. CEF cannot tell whether a form is
-    /// dirty or whether a `beforeunload` handler would ask, so any key counts.
+    /// Whether the user edited text in the current document since it committed (printable
+    /// characters, IME text, Backspace, Delete, cut or paste; see [`keys::char_edits_text`]): it
+    /// may hold input a discard would lose. CEF cannot tell whether a form is dirty or whether a
+    /// `beforeunload` handler would ask. Keys that only move or scroll do not count.
     pub fn typed(&self) -> bool {
         self.0.typed.load(Ordering::SeqCst)
     }
@@ -434,6 +436,9 @@ impl Page {
 
     /// A key down or up with a Windows virtual-key code.
     pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
+        if down && keys::key_edits_text(windows_key_code, modifiers) {
+            self.0.typed.store(true, Ordering::SeqCst);
+        }
         self.send_key(KeyEvent {
             type_: if down {
                 KeyEventType::RAWKEYDOWN
@@ -449,6 +454,9 @@ impl Page {
     /// Typed text: one `CHAR` event per UTF-16 unit.
     pub(crate) fn chars(&self, text: &str, modifiers: u32) {
         for unit in text.encode_utf16() {
+            if keys::char_edits_text(unit) {
+                self.0.typed.store(true, Ordering::SeqCst);
+            }
             self.send_key(KeyEvent {
                 type_: KeyEventType::CHAR,
                 modifiers,
@@ -461,7 +469,6 @@ impl Page {
     }
 
     fn send_key(&self, event: KeyEvent) {
-        self.0.typed.store(true, Ordering::SeqCst);
         if let Some(host) = self.host() {
             let event = KeyEvent {
                 size: std::mem::size_of::<sys::cef_key_event_t>(),
