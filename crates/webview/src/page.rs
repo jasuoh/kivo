@@ -25,8 +25,12 @@ pub enum Event {
     /// The main frame committed a new URL (the only address the chrome may show).
     AddressChanged(String),
     TitleChanged(String),
-    /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]).
-    FaviconChanged(Vec<u8>),
+    /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]) and the main
+    /// frame URL when its download started: drop it if the tab is on another site by now.
+    FaviconChanged {
+        png: Vec<u8>,
+        page_url: String,
+    },
     LoadingChanged {
         loading: bool,
         can_go_back: bool,
@@ -38,6 +42,9 @@ pub enum Event {
     Popup {
         popup: Popup,
         url: String,
+        /// The URL CEF reports for the frame that opened it: an `about:blank` popup shows that
+        /// page's origin, since the opener can write its content (Trust: Spoofing).
+        opener_url: String,
     },
     /// A link the user asked to open elsewhere (middle click, Ctrl+click); no opener.
     OpenInNewTab(String),
@@ -104,11 +111,17 @@ struct Blocked {
     /// Blocked since the last main-frame request started: the new page's count once it commits.
     /// Requests the old page makes meanwhile land here too (they cannot be told apart).
     next: Option<HashSet<String>>,
+    /// Blocked URLs whose elements were collapsed, by frame id, for the frames' current
+    /// documents (at most [`BLOCKED_MAX`]).
+    collapsed: HashSet<(String, String)>,
 }
 
 impl Blocked {
     fn navigation_started(&mut self) {
         self.next = Some(HashSet::new());
+        // The new document's blocked elements may arrive before its commit: collapse them
+        // again. The old page's only get a second, harmless script.
+        self.collapsed.clear();
     }
 
     /// Counts a blocked URL: the new count for the page on screen, or `None` if it did not change.
@@ -128,7 +141,20 @@ impl Blocked {
     /// The main frame committed a new document: its count.
     fn committed(&mut self) -> u32 {
         self.current = self.next.take().unwrap_or_default();
+        self.collapsed.clear();
         self.count()
+    }
+
+    /// Whether the elements loading `url` in `frame` still need collapsing: once per frame
+    /// document and URL (Chromium asks again for a blocked image), up to [`BLOCKED_MAX`].
+    fn collapse(&mut self, frame: &str, url: &str) -> bool {
+        self.collapsed.len() < BLOCKED_MAX
+            && self.collapsed.insert((frame.to_owned(), url.to_owned()))
+    }
+
+    /// A subframe committed a new document: its elements need collapsing again.
+    fn frame_committed(&mut self, frame: &str) {
+        self.collapsed.retain(|(f, _)| f != frame);
     }
 
     fn count(&self) -> u32 {
@@ -155,8 +181,9 @@ pub(crate) struct Shared {
     opened_by_page: AtomicBool,
     /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
     hidden: AtomicBool,
-    /// For a popup until CEF created it: the opener's channel and the popup URL.
-    opener: Mutex<Option<(UnboundedSender<Msg>, String)>>,
+    /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
+    /// the opener's frame.
+    opener: Mutex<Option<(UnboundedSender<Msg>, String, String)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -727,7 +754,7 @@ wrap_life_span_handler! {
         fn on_before_popup(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _popup_id: i32,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
@@ -750,7 +777,10 @@ wrap_life_span_handler! {
             // it never gets a native window.
             let (width, height, scale) = *lock(&self.shared.size);
             let popup = Page::new_shared(width, height, scale);
-            *lock(&popup.opener) = Some((self.shared.tx.clone(), url));
+            let opener_url = frame
+                .map(|f| CefString::from(&f.url()).to_string())
+                .unwrap_or_default();
+            *lock(&popup.opener) = Some((self.shared.tx.clone(), url, opener_url));
             popup.opened_by_page.store(true, Ordering::SeqCst);
             window_info.windowless_rendering_enabled = 1;
             window_info.runtime_style = RuntimeStyle::ALLOY;
@@ -790,9 +820,13 @@ wrap_life_span_handler! {
                     host.was_hidden(1);
                 }
             }
-            if let Some((opener, url)) = lock(&self.shared.opener).take() {
+            if let Some((opener, url, opener_url)) = lock(&self.shared.opener).take() {
                 let popup = Popup::new(Page(self.shared.clone()));
-                let _ = opener.unbounded_send(Msg::Event(Event::Popup { popup, url }));
+                let _ = opener.unbounded_send(Msg::Event(Event::Popup {
+                    popup,
+                    url,
+                    opener_url,
+                }));
             }
         }
 
@@ -853,8 +887,15 @@ wrap_display_handler! {
             let Some(url) = urls.into_iter().find(|u| policy::page_url(u).is_some()) else {
                 return;
             };
-            if let Some(host) = browser.and_then(|b| b.host()) {
-                let mut callback = FaviconCallback::new(self.shared.clone());
+            let Some(browser) = browser else { return };
+            // The page the icon belongs to: a download that finishes after the tab moved on to
+            // another site must not label it.
+            let page_url = browser
+                .main_frame()
+                .map(|f| CefString::from(&f.url()).to_string())
+                .unwrap_or_default();
+            if let Some(host) = browser.host() {
+                let mut callback = FaviconCallback::new(self.shared.clone(), page_url);
                 host.download_image(
                     Some(&CefString::from(url.as_str())),
                     1,
@@ -899,6 +940,7 @@ wrap_display_handler! {
 wrap_download_image_callback! {
     struct FaviconCallback {
         shared: Arc<Shared>,
+        page_url: String,
     }
 
     impl DownloadImageCallback {
@@ -908,7 +950,10 @@ wrap_download_image_callback! {
             _http_status_code: i32,
             image: Option<&mut Image>,
         ) {
-            let Some(png) = image.and_then(|i| i.as_png(1.0, 1, None, None)) else {
+            // CEF returns nothing without the size outputs (they are references in C++).
+            let (mut width, mut height) = (0, 0);
+            let png = image.and_then(|i| i.as_png(1.0, 1, Some(&mut width), Some(&mut height)));
+            let Some(png) = png else {
                 return;
             };
             let size = png.size();
@@ -917,7 +962,10 @@ wrap_download_image_callback! {
             }
             let mut bytes = vec![0u8; size];
             if png.data(Some(&mut bytes), 0) == size {
-                self.shared.send(Event::FaviconChanged(bytes));
+                self.shared.send(Event::FaviconChanged {
+                    png: bytes,
+                    page_url: self.page_url.clone(),
+                });
             }
         }
     }
@@ -944,6 +992,9 @@ wrap_load_handler! {
             if frame.is_main() == 1 {
                 let count = lock(&self.shared.blocked).committed();
                 self.shared.send(Event::BlockedCount(count));
+            } else {
+                let id = CefString::from(&frame.identifier()).to_string();
+                lock(&self.shared.blocked).frame_committed(&id);
             }
             let url = CefString::from(&frame.url()).to_string();
             if let Some(script) = shield::cosmetic_script(&url) {
@@ -1091,7 +1142,7 @@ wrap_resource_request_handler! {
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
@@ -1113,8 +1164,23 @@ wrap_resource_request_handler! {
                     ReturnValue::CONTINUE
                 }
                 Decision::Block => {
+                    // The element that made the request lives in the requesting frame, a
+                    // blocked `<iframe>` in its parent: collapse it there.
+                    let holder = match frame {
+                        Some(f) if kind == ResourceType::SUB_FRAME => f.parent(),
+                        Some(f) => Some(f.clone()),
+                        None => None,
+                    };
+                    let mut blocked = lock(&shared.blocked);
+                    if let Some(holder) = holder.filter(|_| shield::collapsible(kind)) {
+                        let id = CefString::from(&holder.identifier()).to_string();
+                        if blocked.collapse(&id, &url) {
+                            let script = shield::collapse_script(&url);
+                            holder.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
+                        }
+                    }
                     // Chromium asks again for a blocked image: count each URL once per page.
-                    if let Some(count) = lock(&shared.blocked).block(url) {
+                    if let Some(count) = blocked.block(url) {
                         shared.send(Event::BlockedCount(count));
                     }
                     ReturnValue::CANCEL
@@ -1487,6 +1553,35 @@ mod tests {
 
         // A commit without a request of its own (about:blank, history): nothing blocked yet.
         assert_eq!(blocked.committed(), 0);
+    }
+
+    #[test]
+    fn blocked_elements_are_collapsed_once_per_frame_document() {
+        let mut blocked = Blocked::default();
+        let ad = "https://ads.example/a.png";
+        assert!(blocked.collapse("main", ad));
+        assert!(!blocked.collapse("main", ad), "Chromium asks again");
+        assert!(
+            blocked.collapse("child", ad),
+            "another frame has its own element"
+        );
+        // The child loads a new document: its elements are new.
+        blocked.frame_committed("child");
+        assert!(blocked.collapse("child", ad));
+        assert!(!blocked.collapse("main", ad));
+        // A new page: every frame starts over, already when its request starts (its blocked
+        // subresources can reach the IO thread before the commit is reported).
+        blocked.navigation_started();
+        assert!(blocked.collapse("main", ad), "reload of the same page");
+        blocked.committed();
+        assert!(blocked.collapse("main", ad));
+        for i in 0..BLOCKED_MAX {
+            blocked.collapse("main", &format!("https://ads.example/{i}"));
+        }
+        assert!(
+            !blocked.collapse("main", "https://ads.example/more"),
+            "capped"
+        );
     }
 
     #[test]

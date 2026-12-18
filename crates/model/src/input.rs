@@ -33,6 +33,16 @@ pub fn resolve_input(input: &str) -> String {
     search_url(input)
 }
 
+/// The WHATWG origin of `url` (`scheme://host[:port]`, punycode host, no user info, path,
+/// query or fragment); a URL with an opaque origin (`about:blank`) or that does not parse is
+/// returned whole. Two tabs show the same site exactly when their origins are equal.
+pub fn origin(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) if parsed.origin().is_tuple() => parsed.origin().ascii_serialization(),
+        _ => url.to_owned(),
+    }
+}
+
 /// A URL that did not come from [`resolve_input`] (a restored session, an address a page
 /// committed) in serialized form, if it may be loaded: `about:blank`, or an `http(s)://` URL that
 /// [`resolve_input`] would keep. Never a search: anything else is `None`.

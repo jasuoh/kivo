@@ -214,11 +214,21 @@ impl Browser {
         cx: &mut Context<Self>,
     ) {
         match event {
-            Event::Popup { popup, url } => {
+            Event::Popup {
+                popup,
+                url,
+                opener_url,
+            } => {
                 // Opened after a user gesture (the webview checked it) with its own CEF browser.
                 match self.state.open_page_tab(tab_id, url, true) {
                     Some(new_id) => match popup.adopt() {
                         Some(page) => {
+                            if url == "about:blank" {
+                                // Its opener can write it: show the opener's origin (Spoofing).
+                                self.chrome.update(cx, |chrome, cx| {
+                                    chrome.set_opener(&new_id, opener_url, cx)
+                                });
+                            }
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page.insert(new_id.clone());
