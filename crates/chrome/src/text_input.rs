@@ -2,15 +2,23 @@
 //!
 //! Adapted from GPUI's `examples/input.rs` (Apache-2.0, Zed Industries), trimmed to one line
 //! and themed by the caller. Modified: own colours, a change event, no character palette.
+//!
+//! Accessibility (GPUI's AccessKit tree, published on Linux over AT-SPI for X11 and Wayland):
+//! the field is a `TextInput` node with the name its owner gives ([`TextInput::labelled`]), its
+//! value, placeholder, shortcut, keyboard focus, and the text as one `TextRun` child carrying
+//! the caret and selection. Not exposed yet: character bounds (a magnifier cannot follow the
+//! caret), IME composition, and the AccessKit actions that let assistive technology move the
+//! caret or edit the text (`SetTextSelection`, `ReplaceSelectedText`, `SetValue`).
 
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle,
-    Window, actions, div, fill, point, prelude::*, px, relative, size,
+    A11ySubtreeBuilder, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window, accesskit, actions, div, fill, point, prelude::*, px,
+    relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -75,6 +83,17 @@ fn prefix(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
+/// The index of the character (as listed by [`char_lengths`]) at byte `offset` of `text`.
+fn char_index(text: &str, offset: usize) -> usize {
+    text[..offset].chars().count()
+}
+
+/// The UTF-8 length of each character of `text`, for an AccessKit text run. Characters, not
+/// graphemes: every caret position is a character boundary, and a length always fits a `u8`.
+fn char_lengths(text: &str) -> Vec<u8> {
+    text.chars().map(|c| c.len_utf8() as u8).collect()
+}
+
 /// Emitted after every change of the text.
 pub struct Changed;
 
@@ -90,6 +109,9 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    /// The accessible name, set by the owner ([`TextInput::labelled`]).
+    label: SharedString,
+    key_shortcuts: Option<SharedString>,
     pub colors: InputColors,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -113,6 +135,8 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: placeholder.into(),
+            label: SharedString::default(),
+            key_shortcuts: None,
             colors,
             selected_range: 0..0,
             selection_reversed: false,
@@ -122,6 +146,18 @@ impl TextInput {
             scroll_x: px(0.),
             is_selecting: false,
         }
+    }
+
+    /// Names the field for assistive technology (a screen reader announces it on focus).
+    pub fn labelled(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    /// The shortcut that focuses the field, announced by assistive technology (no key binding).
+    pub fn key_shortcuts(mut self, keys: impl Into<SharedString>) -> Self {
+        self.key_shortcuts = Some(keys.into());
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -696,7 +732,41 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self.content.clone();
+        let (start, end) = (self.selected_range.start, self.selected_range.end);
+        let (anchor, focus) = if self.selection_reversed {
+            (end, start)
+        } else {
+            (start, end)
+        };
         div()
+            .id("text-input")
+            .role(accesskit::Role::TextInput)
+            .when(!self.label.is_empty(), |d| d.aria_label(self.label.clone()))
+            .aria_value(content.clone())
+            .when(!self.placeholder.is_empty(), |d| {
+                d.aria_placeholder(self.placeholder.clone())
+            })
+            .when_some(self.key_shortcuts.clone(), |d, keys| {
+                d.aria_keyshortcuts(keys)
+            })
+            // The text as one run, so a screen reader can follow the caret and the selection.
+            .a11y_synthetic_children(move |tree: &mut A11ySubtreeBuilder| {
+                let run_id = tree.synthetic_node_id("run");
+                let mut run = accesskit::Node::new(accesskit::Role::TextRun);
+                run.set_value(content.to_string());
+                run.set_character_lengths(char_lengths(&content));
+                tree.push_child(run_id, run);
+                let position = |offset| accesskit::TextPosition {
+                    node: run_id,
+                    character_index: char_index(&content, offset),
+                };
+                tree.parent_node()
+                    .set_text_selection(accesskit::TextSelection {
+                        anchor: position(anchor),
+                        focus: position(focus),
+                    });
+            })
             .flex()
             .w_full()
             .overflow_hidden()
@@ -742,6 +812,61 @@ mod tests {
             cursor: c,
             selection: c,
         }
+    }
+
+    /// The node of the last a11y frame with `role`, and its ephemeral id.
+    fn a11y_node(cx: &mut gpui::VisualTestContext, role: &str) -> (String, serde_json::Value) {
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree built");
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let (id, node) = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, n)| n["aria"]["role"] == role)
+            .unwrap_or_else(|| panic!("no {role} node in {json}"));
+        (id.clone(), node.clone())
+    }
+
+    #[gpui::test]
+    fn the_input_is_a_named_text_field_with_its_value(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            TextInput::new("Search", colors(), cx)
+                .labelled("Address and search")
+                .key_shortcuts("Ctrl+L")
+        });
+        cx.simulate_accessibility_activation();
+        input.update_in(cx, |input, window, cx| {
+            window.focus(&input.focus_handle(cx), cx);
+            input.replace_text_in_range(None, "héllo", window, cx);
+        });
+        cx.run_until_parked();
+        let (id, node) = a11y_node(cx, "TextInput");
+        let aria = &node["aria"];
+        assert_eq!(aria["label"], "Address and search");
+        assert_eq!(aria["value"], "héllo");
+        assert_eq!(aria["placeholder"], "Search");
+        assert_eq!(aria["keyboard_shortcut"], "Ctrl+L");
+        // Keyboard focus is reported on the field, not the window.
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(tree["gpui_focus"], id.as_str());
+        // The text is also exposed as a text run, for caret and selection.
+        let (run_id, run) = a11y_node(cx, "TextRun");
+        assert_eq!(run["aria"]["value"], "héllo");
+        assert_eq!(node["children"], serde_json::json!([run_id]));
+    }
+
+    #[test]
+    fn selection_offsets_count_characters() {
+        // "héllo": é is two bytes; byte offsets 1..3 cover one character.
+        assert_eq!(char_index("héllo", 3), 2);
+        assert_eq!(char_index("héllo", 0), 0);
+        assert_eq!(char_index("héllo", 6), 5);
+        assert_eq!(char_lengths("hé"), vec![1, 2]);
     }
 
     #[gpui::test]
