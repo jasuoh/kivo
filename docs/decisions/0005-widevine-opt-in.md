@@ -1,8 +1,8 @@
-# 0004 – Widevine (protected content) as an opt-in through Chromium's component updater
+# 0005 – Widevine (protected content) as an opt-in through Chromium's component updater
 
 - **Date:** 2026-12-18
-- **Status:** proposed (draft from the #89 spike; the legal questions below are the founder's, #21)
-- **Deciders:** Jakob (founder); spike and draft by Claude Code
+- **Status:** accepted (owner, 2026-12-18, #89 / PR #98): path A now, path B in parallel
+- **Deciders:** Jakob (founder, owner decision); spike and write-up by Claude Code
 
 ## Context
 
@@ -38,19 +38,34 @@ distribution in `$CEF_PATH`):
   (its headers mention neither Widevine nor CDMs; the protected-media-identifier permission is
   not requested on Linux, from the Chromium source).
 
-## Decision (proposed)
+## Decision
+
+**Owner decision (2026-12-18): path A now.** The CDM comes through Google's component updater,
+only after the user's explicit opt-in, clearly labelled and switchable off; acceptable for a
+Linux beta. **Path B** (shipping the CDM under our own Widevine licence) is prepared in parallel
+by the founder (company, Widevine licence application, castLabs account) and is required before
+Windows and macOS builds and before HD playback. While protected content is allowed, updates of
+the other components are accepted for now; narrowing them to Widevine and the CRLSet is #103.
+
+How path A works (#89):
 
 1. Default unchanged: no CDM, `--disable-component-update`, zero background requests.
 2. When a page asks for `com.widevine.*`, the chrome asks "Play protected content on
-   <origin>?" (Allow / Not now), at most once per page load, never once allowed. The signal is
-   the only renderer-to-browser message the app accepts: a wrapper around
-   `Navigator.prototype.requestMediaKeySystemAccess`, installed in each new script context
-   before page scripts run, sends one argument-free process message; the browser takes the
-   origin from CEF's main frame URL. The page's request runs unchanged and fails as before.
-3. Allow stores `protectedContent: true` in the profile's session file; at the next start the
+   <origin>?" (Allow / Not now): at most once per page load, never once allowed, never again
+   for an origin answered "Not now" until the browser restarts. The prompt is not modal; its
+   buttons ignore clicks, Enter and Space until it has been on screen, unmoved, for 750 ms (a
+   page chooses when it appears and could time it under the user's click).
+3. The signal is the only renderer-to-browser message the app accepts (rules in
+   `docs/contracts/bridge.md`, Trust): while protected content is not allowed, renderers replace
+   `Navigator.prototype.requestMediaKeySystemAccess` in main frames, before page scripts run,
+   by a `Proxy` of itself; the first Widevine request per context sends one argument-free
+   process message. The browser reads only the message name, only from the browser's current
+   main frame, once per page load, and takes the origin from CEF's frame URL. The page's request
+   runs unchanged and fails as before. Once allowed, renderers get a switch and install nothing.
+4. Allow stores `protectedContent: true` in the profile's session file; at the next start the
    app leaves out `--disable-component-update`, so Chromium's own updater downloads, verifies
    (CRX3 signature, hash from the update response) and installs the CDM.
-4. Turning it off (command bar) restores `--disable-component-update` and deletes
+5. Turning it off (command bar) restores `--disable-component-update` and deletes
    `WidevineCdm/` before CEF starts, at the next start.
 
 ## Consequences
@@ -62,28 +77,33 @@ distribution in `$CEF_PATH`):
   users. The prompt says so.
 - Two restarts may be needed: one to start the updater after Allow, one to load the CDM it
   downloaded (Linux zygote preload). To verify on a machine with network access.
-- The prompt is a page-triggered chrome UI; the Trust rules in `docs/contracts/bridge.md` need
-  a line for it (wording in the #89 PR; owner: lead).
+- Fingerprinting: while protected content is off, every site can tell that
+  `requestMediaKeySystemAccess` is wrapped (a proxy's `toString()` names no function, a
+  reference saved before is not `===` to it): one more bit that sets our users apart from stock
+  Chromium. With protected content allowed nothing is wrapped. Accepted for the beta; a
+  Chromium-side hook (path B build or a CEF patch) would remove it.
+- Playback quality: Netflix on Linux is limited to 720p even with a licence (owner's note), so
+  path A on Linux is never an HD path; HD needs path B on Windows/macOS.
+- The prompt and the renderer message are in the Trust rules of `docs/contracts/bridge.md`.
 
-## Open questions for the founder (not decided here)
+## Legal background (for the founder; path A accepted for the Linux beta)
 
-- **Legal, path A (this PR): the user's browser downloads Google's CDM through Google's own
-  component updater**, as Chromium, Brave and Vivaldi on Linux do. We never redistribute the
-  CDM. Google's terms for the component and for Widevine-licensed playback are Google's; whether
-  a browser from a company without a Widevine licence agreement may trigger this download, and
-  whether streaming services accept its license requests (VMP), is unclear. Browsers that
-  ship Widevine (Chrome, Brave, Vivaldi, Opera) do so, as far as their public statements go,
-  under agreements with Google; to be checked by the founder, not by us.
-- **Legal, path B: shipping the CDM next to the binary** needs a Widevine distribution licence
-  from Google (and on Windows/macOS VMP signing of the browser, which castLabs ECS offers for
-  Electron/Chromium builds). Not possible before the company and licence exist (#21).
-- Is the full component updater acceptable for opted-in users, or should we build path C?
+- **Path A: the user's browser downloads Google's CDM through Google's own component
+  updater.** We never redistribute the CDM. Google's terms for the component and for
+  Widevine-licensed playback are Google's; whether streaming services accept license requests
+  from a browser without its own Widevine agreement (VMP) is open. Browsers that ship Widevine
+  (Chrome, Brave, Vivaldi, Opera) do so, as far as their public statements go, under agreements
+  with Google.
+- **Path B: shipping the CDM next to the binary** needs a Widevine distribution licence from
+  Google (and on Windows/macOS VMP signing of the browser, which castLabs ECS offers for
+  Chromium builds). Being prepared by the founder (#21).
 
 ## Next steps
 
 - Verify on a machine with network access: Allow, restart, wait for the download, restart,
   play a Widevine test stream (e.g. the Shaka Player demo); record the hosts again.
-- Path C (smaller footprint): our own one-off Omaha request for only the Widevine app id,
+- #103: limit the component updater to Widevine and the CRLSet. Path C is one way: our own
+  one-off Omaha request for only the Widevine app id,
   download, CRX3 verification, unpack and hint file, in Rust, on Allow; no periodic checks for
   other components. Needs CRX3 verification code and a decision on update cadence.
 - Path B / Windows and macOS: CEF build with VMP signing or castLabs ECS once #17, #18 and the

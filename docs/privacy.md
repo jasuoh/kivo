@@ -133,14 +133,24 @@ Off by default: no CDM, no component updater, no request (`scripts/check_network
 with a fresh profile). A page that asks for the Widevine key system (EME
 `requestMediaKeySystemAccess("com.widevine.…")`) fails with `NotSupportedError`, as before, and
 the chrome asks "Play protected content on <origin>?" (Allow / Not now), at most once per page
-load. The page learns nothing from the answer. Allow sets `protectedContent` in the session
-file; the command bar has "Turn off protected content (DRM)" and "Allow protected content
-(DRM)". Both take effect at the next start (CEF reads its switches once). Decision record draft:
-`docs/decisions/0004-widevine-opt-in.md`.
+load and not again for an origin answered "Not now" until the browser restarts. The page
+learns nothing from the answer. Allow sets `protectedContent` in the session file; the command
+bar has "Turn off protected content (DRM)" and "Allow protected content (DRM)". Both take
+effect at the next start (CEF reads its switches once). Decision (accepted, path A for the
+Linux beta): `docs/decisions/0005-widevine-opt-in.md`.
+
+**Fingerprinting trade-off while protected content is off.** To notice the request, renderers
+replace `Navigator.prototype.requestMediaKeySystemAccess` in every main frame by a `Proxy` of
+itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a proxy reads
+`function () { [native code] }` without the method's name, and a reference taken before is not
+`===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
+request and sends the site nothing. With protected content allowed, renderers get
+`--browser-protected-content-allowed` and install nothing.
 
 **With protected content on, the only change is that `--disable-component-update` is not
 passed** (`browser_hardening::switches_for`). Chromium's component updater then runs for every
-component CEF 158 registers, not only Widevine. Measured with `--log-net-log` and
+component CEF 158 registers, not only Widevine. The owner accepted this for now (decision
+0005); limiting it to Widevine and the CRLSet is #103. Measured with `--log-net-log` and
 `--net-log-capture-mode=Everything` on 2026-12-18 (#89), CEF 158.0.7, Linux x86-64:
 
 | When | Request | Host |

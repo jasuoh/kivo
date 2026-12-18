@@ -21,7 +21,14 @@ the browser.** Therefore:
 
 - **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
   (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
-  from a renderer process. Nothing a page runs can produce a `Command`.
+  from a renderer process, with one exception. Nothing a page runs can produce a `Command`.
+  The exception (#89): while protected content is not allowed, renderers wrap
+  `requestMediaKeySystemAccess` in main frames, and a page's first request for a
+  `com.widevine.*` key system in a script context sends the process message
+  `browser.eme-widevine`. It carries no arguments and the app reads only its name. The app
+  accepts it only from the browser's current main frame (never an iframe, never a main frame
+  a navigation already replaced) and at most once per page load, and takes the origin from the
+  URL CEF reports for that frame. All it can cause is the protected content prompt below.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
   come only from CEF handler callbacks. The chrome shows them as plain text (never parsed as
   markup or commands), caps title length, and decodes favicons with a size limit: only PNG
@@ -86,6 +93,15 @@ the browser.** Therefore:
   - Permissions (camera, microphone, location, notifications, clipboard read, screen capture,
     MIDI, …): denied by default in M1 without a prompt; prompting and remembering per site
     come later.
+  - Protected content (#89): a page's Widevine request (see the exception above) shows "Play
+    protected content on <origin>?" (Allow / Not now) over the active tab's card, with the
+    page origin from CEF, at most once per page load, never once protected content is allowed,
+    and not again for an origin answered "Not now" until the browser restarts. It is not modal.
+    Because the page chooses when it appears, its buttons ignore clicks, Enter and Space until
+    it has been on screen, unmoved, for 750 ms (Escape answers Not now at once). The page learns
+    nothing from the answer: its EME request fails as without a CDM. Allow is stored per
+    profile (`protectedContent`) and takes effect at the next start; the command bar turns it
+    off again, which removes the CDM at the next start.
   - File choosers: only after a user gesture, in a dialog the chrome owns.
   - Downloads: show the origin, never open a file automatically, ask before a page starts
     several downloads.
@@ -134,8 +150,9 @@ the browser.** Therefore:
 
 ## State (model → chrome)
 
-`browser_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces` and
-`shield` (`enabled`, `blocked_on_active_tab`). Each `Space` has `id`, `name`, `color`
+`browser_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
+`shield` (`enabled`, `blocked_on_active_tab`) and `protected_content` (bool, saved only when
+true). Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id` and `split`. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
@@ -169,6 +186,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `GoBack` / `GoForward` / `Reload` | — | on the active tab |
 | `OpenDevTools` | — | DevTools for the active tab |
 | `SetShield` | `enabled` | for the whole browser |
+| `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 ## Effects (app → webviews)
@@ -185,7 +203,8 @@ From CEF callbacks, applied to the tab with `State::tab_mut`: address change (co
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
-dropped the pending dialog) and `Closed`. A page's `window.close()` closes its tab only if a
+dropped the pending dialog), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
+load, unique across webviews) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
 app adds it as a tab in the opener's space without going through `NewTab` or `resolve_input`
