@@ -16,6 +16,10 @@ returns to the first. It reports:
   after the browser has idled for --settle seconds. RSS counts shared pages once per process,
   PSS splits them; PSS is the honest total.
 
+With --discard-after N, every tab count is measured a second time with the browser's discard
+threshold set to N seconds (`BROWSER_DISCARD_AFTER_SECS`): after the tabs were shown it waits
+until every hidden tab has been discarded (N seconds plus one check period) and then measures.
+
 Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
 Needs Pillow (`PIL.ImageGrab`) for the screen polling.
 """
@@ -84,7 +88,9 @@ def page_painted() -> bool:
     return hits > 160 * 100 // 10
 
 
-def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[str]) -> dict:
+def measure(
+    binary: str, tabs: int, settle: float, timeout: float, extra: list[str], discard: int | None
+) -> dict:
     with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
         for n in range(1, tabs + 1):
             Path(tmp, f"tab-{n}.html").write_text(PAGE.format(n=n))
@@ -96,6 +102,8 @@ def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[s
             servers.append(server)
             pages.append(f"http://127.0.0.{n + 1}:{server.server_address[1]}/tab-{n}.html")
         env = dict(os.environ, XDG_DATA_HOME=str(Path(tmp, "data")))
+        if discard is not None:
+            env["BROWSER_DISCARD_AFTER_SECS"] = str(discard)
         start = time.monotonic()
         browser = subprocess.Popen(
             [binary, *pages, *extra],
@@ -117,6 +125,9 @@ def measure(binary: str, tabs: int, settle: float, timeout: float, extra: list[s
                 subprocess.run(["xdotool", "key", "ctrl+Tab"], check=True)
                 time.sleep(0.5)
             time.sleep(settle)
+            if discard is not None:
+                # The browser checks every threshold (1 to 30 s): one more period discards all.
+                time.sleep(discard + min(max(discard, 1), 30))
             pids = descendants(browser.pid)
             rss, pss = memory_kib(pids)
         finally:
@@ -141,20 +152,29 @@ def main() -> None:
     parser.add_argument("--tabs", type=int, nargs="+", default=[1, 20])
     parser.add_argument("--settle", type=float, default=10.0, help="idle seconds before memory")
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a paint")
+    parser.add_argument(
+        "--discard-after",
+        type=int,
+        metavar="N",
+        help="also measure with hidden tabs discarded after N seconds",
+    )
     opts = parser.parse_args(args)
     if not os.environ.get("DISPLAY"):
         sys.exit("no DISPLAY: run under xvfb-run (see the docstring)")
 
-    print("| Tabs | First paint | Processes | RSS sum | PSS sum |")
-    print("|---|---|---|---|---|")
+    runs = [None] if opts.discard_after is None else [None, opts.discard_after]
+    print("| Tabs | Hidden tabs | First paint | Processes | RSS sum | PSS sum |")
+    print("|---|---|---|---|---|---|")
     for tabs in opts.tabs:
-        r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra)
-        paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
-        print(
-            f"| {tabs} | {paint} | {r['processes']} "
-            f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
-            flush=True,
-        )
+        for discard in runs:
+            r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra, discard)
+            paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
+            hidden = "loaded" if discard is None else f"discarded after {discard} s"
+            print(
+                f"| {tabs} | {hidden} | {paint} | {r['processes']} "
+                f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":
