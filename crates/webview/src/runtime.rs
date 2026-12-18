@@ -139,13 +139,37 @@ fn new_app() -> App {
 /// through `OpenDevTools`, `--remote-debugging-port` is never set). Removed from the command line.
 const REMOTE_DEBUGGING_SWITCHES: &[&str] = &["remote-debugging-port", "remote-debugging-pipe"];
 
-/// Removes [`REMOTE_DEBUGGING_SWITCHES`], then appends the hardening switches, merging `disable-features` with a value already given on
-/// the command line (Chromium keeps one value per switch).
+/// Switches that would load or install code the browser did not choose (Trust: the browser, not
+/// whoever starts it, decides which extensions load; #92), or change where extension code is
+/// downloaded from. Names as in Chromium 158's `libcef.so`. Removed from the command line.
+const CODE_LOADING_SWITCHES: &[&str] = &[
+    "load-extension",
+    "disable-extensions-except",
+    "load-apps",
+    "load-and-launch-app",
+    "install-isolated-web-app-from-file",
+    "install-isolated-web-app-from-url",
+    "apps-gallery-url",
+    "apps-gallery-update-url",
+    "apps-gallery-download-url",
+];
+
+/// Removes [`REMOTE_DEBUGGING_SWITCHES`] and [`CODE_LOADING_SWITCHES`], then appends the
+/// hardening switches, merging `disable-features` with a value already given on the command
+/// line (Chromium keeps one value per switch).
 fn apply_switches(command_line: &mut CommandLine) {
-    for name in REMOTE_DEBUGGING_SWITCHES {
+    let removed = REMOTE_DEBUGGING_SWITCHES
+        .iter()
+        .map(|n| (n, "DevTools open only through the chrome"))
+        .chain(
+            CODE_LOADING_SWITCHES
+                .iter()
+                .map(|n| (n, "the browser decides which extensions load")),
+        );
+    for (name, why) in removed {
         let name = CefString::from(*name);
         if command_line.has_switch(Some(&name)) == 1 {
-            eprintln!("webview: ignoring --{name}: DevTools open only through the chrome");
+            eprintln!("webview: ignoring --{name}: {why}");
             command_line.remove_switch(Some(&name));
         }
     }
@@ -358,7 +382,7 @@ mod tests {
     use cef::ImplCommandLine;
 
     #[test]
-    fn remote_debugging_switches_are_removed_and_hardening_added() {
+    fn remote_debugging_and_extension_switches_are_removed_and_hardening_added() {
         // CEF checks the API version before any other call.
         let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
         let mut command_line = cef::command_line_create().expect("command line");
@@ -368,11 +392,21 @@ mod tests {
         };
         set(&mut command_line, "remote-debugging-port", "9222");
         set(&mut command_line, "remote-debugging-pipe", "");
+        // The switches #92 names, then the whole list.
+        let code_loading = ["load-extension", "disable-extensions-except", "load-apps"]
+            .iter()
+            .chain(CODE_LOADING_SWITCHES);
+        for name in code_loading.clone() {
+            set(&mut command_line, name, "/tmp/x");
+        }
         set(&mut command_line, "disable-features", "Foo");
         apply_switches(&mut command_line);
         let has = |name: &str| command_line.has_switch(Some(&CefString::from(name))) == 1;
         assert!(!has("remote-debugging-port"));
         assert!(!has("remote-debugging-pipe"));
+        for name in code_loading {
+            assert!(!has(name), "{name}");
+        }
         assert!(has("disable-component-update"));
         let features =
             CefString::from(&command_line.switch_value(Some(&CefString::from("disable-features"))))

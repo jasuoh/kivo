@@ -6,6 +6,7 @@ missing from this page.
 
 Every switch, feature and pref below was checked against the Chromium source at tag
 `158.0.8127.108` (the Chromium of CEF 158.0.7), commit `5ff9b21a37fbc784561076fb23670ae4694bb605`.
+Rows that say otherwise were checked elsewhere.
 Column "Defined in" names the file. Nothing here is unverified, but see "Limits" below:
 a name existing in the source does not prove the request is gone; the idle network-log test does.
 
@@ -54,6 +55,15 @@ WebRTC calls working without a proxy, in line with "full compatibility". The pub
 visible to the peer, as with any connection. The stricter `disable_non_proxied_udp` also hides
 the public IP, but breaks calls unless a proxy that supports UDP is configured.
 
+**Switches `app` removes from its own command line** (`crates/webview/src/runtime.rs`,
+`apply_switches`), so the browser, not whoever starts it, decides what runs (#92, decision 0004):
+`--remote-debugging-port` and `--remote-debugging-pipe` (another process could drive the
+browser), and every switch in Chromium 158's `libcef.so` that loads or installs code or changes
+where extension code comes from: `--load-extension`, `--disable-extensions-except`,
+`--load-apps`, `--load-and-launch-app`, `--install-isolated-web-app-from-file`,
+`--install-isolated-web-app-from-url`, `--apps-gallery-url`, `--apps-gallery-update-url`,
+`--apps-gallery-download-url`. Each removal logs a `webview: ignoring --<switch>` line.
+
 ## Disabled features
 
 | Feature | Reason | Defined in |
@@ -67,6 +77,17 @@ the public IP, but breaks calls unless a proxy that supports UDP is configured.
 | `OptimizationGuideModelExecution` | Server- and on-device AI model execution (no AI, ever). | `components/optimization_guide/core/optimization_guide_features.cc` |
 | `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
 | `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
+| `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
+
+**Component extensions (#95).** A fresh CEF 158 profile lists two component extensions
+(location 5) in `Default/Preferences` → `extensions.settings`, also without `--load-extension`:
+`pdf` (`mhjfbmdgcfjbbpaeojofohoefgiehjai`, the PDF viewer, kept) and `glic_extension`
+(`admccjkmockfdflocgggjfgdacdodkdf`, Gemini in Chrome). The glic extension is **loaded**, not
+only registered: its manifest ships inside `resources.pak` and `ComponentLoader` adds it at
+profile start whenever `ApiGlicPrivate` is enabled, which it is by default. With
+`--disable-features=ApiGlicPrivate` a fresh profile lists only `pdf` (checked 2026-12-18 under
+Xvfb). A profile created before this change may keep a stale `extensions.settings` entry; the
+component loader no longer adds the extension, so nothing loads it.
 
 ## Preferences
 
@@ -148,6 +169,21 @@ Zero background requests costs security updates that Chromium normally fetches i
   network log. This crate only proves that each entry is present and documented.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
   page asks for spellchecking. Idle alone is not enough; the check script types.
+
+## Requests attributed in #95
+
+The sandbox's agent proxy logs refused connections for the whole session, and other agents
+ran browsers at the same time. Requests are attributed to our browser only through its own
+per-process network log (`--log-net-log`), never through the proxy log alone.
+
+| Seen in the proxy log | Our browser's own network log (fresh profile, current `main`, 2026-12-18) | Verdict |
+|---|---|---|
+| `dl.google.com` (4) and `edgedl.me.gvt1.com` (2), once in the #19 spike with React DevTools loaded | three runs of the `single` example with React DevTools (`--load-extension`, `react.html`), 90 s each: only loopback hosts | not ours: the same hosts showed up in the proxy log of this session while none of our browsers was running. With #92 `--load-extension` is stripped anyway; component downloads stay off through `--disable-component-update` |
+| `clients2.google.com` and `addons.mozilla.org` during the #88 measurement (`scripts/measure.py`, 20 tabs) | `scripts/measure.py --tabs 20 --settle 60` (cold and warm start) with a network log per start: only loopback hosts | not ours (`addons.mozilla.org` is nothing Chromium contacts) |
+| | `scripts/check_network.py --idle 150` (typing, then idle): `OK: only loopback hosts in the network log` | |
+
+The measurements used a debug build. The release build uses the same CEF and the same
+`apply_switches`; it was not measured separately.
 
 ## Sources
 

@@ -81,6 +81,7 @@ fn required_features_are_disabled() {
         "OptimizationHints",
         "NetworkTimeServiceQuerying",
         "AimServerRequestOnStartupEnabled",
+        "ApiGlicPrivate",
     ] {
         assert!(names.contains(&name), "feature {name} not disabled");
     }
