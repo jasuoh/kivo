@@ -18,8 +18,9 @@ and a calm interface written from scratch in Rust. No AI, no crypto, no telemetr
        alt="The browser in split view: the sidebar with the Personal space and two tabs on the left, two web pages side by side.">
 </p>
 
-> **Status:** milestone M1, a runnable Linux build, is being finished. The screenshots are the current
-> build running local test pages under Xvfb. Working title; the name comes later.
+> **Status:** milestone M1, a runnable Linux build, is being finished: tabs, spaces, split view,
+> blocking, DevTools, a session that survives restarts and tab discarding work today. The screenshots
+> are the current build running local test pages under Xvfb. Working title; the name comes later.
 
 ## A fresh start, no Google host
 
@@ -36,6 +37,21 @@ spellcheck service downloaded an English dictionary from `redirector.gvt1.com`, 
 spellchecking off ([#76](https://github.com/jasuoh/browser/issues/76)). The browser now keeps the
 dictionary list empty. [`scripts/check_network.py`](scripts/check_network.py) repeats the check
 with typing and 120 seconds of idle time and fails on any non-local host; it does not run in CI yet.
+
+## Light by design
+
+The browser has budgets and checks them ([`docs/size.md`](docs/size.md), measured 2026-12-18):
+
+| What | Measured | Budget |
+|---|---|---|
+| Package, unpacked / `tar.xz` | 349 MB / 113 MB | 360 MB / 120 MB |
+| Memory, 1 tab idle | 470–480 MB | 500 MB |
+| Memory, 20 tabs idle | 874–884 MB, **617–628 MB** once hidden tabs are discarded | 900 MB |
+| Start to first painted page | 0.40–0.47 s warm | 1 s |
+
+A tab hidden for 10 minutes is discarded: its renderer process exits and the tab reloads its
+last committed address when you show it again ([#88](https://github.com/jasuoh/browser/issues/88)).
+Chromium itself is about 90 % of the package; everything we wrote is a 24 MB binary.
 
 ## Why another browser
 
@@ -73,11 +89,27 @@ windows without a click, cannot ask for the camera or location (denied in M1), c
 or launch other programs, and can close only the tabs they opened themselves. The full list
 is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 
+### Decided, and next
+
+- **Filter lists ship in the package** ([decision 0003](docs/decisions/0003-ship-filter-lists.md)):
+  blocking works offline from the first start, and lists are updated only when you ask
+  ([#82](https://github.com/jasuoh/browser/issues/82)), never in the background.
+- **Extensions** ([decision 0004](docs/decisions/0004-extensions.md)): Chromium's own extension
+  support, contained in our window; DevTools extensions such as React DevTools in a developer mode
+  first. Password managers need a patched CEF; that spike is
+  [#97](https://github.com/jasuoh/browser/issues/97).
+- **Streaming with DRM** ([#21](https://github.com/jasuoh/browser/issues/21)): Widevine only after
+  you allow it per site; until then no component download at all. In review.
+- **History and bookmarks** per space, stored only on your machine and clearable
+  ([#99](https://github.com/jasuoh/browser/issues/99)). In review.
+- **No AI, verified:** Chromium's built-in Gemini component is switched off and the network check
+  sees only local hosts ([#95](https://github.com/jasuoh/browser/issues/95)). In review.
+
 ## Run it
 
-Blocking needs the filter lists, downloaded once into `data/raw/` with `python3` on your machine, also
-for the `make` path (see [`data/README.md`](data/README.md));
-without them the browser runs but blocks nothing:
+A release package brings its filter lists. Built from source, blocking needs the lists, downloaded
+once into `data/raw/` with `python3` on your machine, also for the `make` path (see
+[`data/README.md`](data/README.md)); without them the browser runs but blocks nothing:
 
 ```bash
 python3 scripts/fetch_filters.py
