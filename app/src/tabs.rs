@@ -33,8 +33,15 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
     match event {
         // Trust: the address is always the committed URL, stored like typed input (WHATWG,
         // punycode hosts); anything that is not loadable (error pages) is not shown.
+        // A new origin drops the old one's favicon: the new site's may never come (404, a
+        // format CEF cannot draw), and the old icon must not stay next to another site.
         Event::AddressChanged(url) => match loadable_url(url) {
-            Some(url) => tab.url = url,
+            Some(url) => {
+                if origin(&url) != origin(&tab.url) {
+                    tab.favicon = None;
+                }
+                tab.url = url;
+            }
             None => return false,
         },
         // Already plain text and capped by the webview.
@@ -86,6 +93,19 @@ pub fn retain_open_tabs<T>(map: &mut HashMap<String, T>, state: &State) {
             .iter()
             .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| &t.id == id))
     });
+}
+
+/// The origin part of a serialized URL (`scheme://host[:port]`, user info dropped); the whole
+/// text for URLs without an authority (`about:blank`).
+fn origin(url: &str) -> String {
+    let Some(start) = url.find("://").map(|i| i + 3) else {
+        return url.to_owned();
+    };
+    let end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| start + i);
+    let host = url[start..end].rsplit('@').next().unwrap_or_default();
+    format!("{}{host}", &url[..start])
 }
 
 /// A favicon's PNG bytes as the `data:` URL the model stores.
@@ -286,6 +306,36 @@ mod tests {
             state.spaces[0].tabs[0].url,
             "https://xn--bcher-kva.example/a"
         );
+    }
+
+    #[test]
+    fn a_new_site_drops_the_old_sites_favicon() {
+        let (mut state, ids) = with_tabs(&["https://bank.example/"]);
+        let id = &ids[0];
+        let favicon = |state: &State| state.spaces[0].tabs[0].favicon.clone();
+        apply_tab_event(&mut state, id, &Event::FaviconChanged(vec![1, 2, 3]));
+        // Same origin (another page, a fragment): the icon stays until a new one arrives.
+        for url in [
+            "https://bank.example/login",
+            "https://bank.example/login#top",
+        ] {
+            apply_tab_event(&mut state, id, &Event::AddressChanged(url.into()));
+            assert!(favicon(&state).is_some(), "{url}");
+        }
+        // Another origin: its icon may never come (404, a format CEF cannot draw), so the
+        // bank's icon must not stay next to it.
+        for url in [
+            "https://evil.example/",
+            "http://bank.example/",
+            "https://bank.example:8443/",
+            "https://bank.example@evil.example/",
+            "http://bank.example@evil.example/",
+            "about:blank",
+        ] {
+            apply_tab_event(&mut state, id, &Event::FaviconChanged(vec![1, 2, 3]));
+            apply_tab_event(&mut state, id, &Event::AddressChanged(url.into()));
+            assert_eq!(favicon(&state), None, "{url}");
+        }
     }
 
     #[test]
