@@ -72,6 +72,7 @@ for the extensions the browser chooses itself (the user cannot pass the switch).
 what escapes our chrome, and we draw an extension's popup as an off-screen extension page in a
 GPUI popover. Cost: about 2–4 engineer-weeks for a developer-mode feature (load,
 contain, a popup host, an idle-network test with extensions). Limits that stay:
+
 - `tabs` and `windows` see none of our tabs. Extensions that need the active tab are broken:
   most password managers, tab managers, and popup actions on "this tab".
 - There is no install from the Chrome Web Store and no updates. Extensions load unpacked from a
@@ -88,6 +89,7 @@ its own.
 real tabs for `tabs`/`windows`, the toolbar, popups, install and updates of CRX packages, and
 extension policies. Rough cost, from public numbers for Chromium builds and from what
 ungoogled-chromium and Brave maintain; nothing here is measured by us:
+
 - Infrastructure: a build machine with 32+ cores and more than 200 GB of SSD per platform, plus
   a build cache. A clean build takes hours, an incremental one minutes. CI for each platform is
   a recurring cost (hundreds to low thousands of euros a month).
@@ -125,6 +127,7 @@ Owner decision (2026-12-18): we need extensions **and** password managers.
 
 Trust rules that must hold before any extension loads. They extend `docs/contracts/bridge.md`;
 the lead owns that file.
+
 - **The browser decides which extensions load.** Strip `--load-extension` and
   `--disable-extensions-except` from the command line, as we already do for remote debugging
   (#92). They stay stripped, and no extension loads in any build we ship, until #93 is verified
