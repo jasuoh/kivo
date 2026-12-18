@@ -124,6 +124,8 @@ def measure(
                 shutil.copy2(cached, target)
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
+        # Without --discard-after, the browser's default (600 s) never triggers in a run.
+        env.pop("BROWSER_DISCARD_AFTER_SECS", None)
         if discard is not None:
             env["BROWSER_DISCARD_AFTER_SECS"] = str(discard)
         log = Path(tmp, "stderr.log")
@@ -197,6 +199,8 @@ def main() -> None:
         help="also measure a warm start with hidden tabs discarded after N seconds",
     )
     opts = parser.parse_args(args)
+    if opts.discard_after is not None and opts.discard_after < 1:
+        parser.error("--discard-after must be at least 1 (0 turns discarding off)")
     if not os.environ.get("DISPLAY"):
         sys.exit("no DISPLAY: run under xvfb-run (see the docstring)")
 

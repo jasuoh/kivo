@@ -95,14 +95,25 @@ the browser.** Therefore:
   default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
   its browser closed without `beforeunload`, so its renderer memory is released. The model keeps
   the tab unchanged (URL, title, favicon, pinned, space, position) and the chrome dims it. Tabs
-  restored from the session start this way: they load only when shown. **Only showing a tab
-  reopens it** (activating it, keyboard, split view, the tab shown after another closes), at
-  its last committed URL; a page has no way to wake a discarded tab, because a discarded tab
-  has no page and nothing a page sends names it. Never discarded: visible tabs, fullscreen
-  tabs, tabs with a pending JavaScript dialog, tabs whose current document played sound, and
-  tabs whose current document the user typed into (CEF cannot tell whether a form holds
-  unsubmitted input or a `beforeunload` handler would ask, so any key or IME text counts). Sound
-  and typing are reset when a new document commits. Pinned tabs are discarded like the others.
+  restored from the session start this way: they load only when shown.
+  - **Only showing a tab reopens it**, at the last URL its page committed in this run (the
+    saved URL for a restored tab), never at a typed target that did not commit. A discarded tab
+    has no page, and nothing a page sends names it, so no page can wake it. Showing means a user
+    action (activating it by click or keyboard, split view, closing the active tab next to it),
+    with one page-caused case: a tab a page opened that closes itself (`window.close()`) shows
+    its opener again if the opener is in the same space (it reloads if discarded); if the opener
+    is gone or in another space, the next tab is shown as after Ctrl+W and reloads if discarded.
+  - **A discard loses** what only the page held: back/forward history, scroll position, form
+    state (typed text is protected below, changes made with the mouse only, such as checkboxes
+    or selects, are not), `about:blank` content its opener wrote, and a live `window.opener`
+    relationship (the reloaded page has no opener and cannot close itself).
+  - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog,
+    tabs whose current document played sound (CEF reports only the start of sound, so this
+    holds until the next document), and tabs whose current document the user edited text in:
+    printable characters, IME text, Backspace, Delete, cut or paste. CEF cannot tell whether a
+    form holds unsubmitted input or a `beforeunload` handler would ask; keys that only move or
+    scroll (arrows, Page Up/Down, Space, Enter, Tab) do not count. Sound and typing are reset
+    when a new document commits. Pinned tabs are discarded like the others.
 - **External protocols** (`mailto:`, `magnet:`, …) are never handed to the operating system in
   M1.
 - **Context menus** are drawn by the chrome; page-supplied text is plain text and actions on
