@@ -1,6 +1,7 @@
 //! CEF start-up and shutdown for off-screen rendering: sub-processes through the same binary,
-//! a private profile, `crates/hardening` applied, and no JavaScript-to-native bridge (no render
-//! process handler, no V8 extension, no message router, no custom scheme).
+//! a private profile, `crates/hardening` applied, and no JavaScript-to-native bridge (no V8
+//! extension, no message router, no custom scheme). The one render process handler only wraps
+//! `requestMediaKeySystemAccess` to notice Widevine requests (`eme.rs`, #89).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,8 +14,8 @@ use browser_hardening::{PrefScope, PrefValue};
 use cef::{
     App, BrowserProcessHandler, CefString, CefStringUtf16, CommandLine, ImplApp, ImplBrowser,
     ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplListValue,
-    ImplPreferenceManager, ImplValue, LogSeverity, Settings, ValueType, WrapApp,
-    WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
+    ImplPreferenceManager, ImplValue, LogSeverity, RenderProcessHandler, Settings, ValueType,
+    WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
     wrap_browser_process_handler,
 };
 
@@ -23,6 +24,16 @@ use crate::profile;
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
 pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// The user allowed protected content (Widevine, #89): [`set_protected_content`].
+static PROTECTED_CONTENT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the profile allows protected content (Widevine, #89). Call before [`initialize`]:
+/// with it the component updater runs so it can download the Widevine CDM
+/// (`browser_hardening::switches_for`); changing it later takes effect at the next start.
+pub fn set_protected_content(allowed: bool) {
+    PROTECTED_CONTENT.store(allowed, Ordering::SeqCst);
+}
 
 pub(crate) static OPEN_BROWSERS: Mutex<Option<HashMap<i32, cef::Browser>>> = Mutex::new(None);
 
@@ -149,7 +160,7 @@ fn apply_switches(command_line: &mut CommandLine) {
             command_line.remove_switch(Some(&name));
         }
     }
-    for switch in browser_hardening::switches() {
+    for switch in browser_hardening::switches_for(PROTECTED_CONTENT.load(Ordering::SeqCst)) {
         let name = CefString::from(switch.name);
         match switch.value {
             Some(value) => {
@@ -338,6 +349,10 @@ wrap_app! {
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(WebviewBrowserProcessHandler::new())
+        }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(crate::eme::EmeRenderProcessHandler::new())
         }
     }
 }

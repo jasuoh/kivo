@@ -6,13 +6,14 @@
 //! [`Event`]s, cleaned by [`crate::policy`].
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::CursorStyle;
 
+use crate::eme;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -62,6 +63,13 @@ pub enum Event {
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
+    /// The page asked for the Widevine key system (EME), at most once per page load: the
+    /// chrome may offer protected content (#89). `page_url` is the main frame URL CEF reports;
+    /// `load` identifies the page load (unique across webviews).
+    ProtectedContentRequested {
+        page_url: String,
+        load: u64,
+    },
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
     Closed,
 }
@@ -184,6 +192,10 @@ pub(crate) struct Shared {
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
     /// the opener's frame.
     opener: Mutex<Option<(UnboundedSender<Msg>, String, String)>>,
+    /// The id of the main frame's current page load ([`eme::next_load_id`]).
+    load: AtomicU64,
+    /// The page load that last reported a Widevine request: one report per load.
+    eme_reported: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -222,6 +234,8 @@ impl Page {
             opened_by_page: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
             opener: Mutex::new(None),
+            load: AtomicU64::new(eme::next_load_id()),
+            eme_reported: AtomicU64::new(0),
         })
     }
 
@@ -649,12 +663,26 @@ wrap_client! {
 
         fn on_process_message_received(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _source_process: ProcessId,
-            _message: Option<&mut ProcessMessage>,
+            message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            // Trust: no JavaScript-to-native bridge. Every renderer message is dropped unread.
+            // Trust: no JavaScript-to-native bridge. Every renderer message is dropped unread,
+            // except the argument-free Widevine request (`eme.rs`): its name is all that is read,
+            // once per page load, and the URL comes from CEF.
+            let name = message.map(|m| CefString::from(&m.name()).to_string());
+            if name.as_deref() == Some(eme::MESSAGE) {
+                let load = self.shared.load.load(Ordering::SeqCst);
+                if self.shared.eme_reported.swap(load, Ordering::SeqCst) != load {
+                    let page_url = browser
+                        .and_then(|b| b.main_frame())
+                        .map(|f| CefString::from(&f.url()).to_string())
+                        .unwrap_or_default();
+                    self.shared
+                        .send(Event::ProtectedContentRequested { page_url, load });
+                }
+            }
             1
         }
     }
@@ -990,6 +1018,7 @@ wrap_load_handler! {
             // its own URL (`shield::cosmetic_script` says why in the page's main world).
             let Some(frame) = frame else { return };
             if frame.is_main() == 1 {
+                self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 let count = lock(&self.shared.blocked).committed();
                 self.shared.send(Event::BlockedCount(count));
             } else {

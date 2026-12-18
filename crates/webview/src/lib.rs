@@ -5,6 +5,7 @@
 //! [`WebView`] draws one page and forwards input; it emits [`Event`]s with the page's URL,
 //! title, favicon, loading state, popups and prompts. Trust rules: `docs/contracts/bridge.md`.
 
+mod eme;
 pub mod keys;
 mod page;
 pub mod policy;
@@ -15,6 +16,8 @@ mod view;
 
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use profile::{PROFILE_DIR, create_private_dir, root_cache_path};
-pub use runtime::{InitError, initialize, initialize_with_profile, run_subprocess, shutdown};
+pub use runtime::{
+    InitError, initialize, initialize_with_profile, run_subprocess, set_protected_content, shutdown,
+};
 pub use shield::{set_shield, set_shield_enabled};
 pub use view::WebView;
