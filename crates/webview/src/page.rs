@@ -696,24 +696,30 @@ wrap_client! {
         fn on_process_message_received(
             &self,
             browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             // Trust: no JavaScript-to-native bridge. Every renderer message is dropped unread,
-            // except the argument-free Widevine request (`eme.rs`): its name is all that is read,
-            // once per page load, and the URL comes from CEF.
-            let name = message.map(|m| CefString::from(&m.name()).to_string());
-            if name.as_deref() == Some(eme::MESSAGE) {
-                let load = self.shared.load.load(Ordering::SeqCst);
-                if self.shared.eme_reported.swap(load, Ordering::SeqCst) != load {
-                    let page_url = browser
-                        .and_then(|b| b.main_frame())
-                        .map(|f| CefString::from(&f.url()).to_string())
-                        .unwrap_or_default();
-                    self.shared
-                        .send(Event::ProtectedContentRequested { page_url, load });
-                }
+            // except the argument-free Widevine request (`eme.rs`): only its name is read, only
+            // from the current main frame, once per page load; the URL comes from CEF's frame.
+            let (Some(message), Some(frame)) = (message, frame) else {
+                return 1;
+            };
+            let name = CefString::from(&message.name()).to_string();
+            let frame_id = CefString::from(&frame.identifier()).to_string();
+            let current = browser
+                .and_then(|b| b.main_frame())
+                .map(|f| CefString::from(&f.identifier()).to_string())
+                .unwrap_or_default();
+            let load = self.shared.load.load(Ordering::SeqCst);
+            let reported = self.shared.eme_reported.load(Ordering::SeqCst);
+            if eme::accept(&name, frame.is_main() == 1, &frame_id, &current, load, reported)
+                && self.shared.eme_reported.swap(load, Ordering::SeqCst) != load
+            {
+                let page_url = CefString::from(&frame.url()).to_string();
+                self.shared
+                    .send(Event::ProtectedContentRequested { page_url, load });
             }
             1
         }

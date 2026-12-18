@@ -1,7 +1,11 @@
 //! CEF start-up and shutdown for off-screen rendering: sub-processes through the same binary,
 //! a private profile, `crates/hardening` applied, and no JavaScript-to-native bridge (no V8
-//! extension, no message router, no custom scheme). The one render process handler only wraps
-//! `requestMediaKeySystemAccess` to notice Widevine requests (`eme.rs`, #89).
+//! extension, no message router, no custom scheme, no message a page controls), with one
+//! narrow exception (#89, `eme.rs`): while protected content is not allowed, the render process
+//! handler wraps `requestMediaKeySystemAccess` in main frames so a Widevine request sends one
+//! argument-free process message. The browser reads only its name, only from the current main
+//! frame, once per page load, and takes the origin from CEF; every other renderer message is
+//! dropped unread.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -363,6 +367,17 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             apply_prefs(cef::request_context_get_global_context());
+        }
+
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            // Renderers install the Widevine request wrapper only while protected content is
+            // not allowed (`eme.rs`): once allowed there is nothing to ask, and no page can
+            // detect a wrapped method.
+            if let Some(command_line) = command_line
+                && PROTECTED_CONTENT.load(Ordering::SeqCst)
+            {
+                command_line.append_switch(Some(&CefString::from(crate::eme::ALLOWED_SWITCH)));
+            }
         }
     }
 }

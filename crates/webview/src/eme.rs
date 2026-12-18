@@ -1,15 +1,19 @@
 //! Notices a page asking for the Widevine key system, so the chrome can offer protected content
 //! (#89). The only signal any page can send to the browser, and it carries nothing:
 //!
-//! - Renderer process: when a frame's script context is created, before the page's own scripts
-//!   run, `Navigator.prototype.requestMediaKeySystemAccess` is wrapped. A call for a
-//!   `com.widevine.*` key system calls a native function that sends the browser process an
-//!   argument-free [`MESSAGE`]; then the original method runs unchanged, so the page sees the
-//!   normal EME result (without a CDM: `NotSupportedError`). The native function lives only in
-//!   the wrapper's closure: no global, nothing a page can enumerate or call directly.
-//! - Browser process: `page.rs` accepts this one message name and drops every other renderer
-//!   message unread; it reports at most one request per page load, with the main frame URL
-//!   CEF reports (never data from the message).
+//! - Renderer process, only while protected content is not allowed (without
+//!   [`ALLOWED_SWITCH`]): when a main frame's script context is created, before the page's own
+//!   scripts run, `Navigator.prototype.requestMediaKeySystemAccess` is replaced by a `Proxy` of
+//!   itself. The first call in that context for a `com.widevine.*` key system calls a native
+//!   function that sends the browser process an argument-free [`MESSAGE`]; then the original
+//!   method runs unchanged, so the page sees the normal EME result (without a CDM:
+//!   `NotSupportedError`). The native function lives only in the wrapper's closure: no global,
+//!   nothing a page can enumerate or call directly. Trade-off: a page can tell the method is
+//!   wrapped (`toString()` of a proxy names no function, `===` with a saved reference fails);
+//!   `docs/privacy.md` says so.
+//! - Browser process: `page.rs` accepts this one message name ([`accept`]): only from the
+//!   browser's current main frame, at most once per page load, origin from CEF's frame URL
+//!   (never data from the message). Every other renderer message is dropped unread.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,22 +30,45 @@ pub(crate) fn next_load_id() -> u64 {
     NEXT_LOAD.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Evaluated in each new script context; returns the function that installs the wrapper.
-/// Keeps the original property descriptor (writable, enumerable, configurable) and the
-/// method's shape (not a constructor, `length` 2).
+/// Renderer command-line switch: protected content is allowed, so no wrapper is installed
+/// (`runtime.rs` adds it to every renderer when the profile allows it).
+pub(crate) const ALLOWED_SWITCH: &str = "browser-protected-content-allowed";
+
+/// Whether a renderer message reports a Widevine request the chrome may prompt for: the one
+/// accepted name, sent by the browser's current main frame (not an iframe, not a main frame
+/// already replaced by a navigation), and the first for page load `load` (`reported` is the
+/// load that reported last).
+pub(crate) fn accept(
+    name: &str,
+    from_main_frame: bool,
+    frame_id: &str,
+    current_main_frame_id: &str,
+    load: u64,
+    reported: u64,
+) -> bool {
+    name == MESSAGE && from_main_frame && frame_id == current_main_frame_id && load != reported
+}
+
+/// Evaluated in each new main-frame script context; returns the function that installs the
+/// wrapper. The `Proxy` keeps the method's name, `length`, property attributes and
+/// non-constructor shape; `sent` limits each context to one message.
 const WRAPPER: &str = r#"(function (notify) {
   'use strict';
   const proto = typeof Navigator === 'function' ? Navigator.prototype : null;
   const name = 'requestMediaKeySystemAccess';
   const desc = proto && Object.getOwnPropertyDescriptor(proto, name);
   if (!desc || typeof desc.value !== 'function') return;
-  const original = desc.value;
-  desc.value = {
-    requestMediaKeySystemAccess(keySystem, configs) {
-      if (typeof keySystem === 'string' && keySystem.startsWith('com.widevine.')) notify();
-      return Reflect.apply(original, this, arguments);
+  let sent = false;
+  desc.value = new Proxy(desc.value, {
+    apply(target, thisArg, args) {
+      const keySystem = args[0];
+      if (!sent && typeof keySystem === 'string' && keySystem.startsWith('com.widevine.')) {
+        sent = true;
+        notify();
+      }
+      return Reflect.apply(target, thisArg, args);
     },
-  }.requestMediaKeySystemAccess;
+  });
   Object.defineProperty(proto, name, desc);
 })"#;
 
@@ -52,13 +79,24 @@ wrap_render_process_handler! {
         fn on_context_created(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             context: Option<&mut V8Context>,
         ) {
+            // Iframes never prompt (EME's permissions policy defaults to 'self'; the browser
+            // drops their messages anyway), so they keep the untouched method.
+            if frame.is_none_or(|f| f.is_main() != 1) || protected_content_allowed() {
+                return;
+            }
             let Some(context) = context else { return };
             install(context);
         }
     }
+}
+
+/// Whether this renderer was started with [`ALLOWED_SWITCH`].
+fn protected_content_allowed() -> bool {
+    command_line_get_global()
+        .is_some_and(|cl| cl.has_switch(Some(&CefString::from(ALLOWED_SWITCH))) == 1)
 }
 
 /// Wraps `requestMediaKeySystemAccess` in `context`. Failures leave the page as it was.
@@ -103,5 +141,25 @@ wrap_v8_handler! {
             }
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_current_main_frame_reports_once_per_page_load() {
+        // The first request of a load from the current main frame.
+        assert!(accept(MESSAGE, true, "m1", "m1", 7, 6));
+        // Any other message name is dropped unread.
+        assert!(!accept("cefQuery", true, "m1", "m1", 7, 6));
+        assert!(!accept("", true, "m1", "m1", 7, 6));
+        // An iframe (also a cross-origin ad) never prompts.
+        assert!(!accept(MESSAGE, false, "f2", "m1", 7, 6));
+        // A main frame a navigation already replaced (message raced the unload).
+        assert!(!accept(MESSAGE, true, "m0", "m1", 7, 6));
+        // This load already reported.
+        assert!(!accept(MESSAGE, true, "m1", "m1", 7, 7));
     }
 }
