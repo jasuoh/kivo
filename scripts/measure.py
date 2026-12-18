@@ -20,6 +20,10 @@ returns to the first. It reports:
   after the browser has idled for --settle seconds. RSS counts shared pages once per process,
   PSS splits them; PSS is the honest total.
 
+With --discard-after N, every tab count gets a third, warm start with the browser's discard
+threshold set to N seconds (`BROWSER_DISCARD_AFTER_SECS`): after the tabs were shown it waits
+until every hidden tab has been discarded (N seconds plus one check period) and then measures.
+
 Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
 Needs Pillow (`PIL.ImageGrab`) for the screen polling.
 """
@@ -90,10 +94,17 @@ def page_painted() -> bool:
 
 
 def measure(
-    binary: str, tabs: int, settle: float, timeout: float, extra: list[str], shield: Path
+    binary: str,
+    tabs: int,
+    settle: float,
+    timeout: float,
+    extra: list[str],
+    shield: Path,
+    discard: int | None = None,
 ) -> dict:
     """One start. `shield` holds a cached `shield.dat` (and its stamp) for a warm start, or is
-    empty for a cold one, which leaves the compiled lists there."""
+    empty for a cold one, which leaves the compiled lists there. `discard`: the discard
+    threshold in seconds; the memory is read once every hidden tab is discarded."""
     warm = any(shield.iterdir())
     with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
         for n in range(1, tabs + 1):
@@ -113,6 +124,10 @@ def measure(
                 shutil.copy2(cached, target)
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
+        # Without --discard-after, the browser's default (600 s) never triggers in a run.
+        env.pop("BROWSER_DISCARD_AFTER_SECS", None)
+        if discard is not None:
+            env["BROWSER_DISCARD_AFTER_SECS"] = str(discard)
         log = Path(tmp, "stderr.log")
         start = time.monotonic()
         with log.open("w") as stderr:  # the browser keeps its own copy of the descriptor
@@ -136,6 +151,9 @@ def measure(
                 subprocess.run(["xdotool", "key", "ctrl+Tab"], check=True)
                 time.sleep(0.5)
             time.sleep(settle)
+            if discard is not None:
+                # The browser checks every threshold (1 to 30 s): one more period discards all.
+                time.sleep(discard + min(max(discard, 1), 30))
             pids = descendants(browser.pid)
             rss, pss = memory_kib(pids)
         finally:
@@ -174,21 +192,36 @@ def main() -> None:
     parser.add_argument("--tabs", type=int, nargs="+", default=[1, 20])
     parser.add_argument("--settle", type=float, default=10.0, help="idle seconds before memory")
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a paint")
+    parser.add_argument(
+        "--discard-after",
+        type=int,
+        metavar="N",
+        help="also measure a warm start with hidden tabs discarded after N seconds",
+    )
     opts = parser.parse_args(args)
+    if opts.discard_after is not None and opts.discard_after < 1:
+        parser.error("--discard-after must be at least 1 (0 turns discarding off)")
     if not os.environ.get("DISPLAY"):
         sys.exit("no DISPLAY: run under xvfb-run (see the docstring)")
 
-    print("| Tabs | Start | Filter lists | First paint | Processes | RSS sum | PSS sum |")
-    print("|---|---|---|---|---|---|---|")
+    runs = [None, None] if opts.discard_after is None else [None, None, opts.discard_after]
+    print(
+        "| Tabs | Start | Filter lists | Hidden tabs | First paint | Processes "
+        "| RSS sum | PSS sum |"
+    )
+    print("|---|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
         with tempfile.TemporaryDirectory(prefix="browser-shield-") as shield:
-            for _ in ("cold", "warm"):
-                r = measure(opts.binary, tabs, opts.settle, opts.timeout, extra, Path(shield))
+            for discard in runs:  # cold, warm, then warm with discarding
+                r = measure(
+                    opts.binary, tabs, opts.settle, opts.timeout, extra, Path(shield), discard
+                )
                 paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
                 lists = "loaded" if r["lists"] else "none (blocks nothing)"
+                hidden = "loaded" if discard is None else f"discarded after {discard} s"
                 print(
-                    f"| {tabs} | {r['start']} | {lists} | {paint} | {r['processes']} "
-                    f"| {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
+                    f"| {tabs} | {r['start']} | {lists} | {hidden} | {paint} "
+                    f"| {r['processes']} | {r['rss'] / 1024:.0f} MB | {r['pss'] / 1024:.0f} MB |",
                     flush=True,
                 )
 
