@@ -64,6 +64,9 @@ pub struct Chrome {
     protected_prompts: HashMap<String, String>,
     protected_allow: FocusHandle,
     protected_not_now: FocusHandle,
+    /// The prompt on screen (tab id, origin) and since when it is there unmoved: its buttons
+    /// ignore input for [`PROMPT_INPUT_DELAY`] (clickjacking).
+    protected_shown: Option<(String, String, Instant)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -76,6 +79,11 @@ struct DialogUi {
     /// "Don't allow more dialogs from this site" is ticked.
     block: bool,
 }
+
+/// How long a page-triggered prompt must be on screen, unmoved, before its buttons take a
+/// click, Enter or Space: the page chooses when the prompt appears, so it could time it under
+/// a click the user aimed at the page (as Chromium's `InputEventActivationProtector`).
+pub const PROMPT_INPUT_DELAY: Duration = Duration::from_millis(750);
 
 /// Gap between the two pages in split view; the app divides `ContentBounds` the same way
 /// (`docs/contracts/bridge.md`, `ContentBounds`).
@@ -253,6 +261,7 @@ impl Chrome {
             protected_prompts: HashMap::new(),
             protected_allow: cx.focus_handle().tab_stop(true),
             protected_not_now: cx.focus_handle().tab_stop(true),
+            protected_shown: None,
             _subscriptions: vec![subscription, interceptor],
         }
     }
@@ -493,7 +502,22 @@ impl Chrome {
         }
     }
 
-    fn answer_protected_content(&mut self, tab_id: &str, allow: bool, cx: &mut Context<Self>) {
+    /// Answers the tab's prompt. A button (`from_button`: click, Enter, Space) counts only once
+    /// the prompt was on screen, unmoved, for [`PROMPT_INPUT_DELAY`]; Escape counts at once.
+    fn answer_protected_content(
+        &mut self,
+        tab_id: &str,
+        allow: bool,
+        from_button: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let settled = self
+            .protected_shown
+            .as_ref()
+            .is_some_and(|(tab, _, since)| tab == tab_id && since.elapsed() >= PROMPT_INPUT_DELAY);
+        if from_button && !settled {
+            return;
+        }
         if self.protected_prompts.remove(tab_id).is_some() {
             cx.emit(ProtectedContentReply {
                 tab_id: tab_id.to_owned(),
@@ -896,6 +920,10 @@ impl Chrome {
             return;
         }
         self.content_bounds = Some(bounds);
+        // The card moved or resized, and the prompt with it: its input delay starts again.
+        if let Some((_, _, since)) = &mut self.protected_shown {
+            *since = Instant::now();
+        }
         cx.emit(Command::ContentBounds {
             x: f64::from(f32::from(bounds.origin.x)),
             y: f64::from(f32::from(bounds.origin.y)),
@@ -1735,6 +1763,18 @@ impl Chrome {
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let tab = active_tab(&self.state);
+        // The input delay restarts whenever another prompt (tab or origin) comes on screen.
+        let shown = tab.and_then(|t| {
+            let origin = self.protected_prompts.get(&t.id)?;
+            Some((t.id.clone(), origin.clone()))
+        });
+        match (&shown, &self.protected_shown) {
+            (Some((t, o)), Some((st, so, _))) if t == st && o == so => {}
+            (Some((t, o)), _) => {
+                self.protected_shown = Some((t.clone(), o.clone(), Instant::now()))
+            }
+            (None, _) => self.protected_shown = None,
+        }
         let protected_prompt = tab.and_then(|tab| self.protected_content_prompt(&tab.id, cx));
         // In split view each slot draws its own tab's dialog.
         let dialog = match (&split, tab) {
@@ -1814,37 +1854,36 @@ impl Chrome {
         let t = &self.theme;
         let look = self.look();
         let title = format!("Play protected content on {origin}?");
-        let button =
-            |key: &'static str, label: &'static str, handle: &FocusHandle, allow: bool| {
-                let id = tab_id.to_owned();
-                div()
-                    .id(key)
-                    .debug_selector(move || key.into())
-                    .track_focus(handle)
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .h(px(t.size.row_height))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(t.radius.small))
-                    .text_size(px(t.font.row))
-                    .text_color(if allow { look.ink } else { look.ink_2 })
-                    .bg(if allow {
-                        look.active
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .hover(move |s| s.bg(look.hover).text_color(look.ink))
-                    .active(move |s| s.bg(look.active))
-                    .border(px(look.ring_width))
-                    .border_color(gpui::transparent_black())
-                    .focus_visible(move |s| s.border_color(look.ring))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer_protected_content(&id, allow, cx)
-                    }))
-                    .child(label)
-            };
+        let button = |key: &'static str, label: &'static str, handle: &FocusHandle, allow: bool| {
+            let id = tab_id.to_owned();
+            div()
+                .id(key)
+                .debug_selector(move || key.into())
+                .track_focus(handle)
+                .role(Role::Button)
+                .aria_label(label)
+                .h(px(t.size.row_height))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded(px(t.radius.small))
+                .text_size(px(t.font.row))
+                .text_color(if allow { look.ink } else { look.ink_2 })
+                .bg(if allow {
+                    look.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |s| s.bg(look.hover).text_color(look.ink))
+                .active(move |s| s.bg(look.active))
+                .border(px(look.ring_width))
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |s| s.border_color(look.ring))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.answer_protected_content(&id, allow, true, cx)
+                }))
+                .child(label)
+        };
         let id = tab_id.to_owned();
         let (allow, not_now) = (self.protected_allow.clone(), self.protected_not_now.clone());
         let panel = div()
@@ -1873,12 +1912,12 @@ impl Chrome {
             // Enter or Space activates the focused button; Escape is Not now.
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 match e.keystroke.key.as_str() {
-                    "escape" => this.answer_protected_content(&id, false, cx),
+                    "escape" => this.answer_protected_content(&id, false, false, cx),
                     "enter" | "space" if allow.is_focused(window) => {
-                        this.answer_protected_content(&id, true, cx)
+                        this.answer_protected_content(&id, true, true, cx)
                     }
                     "enter" | "space" if not_now.is_focused(window) => {
-                        this.answer_protected_content(&id, false, cx)
+                        this.answer_protected_content(&id, false, true, cx)
                     }
                     _ => return,
                 }
