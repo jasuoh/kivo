@@ -31,7 +31,7 @@ pub(crate) fn next_load_id() -> u64 {
 }
 
 /// Renderer command-line switch: protected content is allowed, so no wrapper is installed
-/// (`runtime.rs` adds it to every renderer when the profile allows it).
+/// (`runtime.rs` adds it to every child process when the profile allows it at start).
 pub(crate) const ALLOWED_SWITCH: &str = "browser-protected-content-allowed";
 
 /// Whether a renderer message reports a Widevine request the chrome may prompt for: the one

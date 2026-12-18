@@ -97,8 +97,9 @@ the browser.** Therefore:
     protected content on <origin>?" (Allow / Not now) over the active tab's card, with the
     page origin from CEF, at most once per page load, never once protected content is allowed,
     and not again for an origin answered "Not now" until the browser restarts. It is not modal.
-    Because the page chooses when it appears, its buttons ignore clicks, Enter and Space until
-    it has been on screen, unmoved, for 750 ms (Escape answers Not now at once). The page learns
+    Because the page chooses when it appears, its buttons ignore clicks until it has been on
+    screen, unmoved, for 750 ms, counted again when the window comes back; Enter and Space
+    count only on a button focused after that (Escape answers Not now at once). The page learns
     nothing from the answer: its EME request fails as without a CDM. Allow is stored per
     profile (`protectedContent`) and takes effect at the next start; the command bar turns it
     off again, which removes the CDM at the next start.

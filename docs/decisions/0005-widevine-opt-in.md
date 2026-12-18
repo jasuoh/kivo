@@ -53,15 +53,18 @@ How path A works (#89):
 2. When a page asks for `com.widevine.*`, the chrome asks "Play protected content on
    <origin>?" (Allow / Not now): at most once per page load, never once allowed, never again
    for an origin answered "Not now" until the browser restarts. The prompt is not modal; its
-   buttons ignore clicks, Enter and Space until it has been on screen, unmoved, for 750 ms (a
-   page chooses when it appears and could time it under the user's click).
+   buttons ignore clicks until it has been on screen, unmoved, for 750 ms, counted again
+   whenever the window comes back (a page chooses when it appears and could time it under the
+   user's click). Enter and Space count only on a button that took focus after those 750 ms,
+   since a click the delay ignored still focuses the button it hit.
 3. The signal is the only renderer-to-browser message the app accepts (rules in
    `docs/contracts/bridge.md`, Trust): while protected content is not allowed, renderers replace
    `Navigator.prototype.requestMediaKeySystemAccess` in main frames, before page scripts run,
    by a `Proxy` of itself; the first Widevine request per context sends one argument-free
    process message. The browser reads only the message name, only from the browser's current
    main frame, once per page load, and takes the origin from CEF's frame URL. The page's request
-   runs unchanged and fails as before. Once allowed, renderers get a switch and install nothing.
+   runs unchanged and fails as before. From the next start after Allow, child processes get a
+   switch and renderers install nothing; renderers already running keep the wrapper until then.
 4. Allow stores `protectedContent: true` in the profile's session file; at the next start the
    app leaves out `--disable-component-update`, so Chromium's own updater downloads, verifies
    (CRX3 signature, hash from the update response) and installs the CDM.
@@ -80,11 +83,20 @@ How path A works (#89):
 - Fingerprinting: while protected content is off, every site can tell that
   `requestMediaKeySystemAccess` is wrapped (a proxy's `toString()` names no function, a
   reference saved before is not `===` to it): one more bit that sets our users apart from stock
-  Chromium. With protected content allowed nothing is wrapped. Accepted for the beta; a
+  Chromium. From the next start after Allow nothing is wrapped (until then running renderers
+  keep the wrapper). Accepted for the beta; a
   Chromium-side hook (path B build or a CEF patch) would remove it.
 - Playback quality: Netflix on Linux is limited to 720p even with a licence (owner's note), so
   path A on Linux is never an HD path; HD needs path B on Windows/macOS.
 - The prompt and the renderer message are in the Trust rules of `docs/contracts/bridge.md`.
+- Known limit: CEF does not order the renderer's process message against `on_load_start` of the
+  next document. A request right at the start of a new document can count under the previous
+  page load (so it may not prompt, or a fast same-frame navigation may prompt once more), and
+  the main frame's URL read on arrival can still be the previous page's for a moment, so the
+  prompt could name the previous origin. Allow is not per origin and the prompt closes when the
+  tab's address changes, so the effect is a wrong label or a missed prompt, never content
+  allowed for a page the user did not see. Deriving the load from the frame and its URL would
+  remove it; not done for the beta.
 
 ## Legal background (for the founder; path A accepted for the Linux beta)
 

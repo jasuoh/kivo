@@ -144,8 +144,9 @@ replace `Navigator.prototype.requestMediaKeySystemAccess` in every main frame by
 itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a proxy reads
 `function () { [native code] }` without the method's name, and a reference taken before is not
 `===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
-request and sends the site nothing. With protected content allowed, renderers get
-`--browser-protected-content-allowed` and install nothing.
+request and sends the site nothing. From the next start after Allow, child processes get
+`--browser-protected-content-allowed` and renderers install nothing; renderers already running
+keep the wrapper until then.
 
 **With protected content on, the only change is that `--disable-component-update` is not
 passed** (`browser_hardening::switches_for`). Chromium's component updater then runs for every
