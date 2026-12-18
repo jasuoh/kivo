@@ -1010,6 +1010,16 @@ impl Chrome {
             .child(svg().path(icon).size(px(icon_size)).text_color(look.ink_2))
     }
 
+    /// A tab's decoded favicon, drawn only as an image. A popup on `about:blank` has none: it
+    /// shows its opener's tile instead of a favicon the opener could have chosen.
+    fn favicon_image(&self, tab: &Tab) -> Option<Arc<RenderImage>> {
+        if tab.url == "about:blank" && self.openers.contains_key(&tab.id) {
+            return None;
+        }
+        let url = tab.favicon.as_ref()?;
+        self.favicons.get(url).cloned().flatten()
+    }
+
     fn favicon(&self, tab: &Tab, id: ElementId, cx: &App) -> gpui::AnyElement {
         let t = &self.theme;
         let look = self.look();
@@ -1032,14 +1042,7 @@ impl Chrome {
                 )
                 .into_any_element();
         }
-        // A decoded favicon, drawn only as an image; a popup on `about:blank` shows its
-        // opener's tile instead of a favicon the opener could have chosen.
-        let image = tab
-            .favicon
-            .as_ref()
-            .filter(|_| !(tab.url == "about:blank" && self.openers.contains_key(&tab.id)))
-            .and_then(|url| self.favicons.get(url).cloned().flatten());
-        if let Some(image) = image {
+        if let Some(image) = self.favicon_image(tab) {
             return img(image).size(size).flex_none().into_any_element();
         }
         let letter = favicon::tile_letter(&self.shown_url(tab));
@@ -2368,6 +2371,8 @@ mod tests {
         let mut state = one_tab("https://opener.example/");
         let opener = state.spaces[0].tabs[0].id.clone();
         let popup = state.open_page_tab(&opener, "about:blank", true).unwrap();
+        // The opener can give its popup a favicon too.
+        state.tab_mut(&popup).unwrap().favicon = Some(crate::favicon::tests::png_data_url(16, 16));
         let (chrome, cx) = cx.add_window_view({
             let state = state.clone();
             |window, cx| Chrome::new(state, Theme::default(), window, cx)
@@ -2379,6 +2384,14 @@ mod tests {
             })
         };
         assert_eq!(shown(&chrome, cx).1, "about:blank", "without an opener");
+        let has_icon = |chrome: &Entity<Chrome>, cx: &mut gpui::VisualTestContext| {
+            chrome.read_with(cx, |chrome, _| {
+                chrome
+                    .favicon_image(find_tab(&chrome.state, &popup).unwrap())
+                    .is_some()
+            })
+        };
+        assert!(has_icon(&chrome, cx), "an ordinary tab draws its favicon");
         chrome.update(cx, |chrome, cx| {
             chrome.set_opener(
                 &popup,
@@ -2388,6 +2401,7 @@ mod tests {
         });
         let origin = "https://login.opener.example:8443".to_owned();
         assert_eq!(shown(&chrome, cx), (origin.clone(), origin.clone()));
+        assert!(!has_icon(&chrome, cx), "no favicon the opener chose");
         // The opener writes the popup's title too: the label stays the origin.
         state.tab_mut(&popup).unwrap().title = "Sign in to your bank".into();
         chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
