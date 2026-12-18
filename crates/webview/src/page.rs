@@ -935,7 +935,10 @@ wrap_download_image_callback! {
             _http_status_code: i32,
             image: Option<&mut Image>,
         ) {
-            let Some(png) = image.and_then(|i| i.as_png(1.0, 1, None, None)) else {
+            // CEF returns nothing without the size outputs (they are references in C++).
+            let (mut width, mut height) = (0, 0);
+            let png = image.and_then(|i| i.as_png(1.0, 1, Some(&mut width), Some(&mut height)));
+            let Some(png) = png else {
                 return;
             };
             let size = png.size();
