@@ -167,6 +167,19 @@ command bar ("Turn history off for this space"): nothing more is recorded for it
 history of the last hour", "… of the last day" and "Clear all history of this space" delete
 those visits from memory and the file. Deleting a space deletes its history.
 
+What clearing does not cover:
+
+- **Only our history file.** "Clear history" deletes visits from `history.jsonl`; it does not
+  touch Chromium's back/forward lists of open tabs, its cache, cookies or other site data.
+- **Visits of a space that no longer exists stay until the 90-day prune.** This happens when a
+  corrupt `session.json` is reset to the default state (the old file is kept as
+  `session.json.bak`, so its space ids may come back), or when writing the file failed while a
+  space was deleted. They are not shown (search is per space) and are not dropped at startup,
+  so a session restored from the backup finds its history again.
+- **Memory-only mode.** If `history.jsonl` cannot be read at startup (permissions, I/O), the
+  file is left unchanged and that run records in memory only: clearing then deletes the visits
+  from memory, not from the file.
+
 ## Sources
 
 Chromium (BSD-3-Clause) and ungoogled-chromium (BSD-3-Clause; its `docs/flags.md`,
