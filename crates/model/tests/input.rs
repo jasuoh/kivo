@@ -359,3 +359,20 @@ fn http_urls_are_stored_serialized() {
         "https://xn--mnchen-3ya.de/%C3%A4"
     );
 }
+
+#[test]
+fn origins_ignore_path_and_user_info() {
+    use browser_model::origin;
+    assert_eq!(origin("https://bank.example/a?b#c"), "https://bank.example");
+    assert_eq!(
+        origin("https://user:pw@bank.example:8443/"),
+        "https://bank.example:8443"
+    );
+    assert_eq!(origin("http://bank.example/"), "http://bank.example");
+    assert_eq!(
+        origin("https://bücher.example/"),
+        "https://xn--bcher-kva.example"
+    );
+    assert_eq!(origin("about:blank"), "about:blank");
+    assert_eq!(origin("not a url"), "not a url");
+}

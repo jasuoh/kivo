@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::input::{loadable_url, resolve_input};
+use crate::input::{loadable_url, origin, resolve_input};
 use crate::types::{Command, Icon, ShieldState, Space, Split, State, Tab};
 
 /// What the app has to do after [`State::apply`] succeeded.
@@ -119,6 +119,11 @@ impl State {
                     .chain(&mut space.tabs)
                     .find(|t| t.id == tab_id)
                 {
+                    // Another site: the old one's favicon must not stay next to it, even if
+                    // the new one never sends its own or the load ends on an error page.
+                    if origin(&tab.url) != origin(&url) {
+                        tab.favicon = None;
+                    }
                     tab.url = url.clone();
                 }
                 Ok(Effect::Load { tab_id, url })
