@@ -28,6 +28,50 @@ pub struct Space {
     pub tabs: Vec<Tab>,
     pub active_tab_id: Option<String>,
     pub split: Option<Split>,
+    /// The space's bookmarks, separate from its pinned tabs (an older session has none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<Bookmark>,
+    /// Whether the app records the space's history (default on).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub history: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
+}
+
+/// A bookmark: a committed `http(s)` URL and the page's title when it was added (page text,
+/// shown as plain text only).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+}
+
+/// Which part of a space's history `ClearHistory` deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HistoryRange {
+    LastHour,
+    LastDay,
+    All,
+}
+
+impl HistoryRange {
+    /// The earliest visit time (Unix seconds) that is deleted; `None` deletes everything.
+    pub fn since(self, now: u64) -> Option<u64> {
+        match self {
+            Self::LastHour => Some(now.saturating_sub(3600)),
+            Self::LastDay => Some(now.saturating_sub(86_400)),
+            Self::All => None,
+        }
+    }
 }
 
 /// One tab. `url` is `about:blank` or a serialized (WHATWG) `http(s)` URL with a host.
@@ -144,6 +188,16 @@ pub enum Command {
     OpenDevTools,
     SetShield {
         enabled: bool,
+    },
+    /// Bookmark the active tab in the active space, or remove its bookmark (Ctrl+D).
+    ToggleBookmark,
+    /// Turn history recording of the active space on or off.
+    SetHistory {
+        enabled: bool,
+    },
+    /// Delete the active space's history in `range`.
+    ClearHistory {
+        range: HistoryRange,
     },
     ContentBounds {
         x: f64,

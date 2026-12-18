@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::input::{loadable_url, origin, resolve_input};
-use crate::types::{Command, Icon, ShieldState, Space, Split, State, Tab};
+use crate::types::{Bookmark, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab};
 
 /// What the app has to do after [`State::apply`] succeeded.
 ///
@@ -34,6 +34,11 @@ pub enum Effect {
     OpenDevTools {
         tab_id: String,
     },
+    /// Delete the space's history in `range` (the app owns the history), then re-render.
+    ClearHistory {
+        space_id: String,
+        range: HistoryRange,
+    },
     /// Lay the content views out in this rectangle (logical pixels, relative to the window).
     ContentBounds {
         x: f64,
@@ -53,6 +58,7 @@ pub enum ModelError {
     InvalidColor(String),
     InvalidSplit(String),
     InvalidBounds,
+    NotBookmarkable,
 }
 
 impl fmt::Display for ModelError {
@@ -65,6 +71,7 @@ impl fmt::Display for ModelError {
             Self::InvalidColor(c) => write!(f, "{c:?} is not a #rrggbb colour."),
             Self::InvalidSplit(why) => write!(f, "Invalid split view: {why}."),
             Self::InvalidBounds => write!(f, "Content bounds must be finite and not negative."),
+            Self::NotBookmarkable => write!(f, "Only web pages can be bookmarked."),
         }
     }
 }
@@ -86,6 +93,8 @@ impl Default for State {
             tabs: Vec::new(),
             active_tab_id: None,
             split: None,
+            bookmarks: Vec::new(),
+            history: true,
         };
         Self {
             active_space_id: space.id.clone(),
@@ -183,6 +192,8 @@ impl State {
                     tabs: Vec::new(),
                     active_tab_id: None,
                     split: None,
+                    bookmarks: Vec::new(),
+                    history: true,
                 };
                 self.active_space_id = space.id.clone();
                 self.spaces.push(space);
@@ -268,6 +279,38 @@ impl State {
                 self.shield.enabled = enabled;
                 Ok(Effect::SendState)
             }
+            Command::ToggleBookmark => {
+                let tab_id = self.active_tab_id()?;
+                let space = self.active_space_mut();
+                let tab = space
+                    .pinned
+                    .iter()
+                    .chain(&space.tabs)
+                    .find(|t| t.id == tab_id)
+                    .ok_or(ModelError::NoActiveTab)?;
+                if !crate::input::is_web_url(&tab.url) {
+                    return Err(ModelError::NotBookmarkable);
+                }
+                let (url, title) = (tab.url.clone(), tab.title.clone());
+                let before = space.bookmarks.len();
+                space.bookmarks.retain(|b| b.url != url);
+                if space.bookmarks.len() == before {
+                    space.bookmarks.push(Bookmark {
+                        id: new_id(),
+                        url,
+                        title,
+                    });
+                }
+                Ok(Effect::SendState)
+            }
+            Command::SetHistory { enabled } => {
+                self.active_space_mut().history = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::ClearHistory { range } => Ok(Effect::ClearHistory {
+                space_id: self.active_space_id.clone(),
+                range,
+            }),
             Command::GoBack => Ok(Effect::GoBack {
                 tab_id: self.active_tab_id()?,
             }),
@@ -300,6 +343,19 @@ impl State {
                 })
             }
         }
+    }
+
+    /// Whether the space has a bookmark for `url`.
+    pub fn is_bookmarked(&self, space_id: &str, url: &str) -> bool {
+        self.spaces
+            .iter()
+            .find(|s| s.id == space_id)
+            .is_some_and(|s| s.bookmarks.iter().any(|b| b.url == url))
+    }
+
+    /// The space that holds the tab, if any.
+    pub fn space_of(&self, tab_id: &str) -> Option<&Space> {
+        self.space_of_tab(tab_id).ok().map(|i| &self.spaces[i])
     }
 
     /// The tab with this id in any space, for updates from the engine (url, title, favicon,

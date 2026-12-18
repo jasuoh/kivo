@@ -788,3 +788,61 @@ fn navigating_to_another_origin_drops_the_favicon() {
         .unwrap();
     assert_eq!(favicon(&mut state), None);
 }
+
+#[test]
+fn toggle_bookmark_adds_then_removes_the_active_tab() {
+    let mut state = State::default();
+    let tab = new_tab(&mut state, "https://example.org/");
+    state.tab_mut(&tab).unwrap().title = "Example".into();
+    assert_eq!(
+        state.apply(Command::ToggleBookmark).unwrap(),
+        Effect::SendState
+    );
+    let marks = &active(&state).bookmarks;
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].url, "https://example.org/");
+    assert_eq!(marks[0].title, "Example");
+    assert!(state.is_bookmarked(&state.active_space_id, "https://example.org/"));
+
+    state.apply(Command::ToggleBookmark).unwrap();
+    assert!(active(&state).bookmarks.is_empty());
+    // Pinned tabs stay as they are.
+    assert!(active(&state).pinned.is_empty());
+}
+
+#[test]
+fn bookmarks_belong_to_their_space() {
+    let mut state = State::default();
+    new_tab(&mut state, "https://example.org/");
+    state.apply(Command::ToggleBookmark).unwrap();
+    let first = state.active_space_id.clone();
+    new_space(&mut state, "Work");
+    assert!(active(&state).bookmarks.is_empty());
+    assert!(!state.is_bookmarked(&state.active_space_id, "https://example.org/"));
+    assert!(state.is_bookmarked(&first, "https://example.org/"));
+}
+
+#[test]
+fn only_web_pages_can_be_bookmarked() {
+    let mut state = State::default();
+    assert_eq!(
+        state.apply(Command::ToggleBookmark),
+        Err(ModelError::NoActiveTab)
+    );
+    new_tab(&mut state, "about:blank");
+    assert_eq!(
+        state.apply(Command::ToggleBookmark),
+        Err(ModelError::NotBookmarkable)
+    );
+    assert!(active(&state).bookmarks.is_empty());
+}
+
+#[test]
+fn history_is_on_by_default_and_switches_per_space() {
+    let mut state = State::default();
+    assert!(active(&state).history);
+    state.apply(Command::SetHistory { enabled: false }).unwrap();
+    assert!(!active(&state).history);
+    new_space(&mut state, "Work");
+    assert!(active(&state).history);
+}
