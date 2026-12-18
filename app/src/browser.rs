@@ -3,11 +3,13 @@
 //! the webviews; webview events update the model; every change re-renders the chrome and saves
 //! the session (debounced). Contract: `docs/contracts/bridge.md`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_chrome::{Chrome, DialogReply, ExitFullscreen, Theme};
-use browser_model::{Command, Effect, State};
+use browser_model::{Command, Effect, History, State};
 use browser_webview::{Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
@@ -63,6 +65,8 @@ pub struct Browser {
     dialogs: HashMap<String, JsDialog>,
     shield_enabled: bool,
     session: Session,
+    /// The local history; the chrome's command bar searches it.
+    history: Rc<RefCell<History>>,
     save_generation: u64,
     _subscriptions: [Subscription; 4],
 }
@@ -73,10 +77,16 @@ impl Browser {
     pub fn new(
         state: State,
         session: Session,
+        history: History,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let chrome = cx.new(|cx| Chrome::new(state.clone(), Theme::default(), window, cx));
+        let history = Rc::new(RefCell::new(history));
+        let chrome = cx.new(|cx| {
+            let mut chrome = Chrome::new(state.clone(), Theme::default(), window, cx);
+            chrome.set_history(history.clone());
+            chrome
+        });
         let commands =
             cx.subscribe_in(&chrome, window, |this, _, command: &Command, window, cx| {
                 this.on_command(command.clone(), window, cx)
@@ -128,6 +138,7 @@ impl Browser {
             fullscreen_shown: Vec::new(),
             dialogs: HashMap::new(),
             session,
+            history,
             save_generation: 0,
             _subscriptions: [commands, exit_fullscreen, replies, quit],
         };
@@ -234,7 +245,19 @@ impl Browser {
                 }
                 self.focus_tab(&tab_id, window, cx);
             }
+            Effect::ClearHistory { space_id, range } => {
+                let since = range.since(crate::history::now());
+                if let Err(error) = self.history.borrow_mut().clear(&space_id, since) {
+                    eprintln!("app: cannot write the history: {error}");
+                }
+            }
             Effect::Closed { tab_ids } => {
+                // A deleted space takes its history with it.
+                if let Command::DeleteSpace { space_id } = &user_command
+                    && let Err(error) = self.history.borrow_mut().clear(space_id, None)
+                {
+                    eprintln!("app: cannot write the history: {error}");
+                }
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
                     self.pages.remove(&id);
@@ -405,6 +428,13 @@ impl Browser {
                 if let (Event::AddressChanged(_), Some(tab)) = (event, self.state.tab_mut(tab_id)) {
                     self.committed.insert(tab_id.to_owned(), tab.url.clone());
                 }
+                crate::history::on_page_event(
+                    &mut self.history.borrow_mut(),
+                    &self.state,
+                    tab_id,
+                    event,
+                    crate::history::now(),
+                );
             }
         }
         self.sync(window, cx);
