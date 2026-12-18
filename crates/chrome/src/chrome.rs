@@ -294,9 +294,11 @@ impl Chrome {
         }
     }
 
-    /// A tab's label: its title, or its shown address while it has no title of its own.
+    /// A tab's label: its title, or its shown address while it has no title of its own. A
+    /// popup on `about:blank` always shows its opener's origin: the opener writes its title too.
     fn tab_label(&self, tab: &Tab) -> String {
-        if tab.title.is_empty() || tab.title == tab.url {
+        let popup = tab.url == "about:blank" && self.openers.contains_key(&tab.id);
+        if popup || tab.title.is_empty() || tab.title == tab.url {
             self.shown_url(tab)
         } else {
             tab.title.clone()
@@ -2386,13 +2388,14 @@ mod tests {
         });
         let origin = "https://login.opener.example:8443".to_owned();
         assert_eq!(shown(&chrome, cx), (origin.clone(), origin.clone()));
+        // The opener writes the popup's title too: the label stays the origin.
+        state.tab_mut(&popup).unwrap().title = "Sign in to your bank".into();
+        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin.clone()));
         chrome.read_with(cx, |chrome, _| {
             let tab = find_tab(&chrome.state, &popup).unwrap();
             assert_eq!(favicon::tile_letter(&chrome.shown_url(tab)), "L");
         });
-        // A state update keeps it while the popup stays on about:blank ...
-        chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
-        assert_eq!(shown(&chrome, cx).1, origin);
         // ... and drops it once the popup commits another URL, for good.
         let tab = state.tab_mut(&popup).unwrap();
         tab.url = "https://elsewhere.example/".into();
