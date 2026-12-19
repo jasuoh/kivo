@@ -77,7 +77,8 @@ the browser.** Therefore:
 - **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
   `focus()` or autofocus never takes focus from an open chrome overlay.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
-  fullscreen and pointer lock, whatever has keyboard focus. Keyboard lock never takes effect:
+  fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering
+  today, so there is none to release). Keyboard lock never takes effect:
   reserved shortcuts and Escape always reach the chrome first and a page never receives them.
   `navigator.keyboard.lock()` may still resolve, because CEF offers no hook to reject it
   (checked live in #57: with the lock held in fullscreen, Ctrl+L opened the command bar and one
@@ -137,11 +138,11 @@ the browser.** Therefore:
   the tab unchanged (URL, title, favicon, pinned, space, position) and the chrome dims it. Tabs
   restored from the session start this way: they load only when shown.
   - **Only showing a tab reopens it**, at the last URL its page committed in this run (the
-    saved URL for a restored tab), never at a typed target that did not commit. A discarded tab
+    saved URL for a restored tab), never at a typed target that did not commit; the session saves the same URL. A discarded tab
     has no page, and nothing a page sends names it, so no page can wake it. Showing means a user
     action (activating it by click or keyboard, split view, closing the active tab next to it),
-    with one page-caused case: a tab a page opened that closes itself (`window.close()`) shows
-    its opener again if the opener is in the same space (it reloads if discarded); if the opener
+    with one page-caused case: a tab a page opened that closes itself (`window.close()`), if it
+    was the active tab, shows its opener again if the opener is in the same space (it reloads if discarded); if the opener
     is gone or in another space, the next tab is shown as after Ctrl+W and reloads if discarded.
   - **A discard loses** what only the page held: back/forward history, scroll position, form
     state (typed text is protected below, changes made with the mouse only, such as checkboxes
