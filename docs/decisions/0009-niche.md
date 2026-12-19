@@ -6,24 +6,17 @@
 
 ## Context
 
-The base works (Chromium via CEF, native Rust UI, verified zero background requests, blocking,
-spaces, split view, downloads, history). "Private browser with spaces" alone is not a niche:
-Zen, Tarn, Brave and others already claim it ([`docs/market/competitors.md`](../market/competitors.md)).
-What none of them combine is real Chromium with the complete Chrome DevTools, a native design-first
-UI and no AI, crypto, accounts or telemetry. Arc shuts down on 2026-12-22 and sends its users
-to the AI-first Dia, but Arc never ran on Linux, so its users are reachable only with a macOS build.
+"Private browser with spaces" alone is not a niche: Zen, Tarn, Brave and others claim it
+([`docs/market/competitors.md`](../market/competitors.md)). None combines real Chromium, the complete
+Chrome DevTools, a calm native UI and no AI, crypto, account or telemetry. Arc shuts down on
+2026-12-22; it never ran on Linux, so its users need our macOS (or a Windows) build first.
 
 ## Decision
 
-The primary niche is **web developers who care about privacy, on Linux first**. Positioning:
-"Real Chromium. Full DevTools. Zero background noise." Former Arc users are a secondary audience
-once macOS ships (#18). Everyday features stay simple for normal users; developer features live
-in developer mode (#11).
-
-Next three months, in this order of weight: isolated spaces (#10), production guard (#13),
-extensions and password managers (#97, #94), a quiet-network proof anyone can run in a minute
-(#81), Linux packages (#17). Deliberately not built: AI features of any kind (local included),
-an account or cloud sync (config export as files instead), an anti-fingerprinting arms race.
+Primary niche: **web developers who care about privacy, Linux first**, positioned as "Real Chromium.
+Full DevTools. Zero background noise." Former Arc users follow once macOS ships (#18). Focus: #10,
+#13, #97/#94, #81, #17 (release pipeline). Not built: AI of any kind, accounts or sync, an
+anti-fingerprinting arms race.
 
 ## Consequences
 
