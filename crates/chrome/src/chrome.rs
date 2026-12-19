@@ -1763,7 +1763,8 @@ impl Chrome {
             );
         for d in self.downloads.clone().into_iter().take(DOWNLOADS_SHOWN) {
             let name = plain(&d.file_name, 120);
-            let status = format!("{} \u{b7} {}", status_text(&d.state), plain(&d.origin, 80));
+            let origin = plain(&d.origin, 80);
+            let status = status_text(&d.state);
             let mut buttons = div().flex().flex_none().items_center();
             if let DownloadState::InProgress { .. } = d.state {
                 buttons = buttons.child(self.download_button(
@@ -1803,7 +1804,7 @@ impl Chrome {
                 div()
                     .id(ElementId::Name(format!("download-{}", d.id).into()))
                     .role(Role::ListItem)
-                    .aria_label(format!("{name}, {status}"))
+                    .aria_label(format!("{name}, {status}, from {origin}"))
                     .px(px(t.size.sidebar_padding))
                     .py(px(4.))
                     .flex()
@@ -1832,6 +1833,14 @@ impl Chrome {
                                                 look.ink_2
                                             })
                                             .child(name.clone()),
+                                    )
+                                    // The origin on its own line, so it is not cut off.
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(t.font.small))
+                                            .text_color(look.ink_3)
+                                            .child(origin),
                                     )
                                     .child(
                                         div()
