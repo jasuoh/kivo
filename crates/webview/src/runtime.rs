@@ -196,7 +196,11 @@ const CODE_LOADING_SWITCHES: &[&str] = &[
     "apps-gallery-download-url",
 ];
 
-/// Removes [`REMOTE_DEBUGGING_SWITCHES`] and [`CODE_LOADING_SWITCHES`], then appends the
+/// Switches that set Google OAuth credentials from the command line (docs/privacy.md); the
+/// browser never signs in. Names as in Chromium 158's `libcef.so`. Removed from the command line.
+const OAUTH_SWITCHES: &[&str] = &["oauth2-client-id", "oauth2-client-secret"];
+
+/// Removes [`REMOTE_DEBUGGING_SWITCHES`], [`CODE_LOADING_SWITCHES`] and [`OAUTH_SWITCHES`], then appends the
 /// hardening switches, merging `disable-features` with a value already given on the command
 /// line (Chromium keeps one value per switch).
 fn apply_switches(command_line: &mut CommandLine) {
@@ -207,6 +211,11 @@ fn apply_switches(command_line: &mut CommandLine) {
             CODE_LOADING_SWITCHES
                 .iter()
                 .map(|n| (n, "the browser decides which extensions load")),
+        )
+        .chain(
+            OAUTH_SWITCHES
+                .iter()
+                .map(|n| (n, "the browser never signs in to Google")),
         );
     for (name, why) in removed {
         let name = CefString::from(*name);
@@ -469,7 +478,8 @@ mod tests {
         // The switches #92 names, then the whole list.
         let code_loading = ["load-extension", "disable-extensions-except", "load-apps"]
             .iter()
-            .chain(CODE_LOADING_SWITCHES);
+            .chain(CODE_LOADING_SWITCHES)
+            .chain(OAUTH_SWITCHES);
         for name in code_loading.clone() {
             set(&mut command_line, name, "/tmp/x");
         }
