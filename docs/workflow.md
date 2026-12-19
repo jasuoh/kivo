@@ -193,6 +193,21 @@ Before you stop (end of session, break, switching issue), comment on the issue:
 Decisions that others must know → `docs/decisions/NNNN-title.md`.
 Something went wrong in a way that will bite again → `docs/pitfalls.md`.
 
+## Releasing
+
+Releases are built by CI from a tag and stay drafts until a person publishes them
+(decision [0008](decisions/0008-release-pipeline.md)). Only the lead or the owner tags.
+
+1. Tag the merged commit on `main` and push the tag (the tag is the version):
+   `git fetch origin && git tag -a v0.1.0 origin/main -m "v0.1.0" && git push origin v0.1.0`.
+2. The `release` workflow builds the Linux package, fetches the current filter lists, writes
+   `SHA256SUMS` and creates a **draft** release named after the tag. Watch it under Actions.
+3. Check the draft: download `browser-linux-x86_64.tar.xz` and `SHA256SUMS`, run
+   `sha256sum -c SHA256SUMS`, unpack it and start `browser/browser-app` on a desktop.
+   Edit the generated notes.
+4. Publish the draft in the GitHub release page. A broken draft is deleted, never published;
+   fix the cause and push a new tag (`v0.1.1`), never move a pushed tag.
+
 ## Data
 
 For projects that use external datasets (open data, APIs, map extracts). `/project-init` sets
