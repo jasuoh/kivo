@@ -8,9 +8,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use browser_chrome::{Chrome, DialogReply, ExitFullscreen, ProtectedContentReply, Theme};
+use browser_chrome::{
+    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
+};
+use browser_model::downloads::Downloads;
 use browser_model::{Command, Effect, History, ProtectedContentPrompts, State};
-use browser_webview::{Event, JsDialog, WebView};
+use browser_webview::{DownloadEvent, Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
     prelude::*,
@@ -70,7 +73,9 @@ pub struct Browser {
     /// The local history; the chrome's command bar searches it.
     history: Rc<RefCell<History>>,
     save_generation: u64,
-    _subscriptions: [Subscription; 5],
+    /// This run's downloads (in memory only), shown in the sidebar.
+    downloads: Downloads,
+    _subscriptions: [Subscription; 6],
 }
 
 impl Browser {
@@ -132,6 +137,24 @@ impl Browser {
                 }
             },
         );
+        // The user acted on a download in the sidebar.
+        let download_actions =
+            cx.subscribe(
+                &chrome,
+                |this, _, action: &DownloadAction, _| match *action {
+                    DownloadAction::Cancel(id) => browser_webview::cancel_download(id),
+                    DownloadAction::Open(id) => this
+                        .downloads
+                        .get(id)
+                        .map(crate::downloads::open)
+                        .unwrap_or_default(),
+                    DownloadAction::ShowInFolder(id) => this
+                        .downloads
+                        .get(id)
+                        .map(crate::downloads::show_in_folder)
+                        .unwrap_or_default(),
+                },
+            );
         // The last changes are written on quit, without waiting for the debounce. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -157,12 +180,59 @@ impl Browser {
             session,
             history,
             save_generation: 0,
-            _subscriptions: [commands, exit_fullscreen, replies, protected, quit],
+            downloads: Downloads::default(),
+            _subscriptions: [
+                commands,
+                exit_fullscreen,
+                replies,
+                protected,
+                download_actions,
+                quit,
+            ],
         };
         this.sync(window, cx);
         this.start_discard_timer(window, cx);
         this.listen_for_relaunches(window, cx);
+        this.listen_for_downloads(window, cx);
         this
+    }
+
+    /// Turns downloads on (into the XDG download folder) and keeps the sidebar's panel current.
+    /// Without an absolute `HOME` downloads stay refused.
+    fn listen_for_downloads(&self, window: &Window, cx: &mut Context<Self>) {
+        let dir = crate::downloads::dir(
+            std::env::var_os("HOME"),
+            std::env::var_os("XDG_CONFIG_HOME"),
+        );
+        let Some(mut events) = dir.and_then(browser_webview::enable_downloads) else {
+            eprintln!("browser: downloads off (no HOME, or enabled twice)");
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = events.next().await {
+                let updated = this.update(cx, |this, cx| this.on_download(event, cx));
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn on_download(&mut self, event: DownloadEvent, cx: &mut Context<Self>) {
+        match event {
+            DownloadEvent::Started(download) => self.downloads.start(download),
+            DownloadEvent::Updated { id, state } => self.downloads.update(id, state),
+            DownloadEvent::Blocked { origin } => {
+                let notice = format!("Blocked a download from {origin}");
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.show_error(notice, cx));
+                return;
+            }
+        }
+        let items = self.downloads.items().to_vec();
+        self.chrome
+            .update(cx, |chrome, cx| chrome.set_downloads(items, cx));
     }
 
     /// A later launch on the same profile (#107): its page URLs ([`crate::relaunch_urls`]) open

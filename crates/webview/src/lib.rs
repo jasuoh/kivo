@@ -15,7 +15,7 @@ mod runtime;
 mod shield;
 mod view;
 
-pub use download::{DownloadEvent, cancel_download, enable_downloads};
+pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use profile::{PROFILE_DIR, create_private_dir, root_cache_path};
 pub use runtime::{

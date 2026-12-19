@@ -45,11 +45,23 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Receives [`DownloadEvent`]s ([`enable_downloads`]).
+pub struct DownloadEvents(UnboundedReceiver<DownloadEvent>);
+
+impl DownloadEvents {
+    pub async fn next(&mut self) -> Option<DownloadEvent> {
+        futures::StreamExt::next(&mut self.0).await
+    }
+}
+
 /// Turns downloads on, saving into `dir` (created when the first download starts). Returns the
 /// event receiver; `None` if downloads were already enabled.
-pub fn enable_downloads(dir: PathBuf) -> Option<UnboundedReceiver<DownloadEvent>> {
+pub fn enable_downloads(dir: PathBuf) -> Option<DownloadEvents> {
     let (tx, rx) = unbounded();
-    ENABLED.set(Enabled { dir, tx }).ok().map(|_| rx)
+    ENABLED
+        .set(Enabled { dir, tx })
+        .ok()
+        .map(|_| DownloadEvents(rx))
 }
 
 /// Cancels a running download; nothing happens for a finished or unknown id.

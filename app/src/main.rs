@@ -8,6 +8,7 @@
 //! forward (#107).
 
 mod browser;
+mod downloads;
 mod filters;
 mod history;
 mod session;
