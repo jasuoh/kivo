@@ -2,12 +2,14 @@
 //! executable; `run_subprocess` returns early for the sub-processes.
 //!
 //! Start-up: CEF with the `crates/hardening` switches and preferences (`browser_webview`), the
-//! shield's filter lists, the session from the profile, then one GPUI window with the chrome.
-//! Arguments that are not switches open as new tabs (typed input). A second launch on the same
-//! profile exits; the running instance opens its page URLs as tabs and comes forward (#107).
+//! shield's filter lists, the session and history from the profile, then one GPUI window with
+//! the chrome. Arguments that are not switches open as new tabs (typed input). A second launch
+//! on the same profile exits; the running instance opens its page URLs as tabs and comes
+//! forward (#107).
 
 mod browser;
 mod filters;
+mod history;
 mod session;
 mod tabs;
 
@@ -49,6 +51,7 @@ fn main() -> ExitCode {
         &root.join("shield.dat"),
     ));
 
+    let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
         if let Err(error) = state.apply(Command::NewTab { input: Some(input) }) {
             eprintln!("{error}");
@@ -65,7 +68,7 @@ fn main() -> ExitCode {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.open_window(options, move |window, cx| {
             window.set_window_title("Browser");
-            cx.new(|cx| Browser::new(state, session, window, cx))
+            cx.new(|cx| Browser::new(state, session, history, window, cx))
         })
         .detach();
         cx.activate(true);

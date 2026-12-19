@@ -269,6 +269,30 @@ pub fn reopen_url(
     Some(committed.get(tab_id).unwrap_or(&tab.url).clone())
 }
 
+/// Whether the tab shows a URL its page has not committed: a typed navigation that is still
+/// loading (or never commits), or a page opened in this run (`has_page`) that has committed
+/// nothing yet. A restored tab without a page shows its saved, committed URL. A bookmark is
+/// refused meanwhile, so it never names an uncommitted URL with the old page's title.
+pub fn navigation_pending(
+    state: &State,
+    committed: &HashMap<String, String>,
+    has_page: bool,
+    tab_id: &str,
+) -> bool {
+    let Some(tab) = state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs))
+        .find(|t| t.id == tab_id)
+    else {
+        return false;
+    };
+    match committed.get(tab_id) {
+        Some(url) => *url != tab.url,
+        None => has_page,
+    }
+}
+
 /// Keeps `hidden_since` to the pages that are hidden now: a page that is hidden and has no entry
 /// starts its clock at `now`, a visible page or a page that is gone (closed, discarded) loses its
 /// entry, so a page shown and hidden again starts over.
@@ -907,5 +931,26 @@ mod tests {
         );
         assert_eq!(leave.url, "https://a.example/");
         assert_eq!(leave.page_url, "https://a.example/");
+    }
+
+    #[test]
+    fn a_navigation_is_pending_until_its_url_commits() {
+        let (mut state, ids) = with_tabs(&["https://a.example/"]);
+        let tab = &ids[0];
+        let mut committed = HashMap::new();
+        // Loaded in this run, nothing committed yet.
+        assert!(navigation_pending(&state, &committed, true, tab));
+        // Restored and not shown: its saved URL committed in an earlier run.
+        assert!(!navigation_pending(&state, &committed, false, tab));
+        committed.insert(tab.clone(), "https://a.example/".to_owned());
+        assert!(!navigation_pending(&state, &committed, true, tab));
+        state
+            .apply(Command::Navigate {
+                input: "https://b.example/".into(),
+            })
+            .unwrap();
+        assert!(navigation_pending(&state, &committed, true, tab));
+        assert!(navigation_pending(&state, &committed, false, tab));
+        assert!(!navigation_pending(&state, &committed, true, "gone"));
     }
 }

@@ -40,8 +40,8 @@ the browser.** Therefore:
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
-  (command bar, new/close/switch tab, DevTools, compact mode, Escape while a chrome overlay is
-  open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
+  (command bar, new/close/switch tab, bookmark (Ctrl+D), DevTools, compact mode, Escape while
+  a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
   `chrome:`, `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`).
@@ -60,6 +60,8 @@ the browser.** Therefore:
 - **Page-supplied URLs are never searched.** URLs that come from a page (popups, drops,
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
+- **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
+  stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
@@ -167,7 +169,9 @@ the browser.** Therefore:
 `shield` (`enabled`, `blocked_on_active_tab`) and `protected_content` (bool, saved only when
 true). Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
-`loading`), `active_tab_id` and `split`. The app owns it; the chrome renders from a read-only
+`loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
+and `history` (bool, default `true`; whether the space records history). `bookmarks` and
+`history` are omitted from the JSON at their defaults. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
 0.2–0.8. Split view is **visible** only while the space's `active_tab_id` is the split's
@@ -199,6 +203,9 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `GoBack` / `GoForward` / `Reload` | — | on the active tab |
 | `OpenDevTools` | — | DevTools for the active tab |
 | `SetShield` | `enabled` | for the whole browser |
+| `ToggleBookmark` | — | bookmark or unbookmark the active tab; `http(s)` only, else `NotBookmarkable` |
+| `SetHistory` | `enabled` | history on or off for the active space |
+| `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
@@ -206,7 +213,8 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
 those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab_id`),
-`ContentBounds` and `SendState` (only re-render). The app lays nothing out itself: the chrome
+`ContentBounds`, `SendState` (only re-render) and `ClearHistory { space_id, range }` (the app
+owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
 draws the webview of each visible tab in its content card (split view: one per half, sized by
 `ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
 

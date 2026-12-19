@@ -153,6 +153,8 @@ fn space(id: &str, pinned: Vec<Tab>, tabs: Vec<Tab>) -> Space {
         tabs,
         active_tab_id: None,
         split: None,
+        bookmarks: Vec::new(),
+        history: true,
     }
 }
 
@@ -465,4 +467,44 @@ fn restored_url_is_loaded_exactly_when_the_same_text_typed_is_loaded() {
         };
         assert_eq!(tab.url, want, "{url:?}");
     }
+}
+
+#[test]
+fn bookmarks_and_the_history_switch_round_trip_and_are_sanitized() {
+    let mut state = State::default();
+    state
+        .apply(Command::NewTab {
+            input: Some("https://example.org/".into()),
+        })
+        .unwrap();
+    state.apply(Command::ToggleBookmark).unwrap();
+    state.apply(Command::SetHistory { enabled: false }).unwrap();
+    let read = round_trip(&state);
+    assert_eq!(read, state);
+
+    let mut bad = state.clone();
+    let mut mark = bad.spaces[0].bookmarks[0].clone();
+    bad.spaces[0].bookmarks.push(mark.clone()); // duplicate id
+    mark.id = "other".into();
+    mark.url = "javascript:alert(1)".into();
+    bad.spaces[0].bookmarks.push(mark.clone());
+    mark.id = "blank".into();
+    mark.url = "about:blank".into();
+    bad.spaces[0].bookmarks.push(mark);
+    let read = round_trip(&bad);
+    assert_eq!(read.spaces[0].bookmarks, state.spaces[0].bookmarks);
+}
+
+#[test]
+fn an_old_session_without_bookmarks_loads_with_history_on() {
+    let dir = temp_dir();
+    let path = dir.join("session.json");
+    fs::write(
+        &path,
+        r##"{"activeSpaceId":"s1","compact":false,"spaces":[{"id":"s1","name":"P","color":"#112233","icon":"home","pinned":[],"tabs":[],"activeTabId":null,"split":null}],"shield":{"enabled":true,"blockedOnActiveTab":0}}"##,
+    )
+    .unwrap();
+    let state = State::load(&path).unwrap();
+    assert!(state.spaces[0].bookmarks.is_empty());
+    assert!(state.spaces[0].history);
 }

@@ -77,6 +77,12 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   `pinned_gap` 6 px, favicon centred.
 - Command bar: `command_bar_width` 560 px, centred over the card, its top at
   `command_bar_top` (18 %) of the card height, at most `command_bar_rows` (8) suggestions.
+  Order: what was typed, open tabs, bookmarks, history (at most 3 each of the last two), then
+  actions. Tab, bookmark and history rows show their kind in words (`small`, `ink_3`) before
+  the URL, next to their icon (arrow, star, clock).
+- Bookmark indicator: a star icon button after Reload in the navigation row, only for web
+  pages; outlined when the page is not bookmarked, filled when it is (no colour). Ctrl+D or a
+  click toggles it.
 
 ## Icons
 
@@ -115,7 +121,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
 - Every control has an accessible role and name (GPUI AccessKit: `role`, `aria_label`).
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
-  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+1..9 (space), Ctrl+Tab / Ctrl+PgDn (next tab),
+  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+1..9 (space), Ctrl+Tab /
+  Ctrl+PgDn (next tab),
   Ctrl+Shift+Tab / Ctrl+PgUp (previous tab).
 
 ## Anti-patterns
