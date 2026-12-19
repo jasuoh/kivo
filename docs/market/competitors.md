@@ -1,7 +1,7 @@
 # Competitors
 
 What exists, so that names, features and claims are checked against it before we decide.
-Living document: add a row or a source whenever a decision depends on it. Cells marked [n] cite a source below;
+Living document: add a row or a source whenever a decision depends on it. Cells with "(sources n)" cite the list below;
 unmarked cells are our reading on the date above and need a primary source before they are
 quoted in public. "We" is this browser.
 
@@ -13,10 +13,10 @@ Last updated: 2026-12-19.
 |---|---|---|---|---|---|---|---|---|
 | Chrome, Edge | Chromium | yes | AI built in | account-centred, telemetry | stock | closed | all | no telemetry, no AI |
 | Brave | Chromium | yes | AI assistant, crypto wallet | own services, opt-out | stock-like | MPL-2.0 (UI) | all | no AI, no crypto, design |
-| Arc | Chromium | yes | AI features | account required | spaces, split, command bar | closed | macOS, Windows; **shuts down 2026-12-22** [1][3] | no account, Linux |
+| Arc | Chromium | yes | AI features | account required | spaces, split, command bar | closed | macOS, Windows; **shuts down 2026-12-22** (sources 1, 3) | no account, Linux |
 | Dia | Chromium | yes | AI-first | account | new | closed | macOS | no AI, no account |
 | Zen | Gecko (Firefox) | no (Firefox tools) | none | none | spaces, split, calm | MPL-2.0 | all | real Chromium and DevTools |
-| Tarn | WebKit on macOS/Linux, Chromium on Windows [2][4] | only on Windows | none | none, local data | sidebar spaces, blocker "Shield" | GPL-3.0 | macOS, Linux, Windows | Chromium everywhere, full DevTools |
+| Tarn | WebKit on macOS/Linux, Chromium on Windows (sources 2, 4) | only on Windows | none | none, local data | sidebar spaces, blocker "Shield" | GPL-3.0 | macOS, Linux, Windows | Chromium everywhere, full DevTools |
 | Vivaldi | Chromium | yes | none so far | optional sync | very configurable, busy | UI closed | all | calm UI |
 | Ungoogled Chromium, Thorium | Chromium | yes | none | none | stock Chrome | BSD-style | all | design, spaces, blocking |
 | Mullvad Browser, Tor Browser | Gecko | no (Firefox tools) | none | none | stock Firefox | MPL-2.0 | all | not our target: anonymity |
