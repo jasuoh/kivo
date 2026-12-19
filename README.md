@@ -69,7 +69,8 @@ they opened. The full list is the Trust rules in [`docs/contracts/bridge.md`](do
 | Memory, 20 tabs idle | 874–884 MB | 900 MB |
 | First painted page, warm start | 0.40–0.47 s | 1 s |
 
-With 20 tabs, discarding saved about 30 % memory in a run without filter lists.
+Tabs hidden for 10 minutes are discarded and reload when you return; with 20 tabs that saved
+about 30 % memory in a run without filter lists.
 Numbers and method: [`docs/size.md`](docs/size.md).
 
 ## Limitations
