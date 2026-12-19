@@ -150,7 +150,29 @@ impl Browser {
         };
         this.sync(window, cx);
         this.start_discard_timer(window, cx);
+        this.listen_for_relaunches(window, cx);
         this
+    }
+
+    /// A later launch on the same profile (#107): its page URLs ([`crate::relaunch_urls`]) open
+    /// as tabs in the active space, and the window comes forward even without one.
+    fn listen_for_relaunches(&self, window: &Window, cx: &mut Context<Self>) {
+        let mut relaunches = browser_webview::relaunches();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(args) = relaunches.next().await {
+                let urls = crate::relaunch_urls(args);
+                let updated = this.update_in(cx, |this, window, cx| {
+                    for url in urls {
+                        this.on_command(Command::NewTab { input: Some(url) }, window, cx);
+                    }
+                    window.activate_window();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Checks for hidden pages to discard on a timer (never per frame): every `discard_after`,
