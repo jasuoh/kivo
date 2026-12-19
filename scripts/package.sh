@@ -7,7 +7,7 @@
 # Usage: scripts/package.sh [release-dir] [out-dir]
 #   release-dir  `target/release` after `cargo build --release -p browser-app`
 #                (default: $CARGO_TARGET_DIR/release, else target/release)
-#   out-dir      where `browser/` and `browser-linux-x86_64.tar.xz` go
+#   out-dir      where `browser/` and `kivo-linux-x86_64.tar.xz` go
 #                (default: $CARGO_TARGET_DIR/package, else target/package)
 # Budgets in MB (MiB), overridable: MAX_UNPACKED_MB, MAX_COMPRESSED_MB. Locales: LOCALES.
 # Filter lists: every *.txt in FILTERS_DIR (default: $DATA_DIR/filters, else data/raw/filters,
@@ -24,7 +24,7 @@ max_unpacked_mb=${MAX_UNPACKED_MB:-360}
 max_compressed_mb=${MAX_COMPRESSED_MB:-120}
 
 pkg="$out/browser"
-archive="$out/browser-linux-x86_64.tar.xz"
+archive="$out/kivo-linux-x86_64.tar.xz"
 
 [ -x "$release/browser-app" ] || {
   echo "no $release/browser-app: run cargo build --release -p browser-app first" >&2

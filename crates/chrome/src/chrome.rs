@@ -2816,7 +2816,7 @@ impl Render for Chrome {
             .key_context("Chrome")
             .track_focus(&self.focus)
             .role(Role::Application)
-            .aria_label("Browser")
+            .aria_label("Kivo")
             .size_full()
             .flex()
             .font_family(t.font.family.clone())

@@ -14,7 +14,7 @@ are not decided yet, and a published release cannot be taken back once people do
 
 Pushing a tag `v*` builds the Linux package in CI (`.github/workflows/release.yml`, the same
 release build and `scripts/package.sh` as the `package` check) and creates a **draft** GitHub
-release with `browser-linux-x86_64.tar.xz` and `SHA256SUMS`. A person checks and publishes the
+release with `kivo-linux-x86_64.tar.xz` and `SHA256SUMS`. A person checks and publishes the
 draft. Only the job that creates the draft gets `contents: write`; the build job stays read-only.
 
 ## Consequences
