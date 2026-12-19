@@ -30,6 +30,9 @@ Notes:
   (`data/licenses/GPL-3.0.txt`, the FSF text) and a `CREDITS` file. EasyList and EasyPrivacy are
   shipped under their GPLv3 option. A new list needs a credits line in `scripts/package.sh`, or
   packaging fails.
+- Release builds are the one place CI downloads: `.github/workflows/release.yml` runs
+  `scripts/fetch_filters.py` on a pushed tag, so a release ships fresh lists. Tests and the
+  checks on pull requests never download; they use `data/sample/filters`.
 
 ### Sample
 
