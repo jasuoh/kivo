@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/readme/spaces.svg" width="100%" alt="">
-
-# Kivo
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/logo-dark.svg">
+  <img src="docs/assets/readme/logo-light.svg" width="260" alt="Kivo">
+</picture>
 
 **Real Chromium. Full DevTools. Zero background noise.**
 
@@ -10,19 +11,46 @@ A desktop browser for web developers who care about privacy: the complete Chrome
 blocking built in and a calm interface written from scratch in Rust. No AI, no crypto, no account,
 no telemetry.
 
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-4f9d8a?style=flat-square&labelColor=0e0f11)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/jasuoh/browser/app.yml?branch=main&style=flat-square&labelColor=0e0f11&label=CI)](https://github.com/jasuoh/browser/actions/workflows/app.yml)
+![Platform: Linux](https://img.shields.io/badge/platform-Linux-2b3038?style=flat-square&labelColor=0e0f11)
+
 [Run it](#run-it) · [Quiet by default](#quiet-by-default) · [How it is built](#how-it-is-built) · [Work on it](#work-on-it)
 
 </div>
 
 <p align="center">
-  <img src="docs/assets/readme/split-view.png" width="100%"
-       alt="The browser in split view: the sidebar with the Personal space and two tabs on the left, two web pages side by side.">
+  <img src="docs/assets/readme/hero.png" width="100%"
+       alt="Kivo in split view: the sidebar with three spaces, an API reference and an order list side by side, and the Chromium DevTools window next to it.">
 </p>
 
 > **Status:** early, Linux only. Tabs, spaces, split view, blocking, DevTools, sessions, tab
 > discarding, history, bookmarks and downloads work today. Screenshots show the current build with local test pages.
 
+## What you get
+
+<p align="center">
+  <img src="docs/assets/readme/demo.gif" width="720"
+       alt="Ctrl+L opens the command bar, the Split command puts two tabs side by side, then the sidebar switches between two other spaces.">
+</p>
+
+- **One bar for everything.** Ctrl+L opens addresses, search, tabs and commands in one place.
+- **Spaces and split view.** Each space keeps its own colour and tabs; two tabs sit side by side.
+  Ctrl+S hides the sidebar, it slides back from the left edge.
+- **The real DevTools.** F12 opens the complete Chromium DevTools: Elements, Network, Performance,
+  Memory. A page can never open them itself.
+- **Blocking built in.** EasyList, EasyPrivacy and uBlock Origin's lists ship with the browser.
+  Blocked requests never leave the machine; the shield counts them per tab.
+
+Streaming with DRM is off until you allow it for a site. Allowing it lets Chromium's component
+updater download Widevine and contact Google's update servers; until then nothing does.
+
 ## Quiet by default
+
+<p align="center">
+  <img src="docs/assets/readme/idle-check.svg" width="100%"
+       alt="The idle check: a fresh profile, typing into a local page, two minutes idle, then the network log names loopback hosts only.">
+</p>
 
 A fresh profile, a page with typing and two minutes idle: the browser connects
 to local hosts only. No network-time ping, no spellcheck dictionary, no Gemini component, nothing
@@ -33,33 +61,6 @@ Pages never control the browser. They cannot reach the interface, take its short
 windows without a click, start DevTools, download without a click or launch programs, and they close only the tabs
 they opened. The full list is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 
-## What you get
-
-<table>
-<tr>
-<td width="50%"><img src="docs/assets/readme/shield.png" alt="A page with three blocked ad images; the shield in the sidebar shows 3."></td>
-<td width="50%"><img src="docs/assets/readme/devtools.png" alt="The full Chromium DevTools open on the same page."></td>
-</tr>
-<tr>
-<td><b>Blocking built in.</b> EasyList, EasyPrivacy and uBlock Origin's lists ship with the browser.
-Blocked requests never leave the machine; the shield counts them per tab.</td>
-<td><b>The real DevTools.</b> F12 opens the complete Chromium DevTools: Elements, Network,
-Performance, Memory. A page can never open them itself.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/readme/command-bar.png" alt="The command bar open with no tab open, suggesting the typed address."></td>
-<td><img src="docs/assets/readme/compact.png" alt="Compact mode: the sidebar hidden, two pages side by side across the whole window."></td>
-</tr>
-<tr>
-<td><b>One bar for everything.</b> Ctrl+L opens addresses, search, tabs and commands in one place.</td>
-<td><b>Spaces, split view, compact.</b> Each space keeps its own colour and tabs. Ctrl+S hides the
-sidebar; it slides back from the left edge.</td>
-</tr>
-</table>
-
-Streaming with DRM is off until you allow it for a site. Allowing it lets Chromium's component
-updater download Widevine and contact Google's update servers; until then nothing does.
-
 ## Light by design
 
 | | Measured | Budget |
@@ -68,14 +69,19 @@ updater download Widevine and contact Google's update servers; until then nothin
 | Memory, 20 tabs idle | 874–884 MB | 900 MB |
 | First painted page, warm start | 0.40–0.47 s | 1 s |
 
-Tabs hidden for 10 minutes are discarded and reload when you return; with 20 tabs that saved
-about 30 % memory in a run without filter lists. Numbers and method: [`docs/size.md`](docs/size.md).
+With 20 tabs, discarding saved about 30 % memory in a run without filter lists.
+Numbers and method: [`docs/size.md`](docs/size.md).
 
-## Next
+## Limitations
 
-- **Isolated spaces and a production guard** for client work ([#10](https://github.com/jasuoh/browser/issues/10), [#13](https://github.com/jasuoh/browser/issues/13)).
-- **Extensions in a developer mode, then password managers** ([decision 0004](docs/decisions/0004-extensions.md), spike [#97](https://github.com/jasuoh/browser/issues/97)).
-- **A Linux release, import, reader mode** ([#17](https://github.com/jasuoh/browser/issues/17), [#101](https://github.com/jasuoh/browser/issues/101), [#102](https://github.com/jasuoh/browser/issues/102)), then macOS.
+- No extensions yet; a developer mode comes first ([decision 0004](docs/decisions/0004-extensions.md)).
+- Linux only. There is no macOS or Windows build.
+- No sync between devices and no auto-update.
+
+Next: isolated spaces and a production guard for client work ([#10](https://github.com/jasuoh/browser/issues/10),
+[#13](https://github.com/jasuoh/browser/issues/13)), a Linux release, import and reader mode
+([#17](https://github.com/jasuoh/browser/issues/17), [#101](https://github.com/jasuoh/browser/issues/101),
+[#102](https://github.com/jasuoh/browser/issues/102)).
 
 ## Run it
 
@@ -113,7 +119,8 @@ design system in [`design-system/browser/MASTER.md`](design-system/browser/MASTE
 ## Work on it
 
 People and their coding agents work here side by side: one issue, one worktree, one writer, a
-fresh reviewer for every pull request, a merge only on green CI. Rules: [`AGENTS.md`](AGENTS.md).
+fresh reviewer for every pull request, a merge only on green CI. There is no CONTRIBUTING.md:
+the rules are in [`AGENTS.md`](AGENTS.md) and the day-to-day flow in [`docs/workflow.md`](docs/workflow.md).
 Skills, agent roles and tooling: [`docs/agents/tooling.md`](docs/agents/tooling.md).
 
 <details>

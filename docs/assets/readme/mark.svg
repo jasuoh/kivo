@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 1320" width="64" height="64" role="img" aria-label="Kivo">
+<path fill="none" stroke="#e6e8eb" stroke-width="76" d="M302 101H1017A202 202 0 0 1 1219 303V1017A202 202 0 0 1 1017 1219H303A202 202 0 0 1 101 1017V303A202 202 0 0 1 303 101Z"/>
+<path d="M418 101H495V1219H418Z" fill="#e6e8eb"/>
+<rect x="609" y="304" width="457" height="77" rx="38" fill="#e6e8eb"/>
+<circle cx="279" cy="406" r="64" fill="#4f9d8a"/>
+<circle cx="279" cy="660" r="64" fill="#d9a441"/>
+<circle cx="279" cy="914" r="64" fill="#5b8def"/>
+</svg>
