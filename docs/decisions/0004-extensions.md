@@ -222,9 +222,9 @@ calls `OnOpenPopup` or `DispatchExtensionCommand`.
 Trust rules of this decision: no Chrome-style window (`windows.create` goes to the app, which
 may refuse); `chrome-extension://` only in browsers the chrome creates (the popup, and since the
 owner decision of 2026-12-19 a tab for the extension's own page, such as Bitwarden's "pop out":
-`tabs.create` only asks the app, the chrome opens the tab in the active space, and only a
-`chrome-extension://` URL of the calling extension is accepted, never another extension's or a
-web URL chosen this way); no `Command`s for
+`tabs.create` only asks the app, the chrome opens the tab in the active space, and the only
+`chrome-extension://` URL accepted is one of the calling extension, never another extension's;
+web URLs follow the page-URL rule of `bridge.md`); no `Command`s for
 extensions (the handler gives the app data, not control). The `GetDefaultClient` containment
 (#93) stays as a second line for windows created elsewhere.
 
