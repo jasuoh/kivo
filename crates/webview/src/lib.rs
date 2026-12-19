@@ -17,7 +17,8 @@ mod view;
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use profile::{PROFILE_DIR, create_private_dir, root_cache_path};
 pub use runtime::{
-    InitError, initialize, initialize_with_profile, run_subprocess, set_protected_content, shutdown,
+    InitError, Relaunches, initialize, initialize_with_profile, relaunches, run_subprocess,
+    set_protected_content, shutdown,
 };
 pub use shield::{set_shield, set_shield_enabled};
 pub use view::WebView;

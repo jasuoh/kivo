@@ -62,6 +62,9 @@ the browser.** Therefore:
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
   stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+- **A second launch hands over only page URLs.** Its arguments are untrusted: the running
+  instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
+  active space and never applies a switch from it; Chromium never opens its own window for it.
 - **Pages cannot open windows.** `window.open` and `target=_blank` are allowed only after a
   user gesture. The popup keeps the CEF browser CEF created for it (so `window.opener` and
   `postMessage` keep working) and is shown as a tab in the opener's space; it never gets a

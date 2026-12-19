@@ -205,7 +205,8 @@ CEF still loads them with the updater off was not checked.
   time service (`components/network_time/network_time_tracker.cc`, #49). Not checked: whether the
   on-demand query after a certificate date error is gated by the same feature.
 - New tab page: `chrome://newtab` loads Google content. `app` must never load it; new tabs open
-  `about:blank` or our own page.
+  `about:blank` or our own page. A second launch on the same profile would make Chromium open
+  its own window on it; `on_already_running_app_relaunch` handles that instead (#107).
 - Password leak check: covered by `credentials_enable_service` and
   `profile.password_manager_leak_detection`; the password manager is out of scope for M1.
 - `--oauth2-client-id` / `--oauth2-client-secret` (`google_apis/gaia/gaia_switches.cc`) set

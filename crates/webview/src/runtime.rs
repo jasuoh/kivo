@@ -16,12 +16,14 @@ use std::time::{Duration, Instant};
 
 use browser_hardening::{PrefScope, PrefValue};
 use cef::{
-    App, BrowserProcessHandler, CefString, CefStringUtf16, CommandLine, ImplApp, ImplBrowser,
-    ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplListValue,
+    App, BrowserProcessHandler, CefString, CefStringList, CefStringUtf16, CommandLine, ImplApp,
+    ImplBrowser, ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplListValue,
     ImplPreferenceManager, ImplValue, LogSeverity, RenderProcessHandler, Settings, ValueType,
     WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
     wrap_browser_process_handler,
 };
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 use crate::profile;
 
@@ -37,6 +39,29 @@ static PROTECTED_CONTENT: AtomicBool = AtomicBool::new(false);
 /// (`browser_hardening::switches_for`); changing it later takes effect at the next start.
 pub fn set_protected_content(allowed: bool) {
     PROTECTED_CONTENT.store(allowed, Ordering::SeqCst);
+}
+
+/// Where [`relaunches`] delivers later launches' arguments; `None` until it is called.
+static RELAUNCHES: Mutex<Option<UnboundedSender<Vec<String>>>> = Mutex::new(None);
+
+/// The arguments (not switches) of every later launch on the same profile, as CEF hands them
+/// over (#107). Untrusted: they come from whoever started the second process. The second process
+/// exits; the running one never opens Chromium's own window for it. Call once, after
+/// [`initialize`]; a later call replaces the earlier receiver.
+pub fn relaunches() -> Relaunches {
+    let (tx, rx) = unbounded();
+    *RELAUNCHES.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    Relaunches(rx)
+}
+
+/// Receives [`relaunches`].
+pub struct Relaunches(UnboundedReceiver<Vec<String>>);
+
+impl Relaunches {
+    /// The next launch's arguments; `None` once a later [`relaunches`] call replaced this one.
+    pub async fn next(&mut self) -> Option<Vec<String>> {
+        futures::StreamExt::next(&mut self.0).await
+    }
 }
 
 pub(crate) static OPEN_BROWSERS: Mutex<Option<HashMap<i32, cef::Browser>>> = Mutex::new(None);
@@ -402,6 +427,23 @@ wrap_browser_process_handler! {
             {
                 command_line.append_switch(Some(&CefString::from(crate::eme::ALLOWED_SWITCH)));
             }
+        }
+
+        fn on_already_running_app_relaunch(
+            &self,
+            command_line: Option<&mut CommandLine>,
+            _current_directory: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            // Only the arguments go on, never a switch (#107).
+            let mut args = CefStringList::new();
+            if let Some(command_line) = command_line {
+                command_line.arguments(Some(&mut args));
+            }
+            if let Some(tx) = RELAUNCHES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                let _ = tx.unbounded_send(args.into_iter().collect());
+            }
+            // Handled: Chromium must not open its own window (and its new tab page) for it.
+            1
         }
     }
 }

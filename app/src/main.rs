@@ -3,7 +3,9 @@
 //!
 //! Start-up: CEF with the `crates/hardening` switches and preferences (`browser_webview`), the
 //! shield's filter lists, the session and history from the profile, then one GPUI window with
-//! the chrome. Arguments that are not switches open as new tabs (typed input).
+//! the chrome. Arguments that are not switches open as new tabs (typed input). A second launch
+//! on the same profile exits; the running instance opens its page URLs as tabs and comes
+//! forward (#107).
 
 mod browser;
 mod filters;
@@ -99,6 +101,15 @@ fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
         .collect()
 }
 
+/// The pages a later launch on the same profile hands to the running instance (#107): its
+/// arguments are untrusted, so only `http(s)` URLs and `about:blank` are kept (never a search,
+/// never another scheme, never a switch).
+pub(crate) fn relaunch_urls(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .filter_map(|a| browser_model::loadable_url(&a))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +128,30 @@ mod tests {
         remove_widevine_cdm(&root);
         assert!(root.join("session.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn relaunch_urls_keep_only_loadable_page_urls() {
+        let args = [
+            "https://example.org/",
+            "about:blank",
+            "example.com",
+            "rust lang",
+            "--remote-debugging-port=9222",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "chrome://settings",
+            "HTTP://Example.COM/a",
+        ]
+        .map(String::from);
+        assert_eq!(
+            relaunch_urls(args),
+            [
+                "https://example.org/",
+                "about:blank",
+                "http://example.com/a"
+            ]
+        );
     }
 
     #[test]
