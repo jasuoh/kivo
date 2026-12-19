@@ -118,8 +118,17 @@ the browser.** Therefore:
     profile (`protectedContent`) and takes effect at the next start; the command bar turns it
     off again, which removes the CDM at the next start.
   - File choosers: only after a user gesture, in a dialog the chrome owns.
-  - Downloads: show the origin, never open a file automatically, ask before a page starts
-    several downloads.
+  - Downloads (#100, decision 0007): one download per user gesture (mouse or key press sent to
+    the page, or a user navigation), within 5 s; a second download from the same gesture or any
+    download without one is refused in `CanDownload`, and the chrome shows a non-modal notice
+    "Blocked a download from <origin>" (main-frame origin from CEF). Files go to the XDG
+    download folder under a sanitised name (last path segment, no control, bidi or reserved
+    characters, no leading dots, at most 200 bytes) that never overwrites an existing file; data
+    goes to `<name>.part` until complete, and the `.part` file is deleted on cancel, failure or
+    quit; execute bits are cleared. The sidebar panel shows file name, origin (of the file URL;
+    the page's for opaque URLs), progress and state. Nothing is opened automatically; "Open"
+    exists only for finished files whose type does not run code and that have no execute bit,
+    otherwise only "Show in folder". The list is kept in memory only.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
 - **Discarded tabs.** A tab hidden for longer than the threshold (`BROWSER_DISCARD_AFTER_SECS`,
