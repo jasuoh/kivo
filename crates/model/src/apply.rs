@@ -104,6 +104,7 @@ impl Default for State {
                 enabled: true,
                 blocked_on_active_tab: 0,
             },
+            protected_content: false,
         }
     }
 }
@@ -311,6 +312,10 @@ impl State {
                 space_id: self.active_space_id.clone(),
                 range,
             }),
+            Command::SetProtectedContent { enabled } => {
+                self.protected_content = enabled;
+                Ok(Effect::SendState)
+            }
             Command::GoBack => Ok(Effect::GoBack {
                 tab_id: self.active_tab_id()?,
             }),

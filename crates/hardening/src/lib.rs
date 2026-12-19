@@ -116,7 +116,29 @@ pub fn disabled_features() -> Vec<Feature> {
             "Asks www.google.com/async/folae at startup whether the profile may use AI Mode in \
              the omnibox; seen in a fresh-profile network log (#49). No AI, ever.",
         ),
+        f(
+            "ApiGlicPrivate",
+            "Loads the `glic_extension` component extension (Gemini in Chrome, \
+             admccjkmockfdflocgggjfgdacdodkdf) into every profile; without the feature the \
+             component loader does not add it (#95). No AI, ever.",
+        ),
     ]
+}
+
+/// The switch that keeps the component updater off; dropped when protected content is allowed.
+const COMPONENT_UPDATE_SWITCH: &str = "disable-component-update";
+
+/// [`switches`] for a profile where the user allowed protected content (Widevine, #89): the
+/// component updater runs so it can download the Widevine CDM. It then updates every other
+/// component too (docs/privacy.md, "Protected content"): the ComponentUpdatesEnabled policy pref
+/// would stop Widevine but not the CRLSet or the Subresource Filter rules (measured, #89).
+/// Off: exactly [`switches`].
+pub fn switches_for(protected_content: bool) -> Vec<Switch> {
+    let mut list = switches();
+    if protected_content {
+        list.retain(|s| s.name != COMPONENT_UPDATE_SWITCH);
+    }
+    list
 }
 
 /// Command-line switches for CEF (`CefCommandLine::AppendSwitch[WithValue]`), names without `--`.
@@ -134,7 +156,7 @@ pub fn switches() -> Vec<Switch> {
              Browsing list updates, intranet redirect detector, upgrade detector.",
         ),
         s(
-            "disable-component-update",
+            COMPONENT_UPDATE_SWITCH,
             "No component updater: no update checks (update.googleapis.com) and no CRX downloads \
              (dl.google.com, redirector.gvt1.com, edgedl.me.gvt1.com). Trade-off: CRLSet, CT log \
              list, pins and root store freeze at build time, so CEF must be updated at least \

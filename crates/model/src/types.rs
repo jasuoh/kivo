@@ -13,6 +13,10 @@ pub struct State {
     pub compact: bool,
     pub spaces: Vec<Space>,
     pub shield: ShieldState,
+    /// The user allowed protected content (Widevine DRM, #89): the browser may download and use
+    /// Google's Widevine CDM. Off by default; written to the session only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protected_content: bool,
 }
 
 /// A space: its own pinned tabs, tabs, active tab and split view.
@@ -198,6 +202,10 @@ pub enum Command {
     /// Delete the active space's history in `range`.
     ClearHistory {
         range: HistoryRange,
+    },
+    /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
+    SetProtectedContent {
+        enabled: bool,
     },
     ContentBounds {
         x: f64,

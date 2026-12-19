@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use browser_chrome::{
-    Chrome, DialogKind, DialogReply, DialogRequest, ExitFullscreen, Theme, in_memory,
+    Chrome, DialogKind, DialogReply, DialogRequest, ExitFullscreen, PROMPT_INPUT_DELAY,
+    ProtectedContentReply, Theme, in_memory,
 };
 use browser_model::Split;
 use browser_model::{Command, State};
@@ -1112,4 +1113,129 @@ async fn command_bar_finds_history_and_opens_it(cx: &mut TestAppContext) {
             input: Some("https://docs.rs/".into())
         }]
     );
+}
+
+/// Shows "Play protected content?" for `tab` (as the app does) and collects the replies.
+fn protected_prompt(
+    h: &mut Harness<'_>,
+    tab: &str,
+    origin: &str,
+) -> Rc<RefCell<Vec<ProtectedContentReply>>> {
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let log = replies.clone();
+    let chrome = h.chrome.clone();
+    let prompts = [(tab.to_owned(), origin.to_owned())].into_iter().collect();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, reply: &ProtectedContentReply, _| {
+            log.borrow_mut().push(reply.clone())
+        })
+        .detach();
+        chrome.update(cx, |c, cx| c.set_protected_content_prompts(prompts, cx));
+    });
+    h.cx.run_until_parked();
+    replies
+}
+
+fn reply(tab: &str, allow: bool) -> ProtectedContentReply {
+    ProtectedContentReply {
+        tab_id: tab.into(),
+        allow,
+    }
+}
+
+fn wait_out_the_input_delay(h: &mut Harness<'_>) {
+    std::thread::sleep(PROMPT_INPUT_DELAY + Duration::from_millis(50));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn the_protected_content_prompt_names_the_origin_of_the_active_tab_only(
+    cx: &mut TestAppContext,
+) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let ids = tab_ids(&h);
+    protected_prompt(&mut h, &ids[0], "https://a.example");
+    // b.example is active: a's prompt is not drawn.
+    assert!(h.cx.debug_bounds("protected-content").is_none());
+    h.cx.simulate_keystrokes("ctrl-shift-tab");
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds("protected-content").is_some());
+    let json =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree built");
+    assert!(
+        json.contains("Play protected content on https://a.example?"),
+        "{json}"
+    );
+}
+
+#[gpui::test]
+async fn the_protected_content_prompt_ignores_clicks_until_it_settled(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = protected_prompt(&mut h, &id, "https://a.example");
+    // A click right after the prompt appeared (a page could time it under the pointer).
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*replies.borrow(), []);
+    assert!(h.cx.debug_bounds("protected-content").is_some());
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*replies.borrow(), [reply(&id, true)]);
+    assert!(h.cx.debug_bounds("protected-content").is_none());
+}
+
+#[gpui::test]
+async fn an_ignored_early_click_leaves_no_focus_for_a_later_key(cx: &mut TestAppContext) {
+    for key in ["space", "enter"] {
+        let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+        let id = tab_ids(&h)[0].clone();
+        // Focus events need an active window (test windows start inactive).
+        h.cx.update(|window, _| window.activate_window());
+        let replies = protected_prompt(&mut h, &id, "https://a.example");
+        // GPUI focuses a button on mouse down: the ignored click must not leave Allow focused,
+        // or a later Space (video play/pause) or Enter would answer it.
+        click(&mut h, "protected-content-allow".into());
+        wait_out_the_input_delay(&mut h);
+        h.cx.simulate_keystrokes(key);
+        assert_eq!(*replies.borrow(), [], "{key}");
+        assert!(h.cx.debug_bounds("protected-content").is_some(), "{key}");
+        // Focus that comes back to Allow after the prompt settled counts.
+        h.cx.simulate_keystrokes("tab shift-tab");
+        h.cx.simulate_keystrokes(key);
+        assert_eq!(*replies.borrow(), [reply(&id, true)], "{key}");
+    }
+}
+
+#[gpui::test]
+async fn the_input_delay_restarts_when_the_window_is_activated_again(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = protected_prompt(&mut h, &id, "https://a.example");
+    wait_out_the_input_delay(&mut h);
+    h.cx.deactivate_window();
+    h.cx.update(|window, _| window.activate_window());
+    h.cx.run_until_parked();
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*replies.borrow(), []);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*replies.borrow(), [reply(&id, true)]);
+}
+
+#[gpui::test]
+async fn not_now_and_escape_answer_no(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = protected_prompt(&mut h, &id, "https://a.example");
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "protected-content-not-now".into());
+    assert_eq!(*replies.borrow(), [reply(&id, false)]);
+
+    // Escape on the focused prompt: Not now, without waiting.
+    let replies = protected_prompt(&mut h, &id, "https://a.example");
+    let bounds = h.cx.debug_bounds("protected-content-title").unwrap();
+    h.cx.simulate_click(bounds.center(), Modifiers::none());
+    h.cx.simulate_keystrokes("tab escape");
+    assert_eq!(*replies.borrow(), [reply(&id, false)]);
 }

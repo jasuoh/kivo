@@ -65,6 +65,17 @@ pub struct Chrome {
     /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
     /// writes it.
     history: Rc<RefCell<History>>,
+    /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
+    protected_prompts: HashMap<String, String>,
+    protected_allow: FocusHandle,
+    protected_not_now: FocusHandle,
+    /// The prompt on screen (tab id, origin) and since when it is there unmoved: its buttons
+    /// ignore input for [`PROMPT_INPUT_DELAY`] (clickjacking).
+    protected_shown: Option<(String, String, Instant)>,
+    /// When one of the prompt's buttons last took keyboard focus. Enter/Space count only if
+    /// that happened after the prompt settled: GPUI focuses a button on mouse down, so an
+    /// ignored early click would otherwise leave Allow focused for a later Space or Enter.
+    protected_focused: Option<Instant>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -76,6 +87,20 @@ struct DialogUi {
     block_box: FocusHandle,
     /// "Don't allow more dialogs from this site" is ticked.
     block: bool,
+}
+
+/// How long a page-triggered prompt must be on screen, unmoved, before its buttons take a
+/// click, Enter or Space: the page chooses when the prompt appears, so it could time it under
+/// a click the user aimed at the page (as Chromium's `InputEventActivationProtector`).
+pub const PROMPT_INPUT_DELAY: Duration = Duration::from_millis(750);
+
+/// How an answer to the protected content prompt came in ([`PROMPT_INPUT_DELAY`]).
+#[derive(Clone, Copy)]
+enum Activation {
+    Click,
+    /// Enter or Space on a focused button.
+    Key,
+    Escape,
 }
 
 /// Gap between the two pages in split view; the app divides `ContentBounds` the same way
@@ -168,6 +193,16 @@ impl EventEmitter<ExitFullscreen> for Chrome {}
 /// The user answered a page's JavaScript dialog ([`Chrome::show_dialog`]).
 impl EventEmitter<DialogReply> for Chrome {}
 
+/// The user answered "Play protected content on <origin>?" for `tab_id`
+/// ([`Chrome::set_protected_content_prompts`]): `allow` is Allow, otherwise Not now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProtectedContentReply {
+    pub tab_id: String,
+    pub allow: bool,
+}
+
+impl EventEmitter<ProtectedContentReply> for Chrome {}
+
 impl Focusable for Chrome {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -205,6 +240,22 @@ impl Chrome {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let protected_allow = cx.focus_handle().tab_stop(true);
+        let protected_not_now = cx.focus_handle().tab_stop(true);
+        let focused = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+            this.protected_focused = Some(Instant::now());
+        };
+        let allow_focused = cx.on_focus(&protected_allow, window, focused);
+        let not_now_focused = cx.on_focus(&protected_not_now, window, focused);
+        // Like Chromium's input protection: the prompt's input delay starts again whenever the
+        // window comes back, so a page cannot time a click to a window switch.
+        let activation = cx.observe_window_activation(window, |this, window, _| {
+            if window.is_window_active()
+                && let Some((_, _, since)) = &mut this.protected_shown
+            {
+                *since = Instant::now();
+            }
+        });
         let ground = theme.ground(&active_space(&state).color);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
@@ -242,7 +293,18 @@ impl Chrome {
             favicons,
             openers: HashMap::new(),
             history: Rc::default(),
-            _subscriptions: vec![subscription, interceptor],
+            protected_prompts: HashMap::new(),
+            protected_allow,
+            protected_not_now,
+            protected_shown: None,
+            protected_focused: None,
+            _subscriptions: vec![
+                subscription,
+                interceptor,
+                allow_focused,
+                not_now_focused,
+                activation,
+            ],
         }
     }
 
@@ -472,6 +534,55 @@ impl Chrome {
         }
         cx.notify();
         None
+    }
+
+    /// The open "Play protected content on <origin>?" prompts: tab id to the origin shown (#89).
+    /// The active tab's prompt is drawn at the top of the content card; it does not block the
+    /// page. Answered with a [`ProtectedContentReply`].
+    pub fn set_protected_content_prompts(
+        &mut self,
+        prompts: HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.protected_prompts != prompts {
+            self.protected_prompts = prompts;
+            cx.notify();
+        }
+    }
+
+    /// Answers the tab's prompt. A button counts only once the prompt was on screen, unmoved,
+    /// for [`PROMPT_INPUT_DELAY`]; for Enter/Space (`Activation::Key`) the button must also have
+    /// taken focus after that. Escape (`Activation::Escape`) counts at once.
+    fn answer_protected_content(
+        &mut self,
+        tab_id: &str,
+        allow: bool,
+        activation: Activation,
+        cx: &mut Context<Self>,
+    ) {
+        let settled_at = self
+            .protected_shown
+            .as_ref()
+            .filter(|(tab, _, _)| tab == tab_id)
+            .map(|(_, _, since)| *since + PROMPT_INPUT_DELAY)
+            .filter(|at| *at <= Instant::now());
+        let counts = match activation {
+            Activation::Escape => true,
+            Activation::Click => settled_at.is_some(),
+            Activation::Key => settled_at
+                .zip(self.protected_focused)
+                .is_some_and(|(settled, focused)| focused >= settled),
+        };
+        if !counts {
+            return;
+        }
+        if self.protected_prompts.remove(tab_id).is_some() {
+            cx.emit(ProtectedContentReply {
+                tab_id: tab_id.to_owned(),
+                allow,
+            });
+            cx.notify();
+        }
     }
 
     /// The page dropped its dialog (it navigated, or CEF reset it): hide it without an answer.
@@ -884,6 +995,10 @@ impl Chrome {
             return;
         }
         self.content_bounds = Some(bounds);
+        // The card moved or resized, and the prompt with it: its input delay starts again.
+        if let Some((_, _, since)) = &mut self.protected_shown {
+            *since = Instant::now();
+        }
         cx.emit(Command::ContentBounds {
             x: f64::from(f32::from(bounds.origin.x)),
             y: f64::from(f32::from(bounds.origin.y)),
@@ -1738,6 +1853,19 @@ impl Chrome {
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let tab = active_tab(&self.state);
+        // The input delay restarts whenever another prompt (tab or origin) comes on screen.
+        let shown = tab.and_then(|t| {
+            let origin = self.protected_prompts.get(&t.id)?;
+            Some((t.id.clone(), origin.clone()))
+        });
+        match (&shown, &self.protected_shown) {
+            (Some((t, o)), Some((st, so, _))) if t == st && o == so => {}
+            (Some((t, o)), _) => {
+                self.protected_shown = Some((t.clone(), o.clone(), Instant::now()))
+            }
+            (None, _) => self.protected_shown = None,
+        }
+        let protected_prompt = tab.and_then(|tab| self.protected_content_prompt(&tab.id, cx));
         // In split view each slot draws its own tab's dialog.
         let dialog = match (&split, tab) {
             (None, Some(tab)) => self.dialog_overlay(&tab.id, cx),
@@ -1794,6 +1922,7 @@ impl Chrome {
                     )
                     .child(body)
                     .when_some(dialog, |d, dialog| d.child(dialog))
+                    .when_some(protected_prompt, |d, prompt| d.child(prompt))
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
                     })
@@ -1802,6 +1931,139 @@ impl Chrome {
                     })
                     .when(self.bar.is_some(), |d| d.child(self.command_bar(cx))),
             )
+    }
+
+    /// "Play protected content on <origin>?" with Allow / Not now, at the top of the card
+    /// (#89). Not modal: the page stays usable; the origin is the tab's page, never page text.
+    fn protected_content_prompt(
+        &self,
+        tab_id: &str,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let origin = self.protected_prompts.get(tab_id)?.clone();
+        let t = &self.theme;
+        let look = self.look();
+        let title = format!("Play protected content on {origin}?");
+        let button = |key: &'static str, label: &'static str, handle: &FocusHandle, allow: bool| {
+            let id = tab_id.to_owned();
+            div()
+                .id(key)
+                .debug_selector(move || key.into())
+                .track_focus(handle)
+                .role(Role::Button)
+                .aria_label(label)
+                .h(px(t.size.row_height))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .rounded(px(t.radius.small))
+                .text_size(px(t.font.row))
+                .text_color(if allow { look.ink } else { look.ink_2 })
+                .bg(if allow {
+                    look.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |s| s.bg(look.hover).text_color(look.ink))
+                .active(move |s| s.bg(look.active))
+                .border(px(look.ring_width))
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |s| s.border_color(look.ring))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.answer_protected_content(&id, allow, Activation::Click, cx)
+                }))
+                .child(label)
+        };
+        let id = tab_id.to_owned();
+        let (allow, not_now) = (self.protected_allow.clone(), self.protected_not_now.clone());
+        let panel = div()
+            .id("protected-content")
+            .debug_selector(|| "protected-content".into())
+            .occlude()
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .w(px(t.size.command_bar_width * 0.75))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(16.))
+            .rounded(px(t.radius.overlay))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(look.line)
+            .shadow(vec![BoxShadow {
+                color: t.color.shadow.into(),
+                offset: point(px(0.), px(12.)),
+                blur_radius: px(32.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            // Enter or Space activates the focused button; Escape is Not now.
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                match e.keystroke.key.as_str() {
+                    "escape" => this.answer_protected_content(&id, false, Activation::Escape, cx),
+                    "enter" | "space" if allow.is_focused(window) => {
+                        this.answer_protected_content(&id, true, Activation::Key, cx)
+                    }
+                    "enter" | "space" if not_now.is_focused(window) => {
+                        this.answer_protected_content(&id, false, Activation::Key, cx)
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(
+                div()
+                    .debug_selector(|| "protected-content-title".into())
+                    .text_size(px(t.font.input))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.ink)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(px(t.font.row))
+                    .text_color(look.ink_2)
+                    .child(
+                        "The page wants DRM-protected video or audio. Allow turns on Chromium\u{2019}s \
+                         component updater: it downloads Google\u{2019}s Widevine module and keeps \
+                         it and other built-in components (such as certificate revocation lists) \
+                         up to date from Google\u{2019}s servers. It works after a restart; turn it \
+                         off again in the command bar.",
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button(
+                        "protected-content-not-now",
+                        "Not now",
+                        &self.protected_not_now,
+                        false,
+                    ))
+                    .child(button(
+                        "protected-content-allow",
+                        "Allow",
+                        &self.protected_allow,
+                        true,
+                    )),
+            );
+        Some(
+            div()
+                .absolute()
+                .top(px(16.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .px(px(16.))
+                .child(panel)
+                .into_any_element(),
+        )
     }
 
     fn fullscreen_notice_view(&self) -> impl IntoElement {

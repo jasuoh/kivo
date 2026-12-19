@@ -6,6 +6,7 @@ missing from this page.
 
 Every switch, feature and pref below was checked against the Chromium source at tag
 `158.0.8127.108` (the Chromium of CEF 158.0.7), commit `5ff9b21a37fbc784561076fb23670ae4694bb605`.
+Rows that say otherwise were checked elsewhere.
 Column "Defined in" names the file. Nothing here is unverified, but see "Limits" below:
 a name existing in the source does not prove the request is gone; the idle network-log test does.
 
@@ -54,6 +55,15 @@ WebRTC calls working without a proxy, in line with "full compatibility". The pub
 visible to the peer, as with any connection. The stricter `disable_non_proxied_udp` also hides
 the public IP, but breaks calls unless a proxy that supports UDP is configured.
 
+**Switches `app` removes from its own command line** (`crates/webview/src/runtime.rs`,
+`apply_switches`), so the browser, not whoever starts it, decides what runs (#92, decision 0004):
+`--remote-debugging-port` and `--remote-debugging-pipe` (another process could drive the
+browser), and every switch in Chromium 158's `libcef.so` that loads or installs code or changes
+where extension code comes from: `--load-extension`, `--disable-extensions-except`,
+`--load-apps`, `--load-and-launch-app`, `--install-isolated-web-app-from-file`,
+`--install-isolated-web-app-from-url`, `--apps-gallery-url`, `--apps-gallery-update-url`,
+`--apps-gallery-download-url`. Each removal logs a `webview: ignoring --<switch>` line.
+
 ## Disabled features
 
 | Feature | Reason | Defined in |
@@ -67,6 +77,17 @@ the public IP, but breaks calls unless a proxy that supports UDP is configured.
 | `OptimizationGuideModelExecution` | Server- and on-device AI model execution (no AI, ever). | `components/optimization_guide/core/optimization_guide_features.cc` |
 | `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
 | `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
+| `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
+
+**Component extensions (#95).** A fresh CEF 158 profile lists two component extensions
+(location 5) in `Default/Preferences` → `extensions.settings`, also without `--load-extension`:
+`pdf` (`mhjfbmdgcfjbbpaeojofohoefgiehjai`, the PDF viewer, kept) and `glic_extension`
+(`admccjkmockfdflocgggjfgdacdodkdf`, Gemini in Chrome). The glic extension is **loaded**, not
+only registered: its manifest ships inside `resources.pak` and `ComponentLoader` adds it at
+profile start whenever `ApiGlicPrivate` is enabled, which it is by default. With
+`--disable-features=ApiGlicPrivate` a fresh profile lists only `pdf` (checked 2026-12-18 under
+Xvfb). A profile created before this change may keep a stale `extensions.settings` entry; the
+component loader no longer adds the extension, so nothing loads it.
 
 ## Preferences
 
@@ -127,6 +148,54 @@ Zero background requests costs security updates that Chromium normally fetches i
   (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
   Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
 
+## Protected content (Widevine), opt-in
+
+Off by default: no CDM, no component updater, no request (`scripts/check_network.py` passes
+with a fresh profile). A page that asks for the Widevine key system (EME
+`requestMediaKeySystemAccess("com.widevine.…")`) fails with `NotSupportedError`, as before, and
+the chrome asks "Play protected content on <origin>?" (Allow / Not now), at most once per page
+load and not again for an origin answered "Not now" until the browser restarts. The page
+learns nothing from the answer. Allow sets `protectedContent` in the session file; the command
+bar has "Turn off protected content (DRM)" and "Allow protected content (DRM)". Both take
+effect at the next start (CEF reads its switches once). Decision (accepted, path A for the
+Linux beta): `docs/decisions/0005-widevine-opt-in.md`.
+
+**Fingerprinting trade-off while protected content is off.** To notice the request, renderers
+replace `Navigator.prototype.requestMediaKeySystemAccess` in every main frame by a `Proxy` of
+itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a proxy reads
+`function () { [native code] }` without the method's name, and a reference taken before is not
+`===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
+request and sends the site nothing. From the next start after Allow, child processes get
+`--browser-protected-content-allowed` and renderers install nothing; renderers already running
+keep the wrapper until then.
+
+**With protected content on, the only change is that `--disable-component-update` is not
+passed** (`browser_hardening::switches_for`). Chromium's component updater then runs for every
+component CEF 158 registers, not only Widevine. The owner accepted this for now (decision
+0005); limiting it to Widevine and the CRLSet is #103. Measured with `--log-net-log` and
+`--net-log-capture-mode=Everything` on 2026-12-18 (#89), CEF 158.0.7, Linux x86-64:
+
+| When | Request | Host |
+|---|---|---|
+| about 1 min after start, then every few hours | update check (POST, CUP-signed JSON) listing every registered component and its version: 19 app ids, Widevine `oimompecagnajdejgnnjijobebaeigek` among them | `update.googleapis.com` |
+| right after a check that offers updates | CRX or delta download, one per component (Widevine `oimompecagnajdejgnnjijobebaeigek_4.10.3112.0_linux64…crx3`, CRLSet `hfnkpimlhhgieaddgfemjhofmfblmnib`, SSL error assistant, …); each URL is tried in turn over HTTP and HTTPS | `edgedl.me.gvt1.com`, `redirector.gvt1.com`, `dl.google.com`, `www.google.com` |
+| after each download | event ping (install / update result) | `update.googleapis.com` |
+
+In this container the agent proxy let the update checks through (HTTP 200) and refused every
+download host (`dl.google.com`, `edgedl.me.gvt1.com`, `www.google.com`: connection refused by the
+proxy), so the CDM was offered but never downloaded, and playback was not tested. Whether the
+CDM loads and plays after a restart is open (decision record).
+
+Not used: the `component_updates.component_updates_enabled` policy pref (ComponentUpdatesEnabled).
+Tried in #89: it stopped Widevine (`"noupdate","info":"disabled by client"`) while the CRLSet
+and the Subresource Filter rules were still offered and downloaded, the opposite of what is
+needed.
+
+Switching it off: at the next start `app` deletes `WidevineCdm/` in the profile root (where
+the component updater installs the CDM and its Linux hint file) before CEF starts, and passes
+`--disable-component-update` again. Other components it downloaded stay in the profile; whether
+CEF still loads them with the updater off was not checked.
+
 ## Limits
 
 - Profile prefs set through CEF after the profile is created can lose a race against startup
@@ -179,6 +248,21 @@ What clearing does not cover:
 - **Memory-only mode.** If `history.jsonl` cannot be read at startup (permissions, I/O), the
   file is left unchanged and that run records in memory only: clearing then deletes the visits
   from memory, not from the file.
+
+## Requests attributed in #95
+
+The sandbox's agent proxy logs refused connections for the whole session, and other agents
+ran browsers at the same time. Requests are attributed to our browser only through its own
+per-process network log (`--log-net-log`), never through the proxy log alone.
+
+| Seen in the proxy log | Our browser's own network log (fresh profile, current `main`, 2026-12-18) | Verdict |
+|---|---|---|
+| `dl.google.com` (4) and `edgedl.me.gvt1.com` (2), once in the #19 spike with React DevTools loaded | three runs of the `single` example with React DevTools (`--load-extension`, `react.html`), 90 s each: only loopback hosts | not ours: the same hosts showed up in the proxy log of this session while none of our browsers was running. With #92 `--load-extension` is stripped anyway; component downloads stay off through `--disable-component-update` |
+| `clients2.google.com` and `addons.mozilla.org` during the #88 measurement (`scripts/measure.py`, 20 tabs) | `scripts/measure.py --tabs 20 --settle 60` (cold and warm start) with a network log per start: only loopback hosts | not ours (`addons.mozilla.org` is nothing Chromium contacts) |
+| | `scripts/check_network.py --idle 150` (typing, then idle): `OK: only loopback hosts in the network log` | |
+
+The measurements used a debug build. The release build uses the same CEF and the same
+`apply_switches`; it was not measured separately.
 
 ## Sources
 

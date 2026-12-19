@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use browser_hardening::{
     GOOGLE_API_KEY_ENV_VARS, Pref, PrefScope, PrefValue, disabled_features, prefs, switches,
+    switches_for,
 };
 
 const PRIVACY_DOC: &str = include_str!("../../../docs/privacy.md");
@@ -71,6 +72,19 @@ fn security_trade_offs_are_named_in_reasons() {
 }
 
 #[test]
+fn protected_content_turns_on_the_component_updater_and_nothing_else() {
+    // Off (the default): exactly the hardening list.
+    assert_eq!(switches_for(false), switches());
+    // On (#89): only `--disable-component-update` goes, so the Widevine CDM can download.
+    let rest: Vec<_> = switches()
+        .into_iter()
+        .filter(|s| s.name != "disable-component-update")
+        .collect();
+    assert_eq!(rest.len(), switches().len() - 1);
+    assert_eq!(switches_for(true), rest);
+}
+
+#[test]
 fn required_features_are_disabled() {
     let names: Vec<_> = disabled_features().iter().map(|f| f.name).collect();
     for name in [
@@ -81,6 +95,7 @@ fn required_features_are_disabled() {
         "OptimizationHints",
         "NetworkTimeServiceQuerying",
         "AimServerRequestOnStartupEnabled",
+        "ApiGlicPrivate",
     ] {
         assert!(names.contains(&name), "feature {name} not disabled");
     }

@@ -456,6 +456,32 @@ fn set_compact_and_shield() {
 }
 
 #[test]
+fn protected_content_is_off_by_default_and_saved_only_when_on() {
+    let mut state = State::default();
+    assert!(!state.protected_content);
+    // Off: the session file (and the contract example) has no such key.
+    let off = serde_json::to_value(&state).unwrap();
+    assert!(off.get("protectedContent").is_none());
+    assert_eq!(
+        state.apply(Command::SetProtectedContent { enabled: true }),
+        Ok(Effect::SendState)
+    );
+    assert!(state.protected_content);
+    let on = serde_json::to_string(&state).unwrap();
+    assert!(
+        serde_json::from_str::<State>(&on)
+            .unwrap()
+            .protected_content
+    );
+    // A session written before #89 loads with it off.
+    assert!(
+        !serde_json::from_value::<State>(off)
+            .unwrap()
+            .protected_content
+    );
+}
+
+#[test]
 fn split_view_set_change_and_clear() {
     let mut state = State::default();
     let a = new_tab(&mut state, "a.org");

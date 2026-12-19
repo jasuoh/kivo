@@ -1,6 +1,11 @@
 //! CEF start-up and shutdown for off-screen rendering: sub-processes through the same binary,
-//! a private profile, `crates/hardening` applied, and no JavaScript-to-native bridge (no render
-//! process handler, no V8 extension, no message router, no custom scheme).
+//! a private profile, `crates/hardening` applied, and no JavaScript-to-native bridge (no V8
+//! extension, no message router, no custom scheme, no message a page controls), with one
+//! narrow exception (#89, `eme.rs`): while protected content is not allowed, the render process
+//! handler wraps `requestMediaKeySystemAccess` in main frames so a Widevine request sends one
+//! argument-free process message. The browser reads only its name, only from the current main
+//! frame, once per page load, and takes the origin from CEF; every other renderer message is
+//! dropped unread.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -13,8 +18,8 @@ use browser_hardening::{PrefScope, PrefValue};
 use cef::{
     App, BrowserProcessHandler, CefString, CefStringUtf16, CommandLine, ImplApp, ImplBrowser,
     ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplListValue,
-    ImplPreferenceManager, ImplValue, LogSeverity, Settings, ValueType, WrapApp,
-    WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
+    ImplPreferenceManager, ImplValue, LogSeverity, RenderProcessHandler, Settings, ValueType,
+    WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
     wrap_browser_process_handler,
 };
 
@@ -23,6 +28,16 @@ use crate::profile;
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
 pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// The user allowed protected content (Widevine, #89): [`set_protected_content`].
+static PROTECTED_CONTENT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the profile allows protected content (Widevine, #89). Call before [`initialize`]:
+/// with it the component updater runs so it can download the Widevine CDM
+/// (`browser_hardening::switches_for`); changing it later takes effect at the next start.
+pub fn set_protected_content(allowed: bool) {
+    PROTECTED_CONTENT.store(allowed, Ordering::SeqCst);
+}
 
 pub(crate) static OPEN_BROWSERS: Mutex<Option<HashMap<i32, cef::Browser>>> = Mutex::new(None);
 
@@ -139,17 +154,41 @@ fn new_app() -> App {
 /// through `OpenDevTools`, `--remote-debugging-port` is never set). Removed from the command line.
 const REMOTE_DEBUGGING_SWITCHES: &[&str] = &["remote-debugging-port", "remote-debugging-pipe"];
 
-/// Removes [`REMOTE_DEBUGGING_SWITCHES`], then appends the hardening switches, merging `disable-features` with a value already given on
-/// the command line (Chromium keeps one value per switch).
+/// Switches that would load or install code the browser did not choose (Trust: the browser, not
+/// whoever starts it, decides which extensions load; #92), or change where extension code is
+/// downloaded from. Names as in Chromium 158's `libcef.so`. Removed from the command line.
+const CODE_LOADING_SWITCHES: &[&str] = &[
+    "load-extension",
+    "disable-extensions-except",
+    "load-apps",
+    "load-and-launch-app",
+    "install-isolated-web-app-from-file",
+    "install-isolated-web-app-from-url",
+    "apps-gallery-url",
+    "apps-gallery-update-url",
+    "apps-gallery-download-url",
+];
+
+/// Removes [`REMOTE_DEBUGGING_SWITCHES`] and [`CODE_LOADING_SWITCHES`], then appends the
+/// hardening switches, merging `disable-features` with a value already given on the command
+/// line (Chromium keeps one value per switch).
 fn apply_switches(command_line: &mut CommandLine) {
-    for name in REMOTE_DEBUGGING_SWITCHES {
+    let removed = REMOTE_DEBUGGING_SWITCHES
+        .iter()
+        .map(|n| (n, "DevTools open only through the chrome"))
+        .chain(
+            CODE_LOADING_SWITCHES
+                .iter()
+                .map(|n| (n, "the browser decides which extensions load")),
+        );
+    for (name, why) in removed {
         let name = CefString::from(*name);
         if command_line.has_switch(Some(&name)) == 1 {
-            eprintln!("webview: ignoring --{name}: DevTools open only through the chrome");
+            eprintln!("webview: ignoring --{name}: {why}");
             command_line.remove_switch(Some(&name));
         }
     }
-    for switch in browser_hardening::switches() {
+    for switch in browser_hardening::switches_for(PROTECTED_CONTENT.load(Ordering::SeqCst)) {
         let name = CefString::from(switch.name);
         match switch.value {
             Some(value) => {
@@ -339,6 +378,10 @@ wrap_app! {
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(WebviewBrowserProcessHandler::new())
         }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(crate::eme::EmeRenderProcessHandler::new())
+        }
     }
 }
 
@@ -349,6 +392,17 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             apply_prefs(cef::request_context_get_global_context());
         }
+
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            // Renderers install the Widevine request wrapper only while protected content is
+            // not allowed (`eme.rs`): once allowed there is nothing to ask, and no page can
+            // detect a wrapped method.
+            if let Some(command_line) = command_line
+                && PROTECTED_CONTENT.load(Ordering::SeqCst)
+            {
+                command_line.append_switch(Some(&CefString::from(crate::eme::ALLOWED_SWITCH)));
+            }
+        }
     }
 }
 
@@ -358,7 +412,7 @@ mod tests {
     use cef::ImplCommandLine;
 
     #[test]
-    fn remote_debugging_switches_are_removed_and_hardening_added() {
+    fn remote_debugging_and_extension_switches_are_removed_and_hardening_added() {
         // CEF checks the API version before any other call.
         let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
         let mut command_line = cef::command_line_create().expect("command line");
@@ -368,11 +422,21 @@ mod tests {
         };
         set(&mut command_line, "remote-debugging-port", "9222");
         set(&mut command_line, "remote-debugging-pipe", "");
+        // The switches #92 names, then the whole list.
+        let code_loading = ["load-extension", "disable-extensions-except", "load-apps"]
+            .iter()
+            .chain(CODE_LOADING_SWITCHES);
+        for name in code_loading.clone() {
+            set(&mut command_line, name, "/tmp/x");
+        }
         set(&mut command_line, "disable-features", "Foo");
         apply_switches(&mut command_line);
         let has = |name: &str| command_line.has_switch(Some(&CefString::from(name))) == 1;
         assert!(!has("remote-debugging-port"));
         assert!(!has("remote-debugging-pipe"));
+        for name in code_loading {
+            assert!(!has(name), "{name}");
+        }
         assert!(has("disable-component-update"));
         let features =
             CefString::from(&command_line.switch_value(Some(&CefString::from("disable-features"))))

@@ -33,6 +33,12 @@ fn main() -> ExitCode {
         eprintln!("no profile directory: set XDG_DATA_HOME or HOME");
         return ExitCode::FAILURE;
     };
+    // Read before CEF starts: protected content (#89) changes CEF's switches.
+    let (session, mut state) = Session::open(root.join("session.json"));
+    browser_webview::set_protected_content(state.protected_content);
+    if !state.protected_content {
+        remove_widevine_cdm(&root);
+    }
     if let Err(error) = browser_webview::initialize_with_profile(&root) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
@@ -43,7 +49,6 @@ fn main() -> ExitCode {
         &root.join("shield.dat"),
     ));
 
-    let (session, mut state) = Session::open(root.join("session.json"));
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
         if let Err(error) = state.apply(Command::NewTab { input: Some(input) }) {
@@ -70,6 +75,21 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Where Chromium's component updater installs the Widevine CDM (and its Linux hint file
+/// `latest-component-updated-widevine-cdm`): the CEF root cache path, Chromium's user data dir.
+const WIDEVINE_CDM_DIR: &str = "WidevineCdm";
+
+/// With protected content off, a CDM downloaded while it was on is deleted before CEF starts
+/// (#89): Chromium loads a hinted CDM at startup on Linux, whatever the switches say.
+fn remove_widevine_cdm(root: &std::path::Path) {
+    let dir = root.join(WIDEVINE_CDM_DIR);
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => eprintln!("app: protected content is off: removed {}", dir.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => eprintln!("app: cannot remove {}: {e}", dir.display()),
+    }
+}
+
 /// Arguments that open as tabs: not switches (`--...`) and valid UTF-8. Anything else is
 /// skipped, never a panic (`std::env::args` panics on a non-UTF-8 argument).
 fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
@@ -82,6 +102,22 @@ fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_widevine_cdm_is_removed_only_from_its_directory() {
+        let root = std::env::temp_dir().join(format!("app-widevine-{}", std::process::id()));
+        let cdm = root.join(WIDEVINE_CDM_DIR).join("4.10.2830.0");
+        std::fs::create_dir_all(&cdm).unwrap();
+        std::fs::write(cdm.join("libwidevinecdm.so"), b"").unwrap();
+        std::fs::write(root.join("session.json"), b"{}").unwrap();
+        remove_widevine_cdm(&root);
+        assert!(!root.join(WIDEVINE_CDM_DIR).exists());
+        assert!(root.join("session.json").exists());
+        // Nothing to remove: no error, nothing else touched.
+        remove_widevine_cdm(&root);
+        assert!(root.join("session.json").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn typed_args_skip_switches_and_non_utf8() {
