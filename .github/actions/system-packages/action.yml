@@ -1,0 +1,12 @@
+name: System packages
+description: Build dependencies of GPUI (crates/chrome) on Ubuntu, shared by app.yml and release.yml.
+runs:
+  using: composite
+  steps:
+    - name: System packages
+      # GPUI (crates/chrome): xkbcommon/xcb and fontconfig/freetype headers.
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libfontconfig-dev libfreetype-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
