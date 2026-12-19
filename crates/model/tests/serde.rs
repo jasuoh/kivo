@@ -24,6 +24,8 @@ fn contract_example() -> State {
             tabs: vec![tab("t2", "https://rust-lang.org/", "Rust", true)],
             active_tab_id: Some("t2".into()),
             split: None,
+            bookmarks: Vec::new(),
+            history: true,
         }],
         shield: ShieldState {
             enabled: true,

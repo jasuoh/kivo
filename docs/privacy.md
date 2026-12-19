@@ -218,6 +218,37 @@ CEF still loads them with the updater off was not checked.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
   page asks for spellchecking. Idle alone is not enough; the check script types.
 
+## Local data: what is stored where
+
+Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/browser-dev`,
+else `~/.local/share/browser-dev`, mode 0700). Nothing is synced or uploaded.
+
+| File | What | Written | Limits |
+|---|---|---|---|
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space) and each space's history switch | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
+| `shield.dat` | the compiled filter lists | at first start or after a list update | — |
+| CEF's own files | cookies, cache, local storage and other site data of Chromium | by CEF | — |
+
+History is recorded per space for committed main-frame `http(s)` navigations only (never
+`about:`, `data:`, error pages or other schemes). A space's history can be turned off in the
+command bar ("Turn history off for this space"): nothing more is recorded for it. "Clear
+history of the last hour", "… of the last day" and "Clear all history of this space" delete
+those visits from memory and the file. Deleting a space deletes its history.
+
+What clearing does not cover:
+
+- **Only our history file.** "Clear history" deletes visits from `history.jsonl`; it does not
+  touch Chromium's back/forward lists of open tabs, its cache, cookies or other site data.
+- **Visits of a space that no longer exists stay until the 90-day prune.** This happens when a
+  corrupt `session.json` is reset to the default state (the old file is kept as
+  `session.json.bak`, so its space ids may come back), or when writing the file failed while a
+  space was deleted. They are not shown (search is per space) and are not dropped at startup,
+  so a session restored from the backup finds its history again.
+- **Memory-only mode.** If `history.jsonl` cannot be read at startup (permissions, I/O), the
+  file is left unchanged and that run records in memory only: clearing then deletes the visits
+  from memory, not from the file.
+
 ## Requests attributed in #95
 
 The sandbox's agent proxy logs refused connections for the whole session, and other agents

@@ -3,11 +3,13 @@
 //! the webviews; webview events update the model; every change re-renders the chrome and saves
 //! the session (debounced). Contract: `docs/contracts/bridge.md`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use browser_chrome::{Chrome, DialogReply, ExitFullscreen, ProtectedContentReply, Theme};
-use browser_model::{Command, Effect, ProtectedContentPrompts, State};
+use browser_model::{Command, Effect, History, ProtectedContentPrompts, State};
 use browser_webview::{Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
@@ -17,8 +19,8 @@ use gpui::{
 use crate::session::Session;
 use crate::tabs::{
     Keep, apply_tab_event, close_page_opened_tab, dialog_request, discard_threshold,
-    discarded_tabs, fullscreen_on_screen, page_may_close, reopen_url, retain_open_tabs,
-    revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
+    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, reopen_url,
+    retain_open_tabs, revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -65,6 +67,8 @@ pub struct Browser {
     protected: ProtectedContentPrompts,
     shield_enabled: bool,
     session: Session,
+    /// The local history; the chrome's command bar searches it.
+    history: Rc<RefCell<History>>,
     save_generation: u64,
     _subscriptions: [Subscription; 5],
 }
@@ -75,10 +79,16 @@ impl Browser {
     pub fn new(
         state: State,
         session: Session,
+        history: History,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let chrome = cx.new(|cx| Chrome::new(state.clone(), Theme::default(), window, cx));
+        let history = Rc::new(RefCell::new(history));
+        let chrome = cx.new(|cx| {
+            let mut chrome = Chrome::new(state.clone(), Theme::default(), window, cx);
+            chrome.set_history(history.clone());
+            chrome
+        });
         let commands =
             cx.subscribe_in(&chrome, window, |this, _, command: &Command, window, cx| {
                 this.on_command(command.clone(), window, cx)
@@ -145,6 +155,7 @@ impl Browser {
             dialogs: HashMap::new(),
             protected: ProtectedContentPrompts::default(),
             session,
+            history,
             save_generation: 0,
             _subscriptions: [commands, exit_fullscreen, replies, protected, quit],
         };
@@ -214,6 +225,22 @@ impl Browser {
     /// Applies a chrome command and executes its effect.
     pub fn on_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         let user_command = command.clone();
+        // A bookmark names a committed page only: not a typed target still loading, whose tab
+        // still has the old page's title.
+        if command == Command::ToggleBookmark
+            && let Some(tab_id) = self.active_tab_id()
+            && navigation_pending(
+                &self.state,
+                &self.committed,
+                self.pages.contains_key(&tab_id),
+                &tab_id,
+            )
+        {
+            self.chrome.update(cx, |chrome, cx| {
+                chrome.show_error("Wait until the page has loaded to bookmark it.", cx)
+            });
+            return;
+        }
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -222,6 +249,13 @@ impl Browser {
                 return;
             }
         };
+        // Clearing history and deleting a space delete visits.
+        crate::history::on_effect(
+            &mut self.history.borrow_mut(),
+            &user_command,
+            &effect,
+            crate::history::now(),
+        );
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
@@ -251,6 +285,7 @@ impl Browser {
                 }
                 self.focus_tab(&tab_id, window, cx);
             }
+            Effect::ClearHistory { .. } => {}
             Effect::Closed { tab_ids } => {
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
@@ -434,6 +469,13 @@ impl Browser {
                 if let (Event::AddressChanged(_), Some(tab)) = (event, self.state.tab_mut(tab_id)) {
                     self.committed.insert(tab_id.to_owned(), tab.url.clone());
                 }
+                crate::history::on_page_event(
+                    &mut self.history.borrow_mut(),
+                    &self.state,
+                    tab_id,
+                    event,
+                    crate::history::now(),
+                );
             }
         }
         self.sync(window, cx);
@@ -548,6 +590,15 @@ impl Browser {
             }
         });
         self.schedule_save(cx);
+    }
+
+    /// The active space's active tab.
+    fn active_tab_id(&self) -> Option<String> {
+        self.state
+            .spaces
+            .iter()
+            .find(|s| s.id == self.state.active_space_id)
+            .and_then(|s| s.active_tab_id.clone())
     }
 
     fn state_active(&self, tab_id: &str) -> bool {
