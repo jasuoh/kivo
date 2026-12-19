@@ -520,7 +520,9 @@ impl Page {
     }
 
     pub(crate) fn ime_commit(&self, text: &str) {
-        self.0.typed.store(true, Ordering::SeqCst);
+        if !text.is_empty() {
+            self.0.typed.store(true, Ordering::SeqCst);
+        }
         if let Some(host) = self.host() {
             host.ime_commit_text(Some(&CefString::from(text)), None, 0);
         }

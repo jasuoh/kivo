@@ -269,6 +269,37 @@ pub fn reopen_url(
     Some(committed.get(tab_id).unwrap_or(&tab.url).clone())
 }
 
+/// Applies a page event like [`apply_tab_event`] and, for an accepted `AddressChanged`, records
+/// the tab's URL as committed (`committed`). Returns whether the state changed.
+pub fn record_page_event(
+    state: &mut State,
+    committed: &mut HashMap<String, String>,
+    tab_id: &str,
+    event: &Event,
+) -> bool {
+    if !apply_tab_event(state, tab_id, event) {
+        return false;
+    }
+    if let (Event::AddressChanged(_), Some(tab)) = (event, state.tab_mut(tab_id)) {
+        committed.insert(tab_id.to_owned(), tab.url.clone());
+    }
+    true
+}
+
+/// The state as the session saves it: each tab at its last committed URL (see [`reopen_url`]),
+/// not at a typed target that never committed (a download, a 204, "Stay" on "Leave site?").
+pub fn session_state(state: &State, committed: &HashMap<String, String>) -> State {
+    let mut saved = state.clone();
+    for space in &mut saved.spaces {
+        for tab in space.pinned.iter_mut().chain(&mut space.tabs) {
+            if let Some(url) = committed.get(&tab.id) {
+                tab.url.clone_from(url);
+            }
+        }
+    }
+    saved
+}
+
 /// Whether the tab shows a URL its page has not committed: a typed navigation that is still
 /// loading (or never commits), or a page opened in this run (`has_page`) that has committed
 /// nothing yet. A restored tab without a page shows its saved, committed URL. A bookmark is
@@ -952,5 +983,102 @@ mod tests {
         assert!(navigation_pending(&state, &committed, true, tab));
         assert!(navigation_pending(&state, &committed, false, tab));
         assert!(!navigation_pending(&state, &committed, true, "gone"));
+    }
+
+    #[test]
+    fn an_opener_in_another_space_falls_back_to_the_neighbour() {
+        let (mut state, ids) = with_tabs(&["a.example", "c.example"]);
+        let (a, c) = (ids[0].clone(), ids[1].clone());
+        let p = state.open_page_tab(&a, "https://p.example/", true).unwrap();
+        state
+            .apply(Command::NewSpace {
+                name: "Other".into(),
+                color: state.spaces[0].color.clone(),
+                icon: state.spaces[0].icon,
+            })
+            .unwrap();
+        let other = state.spaces[1].id.clone();
+        state
+            .apply(Command::MoveTab {
+                tab_id: a.clone(),
+                to_space_id: other,
+                index: 0,
+                pinned: false,
+            })
+            .unwrap();
+        state
+            .apply(Command::ActivateTab { tab_id: p.clone() })
+            .unwrap();
+        close_page_opened_tab(&mut state, &p, Some(&a)).unwrap();
+        assert_eq!(
+            visible_tabs(&state),
+            [c],
+            "not the opener in the other space"
+        );
+    }
+
+    #[test]
+    fn the_committed_url_changes_only_on_an_accepted_address() {
+        let (mut state, ids) = with_tabs(&["https://a.example/"]);
+        let tab = &ids[0];
+        let mut committed = HashMap::new();
+        let address = |url: &str| Event::AddressChanged(url.into());
+        assert!(record_page_event(
+            &mut state,
+            &mut committed,
+            tab,
+            &address("https://b.example/")
+        ));
+        assert_eq!(committed[tab], "https://b.example/");
+        // Not loadable (error page): refused, nothing recorded.
+        assert!(!record_page_event(
+            &mut state,
+            &mut committed,
+            tab,
+            &address("chrome-error://chromewebdata/")
+        ));
+        assert_eq!(committed[tab], "https://b.example/");
+        // Other events never touch it.
+        assert!(record_page_event(
+            &mut state,
+            &mut committed,
+            tab,
+            &Event::TitleChanged("t".into())
+        ));
+        assert_eq!(committed[tab], "https://b.example/");
+        // A typed navigation changes `tab.url` only.
+        state
+            .apply(Command::Navigate {
+                input: "https://c.example/".into(),
+            })
+            .unwrap();
+        assert_eq!(committed[tab], "https://b.example/");
+    }
+
+    #[test]
+    fn the_session_saves_committed_urls_not_typed_targets() {
+        let (mut state, ids) = with_tabs(&["https://a.example/", "https://b.example/"]);
+        let mut committed = HashMap::new();
+        committed.insert(ids[0].clone(), "https://a.example/done".to_owned());
+        state
+            .apply(Command::ActivateTab {
+                tab_id: ids[0].clone(),
+            })
+            .unwrap();
+        state
+            .apply(Command::Navigate {
+                input: "https://typed.example/".into(),
+            })
+            .unwrap();
+        let saved = session_state(&state, &committed);
+        assert_eq!(saved.spaces[0].tabs[0].url, "https://a.example/done");
+        assert_eq!(
+            saved.spaces[0].tabs[1].url, "https://b.example/",
+            "no commit yet"
+        );
+        assert_eq!(
+            state.spaces[0].tabs[0].url, "https://typed.example/",
+            "state untouched"
+        );
     }
 }

@@ -21,9 +21,10 @@ use gpui::{
 
 use crate::session::Session;
 use crate::tabs::{
-    Keep, apply_tab_event, close_page_opened_tab, dialog_request, discard_threshold,
-    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, reopen_url,
-    retain_open_tabs, revived_tab, should_discard, tabs_to_open, track_hidden, visible_tabs,
+    Keep, close_page_opened_tab, dialog_request, discard_threshold, discarded_tabs,
+    fullscreen_on_screen, navigation_pending, page_may_close, record_page_event, reopen_url,
+    retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open, track_hidden,
+    visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -528,6 +529,10 @@ impl Browser {
                     self.pages.remove(tab_id);
                     self.forget(tab_id, cx);
                     self.dead.insert(tab_id.to_owned());
+                    // The load died with the browser: no spinner until the tab is revived.
+                    if let Some(tab) = self.state.tab_mut(tab_id) {
+                        tab.loading = false;
+                    }
                     self.sync(window, cx);
                     return;
                 }
@@ -556,11 +561,8 @@ impl Browser {
                 if let Event::AddressChanged(url) = event {
                     self.protected.navigated(tab_id, url);
                 }
-                if !apply_tab_event(&mut self.state, tab_id, event) {
+                if !record_page_event(&mut self.state, &mut self.committed, tab_id, event) {
                     return;
-                }
-                if let (Event::AddressChanged(_), Some(tab)) = (event, self.state.tab_mut(tab_id)) {
-                    self.committed.insert(tab_id.to_owned(), tab.url.clone());
                 }
                 crate::history::on_page_event(
                     &mut self.history.borrow_mut(),
@@ -705,7 +707,10 @@ impl Browser {
 
     /// Writes the session once no change came for [`SAVE_DELAY`].
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if !self.session.changed(&self.state) {
+        if !self
+            .session
+            .changed(&session_state(&self.state, &self.committed))
+        {
             return;
         }
         self.save_generation += 1;
@@ -724,7 +729,8 @@ impl Browser {
 
     /// Writes the session now if it changed (on quit and when the window closes).
     fn save_now(&mut self) {
-        self.session.save(&self.state);
+        self.session
+            .save(&session_state(&self.state, &self.committed));
     }
 }
 
