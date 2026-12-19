@@ -1,0 +1,213 @@
+diff --git chrome/browser/extensions/api/extension_action/extension_action_api.cc chrome/browser/extensions/api/extension_action/extension_action_api.cc
+index 6a06fde..967557f 100644
+--- chrome/browser/extensions/api/extension_action/extension_action_api.cc
++++ chrome/browser/extensions/api/extension_action/extension_action_api.cc
+@@ -55,6 +55,11 @@
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
++#include "cef/libcef/features/features.h"
++
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/extension_tabs.h"
++#endif
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+ using content::WebContents;
+@@ -538,6 +543,17 @@ ExtensionFunction::ResponseAction ActionOpenPopupFunction::Run() {
+ 
+   BrowserWindowInterface* browser = nullptr;
+   Profile* profile = Profile::FromBrowserContext(browser_context());
++#if BUILDFLAG(ENABLE_CEF)
++  // The app's chrome draws the popup in an off-screen browser it creates.
++  if (cef::extension_tabs::IsEnabled(profile)) {
++    std::string error;
++    if (!cef::extension_tabs::OpenPopup(profile, *extension(), window_id,
++                                        &error)) {
++      return RespondNow(Error(std::move(error)));
++    }
++    return RespondNow(NoArguments());
++  }
++#endif
+   if (window_id == extension_misc::kCurrentWindowId) {
+     browser =
+         FindActiveBrowserWindow(*profile, include_incognito_information());
+diff --git chrome/browser/extensions/api/tabs/tabs_api.cc chrome/browser/extensions/api/tabs/tabs_api.cc
+index fa19033..f2b131d 100644
+--- chrome/browser/extensions/api/tabs/tabs_api.cc
++++ chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -99,6 +99,12 @@
+ #include "chrome/browser/safe_browsing/extension_telemetry/tabs_api_signal.h"
+ #endif
+ 
++#include "cef/libcef/features/features.h"
++
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/extension_tabs.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace extensions {
+@@ -654,9 +660,30 @@ base::ListValue TabsQueryFunction::BuildTabList(
+                         .ToValue());
+     }
+   }
++#if BUILDFLAG(ENABLE_CEF)
++  // Off-screen (Alloy style) browsers are tabs of the one window the app
++  // registered with cef::extension_tabs. They are not Browser objects.
++  cef::extension_tabs::AppendTabs(
++      Profile::FromBrowserContext(browser_context()),
++      include_incognito_information(), extension(), source_context_type(),
++      query_info_, url_patterns, window_id, tab_index, result);
++#endif
+   return result;
+ }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++void TabsCreateFunction::OnCefTabCreated(
++    base::expected<base::DictValue, std::string> result) {
++  if (!result.has_value()) {
++    Respond(Error(std::move(result.error())));
++    return;
++  }
++  // Same as Chrome: no tab object unless the extension may see the tab.
++  Respond(has_callback() ? WithArguments(std::move(result.value()))
++                         : NoArguments());
++}
++#endif
++
+ bool TabsQueryFunction::MatchesWindow(
+     BrowserWindowInterface* candidate_browser,
+     BrowserWindowInterface* current_browser,
+@@ -924,6 +951,20 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
+     browser = controller->GetBrowserWindowInterface();
+   }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // The app's window has no Browser object: the app creates the tab.
++  if (!browser && cef::extension_tabs::IsEnabled(
++                      Profile::FromBrowserContext(browser_context()))) {
++    cef::extension_tabs::CreateTab(
++        Profile::FromBrowserContext(browser_context()), extension(),
++        source_context_type(), cef::extension_tabs::Reply::kTab,
++        validated_url_, active_.value_or(true),
++        /*as_popup=*/false,
++        base::BindOnce(&TabsCreateFunction::OnCefTabCreated, this));
++    return RespondLater();
++  }
++#endif
++
+   // We didn't find a browser. Bail.
+   // TODO(https://crbug.com/468223125): This isn't consistent, since sometimes
+   // we *will* create a new browser below.
+diff --git chrome/browser/extensions/api/tabs/tabs_api.h chrome/browser/extensions/api/tabs/tabs_api.h
+index 85f383e..7012df8 100644
+--- chrome/browser/extensions/api/tabs/tabs_api.h
++++ chrome/browser/extensions/api/tabs/tabs_api.h
+@@ -49,6 +49,8 @@ namespace user_prefs {
+ class PrefRegistrySyncable;
+ }
+ 
++#include "cef/libcef/features/features.h"
++
+ namespace extensions {
+ 
+ // Converts a ZoomMode to its ZoomSettings representation.
+@@ -112,6 +114,10 @@ class TabsCreateFunction : public ExtensionFunction {
+   ~TabsCreateFunction() override;
+ 
+   ResponseAction Run() override;
++#if BUILDFLAG(ENABLE_CEF)
++  // Responds once the app created the tab (cef::extension_tabs::CreateTab).
++  void OnCefTabCreated(base::expected<base::DictValue, std::string> result);
++#endif
+   DECLARE_EXTENSION_FUNCTION("tabs.create", TABS_CREATE)
+ 
+   // Called after a new browser window has been created.
+diff --git chrome/browser/extensions/api/tabs/windows_api.cc chrome/browser/extensions/api/tabs/windows_api.cc
+index 1d7e8f5..7b4d341 100644
+--- chrome/browser/extensions/api/tabs/windows_api.cc
++++ chrome/browser/extensions/api/tabs/windows_api.cc
+@@ -67,6 +67,12 @@
+ #include "chromeos/ash/components/browser_delegate/browser_delegate.h"
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++#include "cef/libcef/features/features.h"
++
++#if BUILDFLAG(ENABLE_CEF)
++#include "cef/libcef/browser/chrome/extensions/extension_tabs.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace extensions {
+@@ -503,6 +509,18 @@ ExtensionFunction::ResponseAction WindowsGetAllFunction::Run() {
+ WindowsCreateFunction::WindowsCreateFunction() = default;
+ WindowsCreateFunction::~WindowsCreateFunction() = default;
+ 
++#if BUILDFLAG(ENABLE_CEF)
++void WindowsCreateFunction::OnCefTabCreated(
++    base::expected<base::DictValue, std::string> result) {
++  if (!result.has_value()) {
++    Respond(Error(std::move(result.error())));
++    return;
++  }
++  // The result is the app's window value with the new tab in "tabs".
++  Respond(WithArguments(std::move(result.value())));
++}
++#endif
++
+ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
+   std::optional<windows::Create::Params> params =
+       windows::Create::Params::Create(args());
+@@ -536,6 +554,25 @@ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
+ 
+   std::string error;
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Never open a Chrome-style window (decision 0004). The app opens the first
++  // URL as a tab or as a popup it draws itself; without a URL it refuses.
++  if (cef::extension_tabs::IsEnabled(
++          Profile::FromBrowserContext(browser_context()))) {
++    if (urls_.empty()) {
++      return RespondNow(Error(cef::extension_tabs::kNoNewWindowsError));
++    }
++    const bool as_popup =
++        create_data_ && create_data_->type == windows::CreateType::kPopup;
++    cef::extension_tabs::CreateTab(
++        Profile::FromBrowserContext(browser_context()), extension(),
++        source_context_type(), cef::extension_tabs::Reply::kWindow, urls_[0],
++        !create_data_ || create_data_->focused.value_or(true), as_popup,
++        base::BindOnce(&WindowsCreateFunction::OnCefTabCreated, this));
++    return RespondLater();
++  }
++#endif
++
+ #if !BUILDFLAG(IS_ANDROID)
+   isolated_web_app_url_info_ =
+       GetIsolatedWebAppInfo(create_data_, urls_, &error);
+diff --git chrome/browser/extensions/api/tabs/windows_api.h chrome/browser/extensions/api/tabs/windows_api.h
+index 01b97ee..d63a7fc 100644
+--- chrome/browser/extensions/api/tabs/windows_api.h
++++ chrome/browser/extensions/api/tabs/windows_api.h
+@@ -29,6 +29,8 @@ namespace gfx {
+ class Rect;
+ }
+ 
++#include "cef/libcef/features/features.h"
++
+ namespace extensions {
+ 
+ class WindowController;
+@@ -57,6 +59,10 @@ class WindowsCreateFunction : public ExtensionFunction {
+  public:
+   WindowsCreateFunction();
+   ResponseAction Run() override;
++#if BUILDFLAG(ENABLE_CEF)
++  // Responds once the app created the tab (cef::extension_tabs::CreateTab).
++  void OnCefTabCreated(base::expected<base::DictValue, std::string> result);
++#endif
+   DECLARE_EXTENSION_FUNCTION("windows.create", WINDOWS_CREATE)
+ 
+  private:
