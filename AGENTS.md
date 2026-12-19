@@ -36,7 +36,7 @@ column, use that one; the other column is for working on one part only.
 No root or host tools (only `make` + Docker/Podman)? `make help` runs the Rust commands in a container: [`docs/docker.md`](docs/docker.md).
 Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build downloads the
 Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
-On Linux, GPUI needs the system packages listed in the `rust` job of `.github/workflows/app.yml`
+On Linux, GPUI needs the system packages listed in `.github/actions/system-packages/action.yml`
 (the `Dockerfile` has them).
 Running as root (containers) needs `-- --no-sandbox` after `cargo run -p browser-app`
 (containers only; never on a desktop or in release builds).
