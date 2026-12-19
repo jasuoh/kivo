@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 170" width="960" height="170" role="img" aria-label="The idle check: a fresh profile, typing into a local page, two minutes idle, then the network log must name only loopback hosts.">
+<rect width="960" height="170" fill="#0e0f11"/>
+<rect x="20" y="35" width="200" height="100" rx="12" fill="#17181b"/>
+<text x="40" y="80" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="600" fill="#ededf0">Fresh profile</text>
+<text x="40" y="108" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#8b8d94">empty, temporary</text>
+<path d="M235.0 77L246.0 85L235.0 93Z" fill="#8b8d94"/>
+<rect x="260" y="35" width="200" height="100" rx="12" fill="#1d1e22"/>
+<text x="280" y="80" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="600" fill="#ededf0">Typing</text>
+<text x="280" y="108" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#8b8d94">into a local page</text>
+<path d="M475.0 77L486.0 85L475.0 93Z" fill="#8b8d94"/>
+<rect x="500" y="35" width="200" height="100" rx="12" fill="#2b3038"/>
+<text x="520" y="80" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="600" fill="#ededf0">Two minutes idle</text>
+<text x="520" y="108" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#b4b5bb">nobody touches it</text>
+<path d="M715.0 77L726.0 85L715.0 93Z" fill="#8b8d94"/>
+<rect x="740" y="35" width="200" height="100" rx="12" fill="#4f9d8a"/>
+<text x="760" y="80" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="600" fill="#0e0f11">Network log</text>
+<text x="760" y="108" font-family="Inter,'Segoe UI',Helvetica,Arial,sans-serif" font-size="15" fill="#0e0f11">loopback hosts only</text>
+</svg>
