@@ -31,7 +31,7 @@ budgets hold today's numbers. Tabs hidden for longer than `BROWSER_DISCARD_AFTER
 ## The package
 
 `scripts/package.sh` turns a release build into `target/package/browser/` and
-`target/package/browser-linux-x86_64.tar.xz`, and fails when either is over its budget
+`target/package/kivo-linux-x86_64.tar.xz`, and fails when either is over its budget
 (`MAX_UNPACKED_MB`, `MAX_COMPRESSED_MB`) or when it finds no filter lists:
 
 ```bash

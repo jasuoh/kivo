@@ -68,7 +68,7 @@ fn main() -> ExitCode {
         };
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.open_window(options, move |window, cx| {
-            window.set_window_title("Browser");
+            window.set_window_title("Kivo");
             cx.new(|cx| Browser::new(state, session, history, window, cx))
         })
         .detach();

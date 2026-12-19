@@ -2,12 +2,13 @@
 
 <img src="docs/assets/readme/spaces.svg" width="100%" alt="">
 
-# Browser
+# Kivo
 
-**Chromium underneath. Nothing phoning home.**
+**Real Chromium. Full DevTools. Zero background noise.**
 
-A desktop browser with the full Chromium DevTools, blocking built in and a calm interface
-written from scratch in Rust. No AI, no crypto, no telemetry.
+A desktop browser for web developers who care about privacy: the complete Chrome DevTools,
+blocking built in and a calm interface written from scratch in Rust. No AI, no crypto, no account,
+no telemetry.
 
 [Run it](#run-it) · [Quiet by default](#quiet-by-default) · [How it is built](#how-it-is-built) · [Work on it](#work-on-it)
 
@@ -18,8 +19,8 @@ written from scratch in Rust. No AI, no crypto, no telemetry.
        alt="The browser in split view: the sidebar with the Personal space and two tabs on the left, two web pages side by side.">
 </p>
 
-> **Status:** early, Linux only. Tabs, spaces, split view, blocking, DevTools, sessions and tab
-> discarding work today. Screenshots show the current build with local test pages. Working title.
+> **Status:** early, Linux only. Tabs, spaces, split view, blocking, DevTools, sessions, tab
+> discarding, history, bookmarks and downloads work today. Screenshots show the current build with local test pages.
 
 ## Quiet by default
 
@@ -72,9 +73,9 @@ about 30 % memory in a run without filter lists. Numbers and method: [`docs/size
 
 ## Next
 
-- **History and bookmarks** per space, stored only on your machine ([#99](https://github.com/jasuoh/browser/issues/99), in review).
+- **Isolated spaces and a production guard** for client work ([#10](https://github.com/jasuoh/browser/issues/10), [#13](https://github.com/jasuoh/browser/issues/13)).
 - **Extensions in a developer mode, then password managers** ([decision 0004](docs/decisions/0004-extensions.md), spike [#97](https://github.com/jasuoh/browser/issues/97)).
-- **Downloads, import, reader mode** ([#100](https://github.com/jasuoh/browser/issues/100)–[#102](https://github.com/jasuoh/browser/issues/102)), then macOS.
+- **A Linux release, import, reader mode** ([#17](https://github.com/jasuoh/browser/issues/17), [#101](https://github.com/jasuoh/browser/issues/101), [#102](https://github.com/jasuoh/browser/issues/102)), then macOS.
 
 ## Run it
 

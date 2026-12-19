@@ -202,7 +202,7 @@ Releases are built by CI from a tag and stay drafts until a person publishes the
    `git fetch origin && git tag -a v0.1.0 origin/main -m "v0.1.0" && git push origin v0.1.0`.
 2. The `release` workflow builds the Linux package, fetches the current filter lists, writes
    `SHA256SUMS` and creates a **draft** release named after the tag. Watch it under Actions.
-3. Check the draft: download `browser-linux-x86_64.tar.xz` and `SHA256SUMS`, run
+3. Check the draft: download `kivo-linux-x86_64.tar.xz` and `SHA256SUMS`, run
    `sha256sum -c SHA256SUMS`, unpack it and start `browser/browser-app` on a desktop.
    Edit the generated notes.
 4. Publish the draft in the GitHub release page. A broken draft is deleted, never published;
