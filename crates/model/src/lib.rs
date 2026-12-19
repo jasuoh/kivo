@@ -2,6 +2,7 @@
 //! response to bridge commands (`docs/contracts/bridge.md`) and persists as the session.
 
 mod apply;
+pub mod downloads;
 mod history;
 mod input;
 mod protected;
