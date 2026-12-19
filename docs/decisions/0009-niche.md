@@ -14,8 +14,8 @@ Chrome DevTools, a calm native UI and no AI, crypto, account or telemetry. Arc s
 ## Decision
 
 Primary niche: **web developers who care about privacy, Linux first**, positioned as "Real Chromium.
-Full DevTools. Zero background noise." Former Arc users follow once macOS ships (#18). Focus: #10,
-#13, #97/#94, #81, #17 (release pipeline). Not built: AI of any kind, accounts or sync, an
+Full DevTools. Zero background noise." Former Arc users follow once macOS ships (#18). Focus:
+issues #10, #13, #97/#94, #81, #17 (release pipeline). Not built: AI of any kind, accounts or sync, an
 anti-fingerprinting arms race.
 
 ## Consequences
