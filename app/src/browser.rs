@@ -223,6 +223,7 @@ impl Browser {
         match event {
             DownloadEvent::Started(download) => self.downloads.start(download),
             DownloadEvent::Updated { id, state } => self.downloads.update(id, state),
+            DownloadEvent::Moved { id, path } => self.downloads.moved(id, path),
             DownloadEvent::Blocked { origin } => {
                 let notice = format!("Blocked a download from {origin}");
                 self.chrome

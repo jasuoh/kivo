@@ -103,6 +103,19 @@ pub fn unique_file_name(name: &str, exists: impl Fn(&str) -> bool) -> Option<Str
         .find(|candidate| !exists(candidate))
 }
 
+/// Where a running download is written: `<final name>.part` in the same folder. It is renamed
+/// to the final name only once complete, and deleted on cancel or failure.
+pub fn part_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    path.with_file_name(name)
+}
+
+/// [`unique_file_name`] where a name also counts as taken while its `.part` file exists.
+pub fn unique_download_name(name: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    unique_file_name(name, |n| exists(n) || exists(&format!("{n}.part")))
+}
+
 /// Whether opening a file of this name could run code (by extension, case-insensitive).
 pub fn is_dangerous(name: &str) -> bool {
     let (_, ext) = split_ext(name);
@@ -226,6 +239,16 @@ impl Downloads {
             && !d.state.is_finished()
         {
             d.state = state;
+        }
+    }
+
+    /// The finished file got another name than planned (the planned one was taken meanwhile).
+    pub fn moved(&mut self, id: u32, path: PathBuf) {
+        if let Some(d) = self.items.iter_mut().find(|d| d.id == id) {
+            if let Some(name) = path.file_name() {
+                d.file_name = name.to_string_lossy().into_owned();
+            }
+            d.path = path;
         }
     }
 

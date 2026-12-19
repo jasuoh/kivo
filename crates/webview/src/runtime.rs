@@ -147,6 +147,8 @@ pub fn initialize_with_profile(root: &Path) -> Result<(), InitError> {
 /// shuts CEF down. Call on the thread that called [`initialize`], after the UI loop ended.
 pub fn shutdown() {
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    // No download may outlive the browser as a partial file.
+    crate::download::cancel_all_downloads();
     let open: Vec<cef::Browser> = OPEN_BROWSERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())

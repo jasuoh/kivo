@@ -212,3 +212,43 @@ fn status_text_shows_progress_and_end_state() {
     assert_eq!(s(DownloadState::Failed), "Failed");
     assert_eq!(s(DownloadState::Cancelled), "Cancelled");
 }
+
+#[test]
+fn running_downloads_write_to_a_part_file_next_to_the_final_name() {
+    use browser_model::downloads::part_path;
+    assert_eq!(
+        part_path(Path::new("/d/report (1).pdf")),
+        PathBuf::from("/d/report (1).pdf.part")
+    );
+}
+
+#[test]
+fn a_name_is_taken_when_its_part_file_exists() {
+    use browser_model::downloads::unique_download_name;
+    let taken = ["a.pdf.part", "b.pdf", "b (1).pdf.part"];
+    let exists = |n: &str| taken.contains(&n);
+    assert_eq!(
+        unique_download_name("a.pdf", exists).as_deref(),
+        Some("a (1).pdf")
+    );
+    assert_eq!(
+        unique_download_name("b.pdf", exists).as_deref(),
+        Some("b (2).pdf")
+    );
+    assert_eq!(
+        unique_download_name("c.pdf", exists).as_deref(),
+        Some("c.pdf")
+    );
+}
+
+#[test]
+fn a_moved_download_keeps_its_new_path_and_name() {
+    let mut list = Downloads::default();
+    list.start(Download::new(1, "a.pdf", "o", PathBuf::from("/d/a.pdf")));
+    list.moved(1, PathBuf::from("/d/a (1).pdf"));
+    let d = list.get(1).unwrap();
+    assert_eq!(
+        (d.file_name.as_str(), d.path.as_path()),
+        ("a (1).pdf", Path::new("/d/a (1).pdf"))
+    );
+}

@@ -2,13 +2,13 @@
 //! name in the folder the app chose, never opened. Off until [`enable_downloads`] is called.
 //! Events go to one app-wide channel, not to a page's, so a download outlives its tab's view.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 use browser_model::downloads::{
-    Download, DownloadState, GestureGate, safe_file_name, unique_file_name,
+    Download, DownloadState, GestureGate, part_path, safe_file_name, unique_download_name,
 };
 use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -27,6 +27,11 @@ pub enum DownloadEvent {
     Blocked {
         origin: String,
     },
+    /// The finished file got another name than announced: the planned one was taken meanwhile.
+    Moved {
+        id: u32,
+        path: PathBuf,
+    },
 }
 
 struct Enabled {
@@ -38,8 +43,9 @@ static ENABLED: OnceLock<Enabled> = OnceLock::new();
 /// Cancel handles of running downloads, by id.
 static RUNNING: LazyLock<Mutex<HashMap<u32, DownloadItemCallback>>> =
     LazyLock::new(Default::default);
-/// Paths handed to running downloads: not free for another one even before the file exists.
-static RESERVED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+/// Final paths of running downloads, by id: not free for another one before the file exists.
+/// The data goes to `<path>.part` ([`part_path`]) until the download completes.
+static TARGETS: LazyLock<Mutex<HashMap<u32, PathBuf>>> = LazyLock::new(Default::default);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -85,16 +91,53 @@ fn page_origin(browser: Option<&mut Browser>) -> String {
     browser_model::origin(&url)
 }
 
-/// Reserves a free path for `suggested` in `dir`.
-fn reserve_path(dir: &Path, suggested: &str) -> Option<PathBuf> {
-    let mut reserved = lock(&RESERVED);
-    let name = unique_file_name(&safe_file_name(suggested), |n| {
+/// A free final path for `name` in `dir`: no file, no `.part` file, not planned by another
+/// running download.
+fn free_path(dir: &Path, name: &str, targets: &HashMap<u32, PathBuf>) -> Option<PathBuf> {
+    let name = unique_download_name(name, |n| {
         let p = dir.join(n);
-        reserved.contains(&p) || p.symlink_metadata().is_ok()
+        targets.values().any(|t| *t == p) || p.symlink_metadata().is_ok()
     })?;
-    let path = dir.join(name);
-    reserved.insert(path.clone());
-    Some(path)
+    Some(dir.join(name))
+}
+
+/// Moves a complete `.part` file to `target`, never over an existing file: if `target` was
+/// taken meanwhile, to the next free name. Returns where it went.
+fn finish_file(target: &Path) -> Option<PathBuf> {
+    let part = part_path(target);
+    let dir = target.parent()?;
+    let mut dest = target.to_path_buf();
+    for _ in 0..3 {
+        // A hard link fails instead of replacing an existing file (rename would overwrite).
+        match std::fs::hard_link(&part, &dest) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&part);
+                strip_exec(&dest);
+                return Some(dest);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let name = dest.file_name()?.to_string_lossy().into_owned();
+                dest = free_path(dir, &name, &lock(&TARGETS))?;
+            }
+            Err(e) => {
+                eprintln!("webview: could not finish download {}: {e}", dest.display());
+                break;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&part);
+    None
+}
+
+/// Cancels every running download and deletes its `.part` file; call before CEF shuts down.
+pub(crate) fn cancel_all_downloads() {
+    let running: Vec<DownloadItemCallback> = lock(&RUNNING).drain().map(|(_, c)| c).collect();
+    for callback in running {
+        callback.cancel();
+    }
+    for (_, target) in lock(&TARGETS).drain() {
+        let _ = std::fs::remove_file(part_path(&target));
+    }
 }
 
 /// Clears execute bits on a finished file (Chromium does not set them; a belt for the braces).
@@ -165,8 +208,14 @@ wrap_download_handler! {
                 eprintln!("webview: no download folder {}: {e}", enabled.dir.display());
                 return 0;
             }
-            let Some(path) = reserve_path(&enabled.dir, &suggested) else {
-                return 0;
+            let path = {
+                let mut targets = lock(&TARGETS);
+                let Some(path) = free_path(&enabled.dir, &safe_file_name(&suggested), &targets)
+                else {
+                    return 0;
+                };
+                targets.insert(item.id(), path.clone());
+                path
             };
             // The file's own origin; the page's for opaque ones (`data:`).
             let url = CefString::from(&item.url()).to_string();
@@ -181,7 +230,8 @@ wrap_download_handler! {
                 &origin,
                 path.clone(),
             )));
-            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
+            let part = part_path(&path);
+            callback.cont(Some(&CefString::from(part.to_string_lossy().as_ref())), 0);
             1
         }
 
@@ -193,14 +243,23 @@ wrap_download_handler! {
         ) {
             let Some(item) = download_item else { return };
             let id = item.id();
-            let state = state_of(item);
+            let mut state = state_of(item);
             if state.is_finished() {
                 lock(&RUNNING).remove(&id);
-                let path = PathBuf::from(CefString::from(&item.full_path()).to_string());
-                if state == DownloadState::Complete {
-                    strip_exec(&path);
+                // Only a complete file gets its final name; anything else loses its `.part`.
+                if let Some(target) = lock(&TARGETS).remove(&id) {
+                    if state == DownloadState::Complete {
+                        match finish_file(&target) {
+                            Some(path) if path != target => {
+                                send(DownloadEvent::Moved { id, path })
+                            }
+                            Some(_) => {}
+                            None => state = DownloadState::Failed,
+                        }
+                    } else {
+                        let _ = std::fs::remove_file(part_path(&target));
+                    }
                 }
-                lock(&RESERVED).remove(&path);
             } else if let Some(callback) = callback {
                 lock(&RUNNING).insert(id, callback.clone());
             }
