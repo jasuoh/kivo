@@ -13,11 +13,13 @@ use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::CursorStyle;
 
+use crate::download::PageDownloads;
 use crate::eme;
 use crate::keys;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
+use browser_model::downloads::GestureGate;
 use browser_shield::Decision;
 
 /// What a webview reports to its owner. Everything here is untrusted page data, already
@@ -201,6 +203,8 @@ pub(crate) struct Shared {
     load: AtomicU64,
     /// The page load that last reported a Widevine request: one report per load.
     eme_reported: AtomicU64,
+    /// The last user gesture (click, key press, typed navigation): allows one download.
+    gesture: Arc<Mutex<GestureGate>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -243,6 +247,7 @@ impl Page {
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
             eme_reported: AtomicU64::new(0),
+            gesture: Arc::default(),
         })
     }
 
@@ -294,6 +299,7 @@ impl Page {
         if !policy::top_level_allowed(url) {
             return false;
         }
+        self.note_gesture();
         match self.browser().and_then(|b| b.main_frame()) {
             Some(frame) => {
                 frame.load_url(Some(&CefString::from(url)));
@@ -423,6 +429,11 @@ impl Page {
         }
     }
 
+    /// The user acted on this page (click, key press, typed navigation): one download may follow.
+    fn note_gesture(&self) {
+        lock(&self.0.gesture).note_gesture(std::time::Instant::now());
+    }
+
     pub(crate) fn mouse_click(
         &self,
         x: i32,
@@ -432,6 +443,9 @@ impl Page {
         clicks: i32,
         modifiers: u32,
     ) {
+        if !up {
+            self.note_gesture();
+        }
         if let Some(host) = self.host() {
             host.send_mouse_click_event(
                 Some(&MouseEvent { x, y, modifiers }),
@@ -450,6 +464,9 @@ impl Page {
 
     /// A key down or up with a Windows virtual-key code.
     pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
+        if down {
+            self.note_gesture();
+        }
         if down && keys::key_edits_text(windows_key_code, modifiers) {
             self.0.typed.store(true, Ordering::SeqCst);
         }
@@ -678,7 +695,7 @@ wrap_client! {
             Some(NoFileDialogs::new())
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(NoDownloads::new())
+            Some(PageDownloads::new(self.shared.gesture.clone()))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(NoContextMenu::new())
@@ -1475,34 +1492,6 @@ wrap_dialog_handler! {
                 callback.cancel();
             }
             1
-        }
-    }
-}
-
-wrap_download_handler! {
-    struct NoDownloads;
-
-    impl DownloadHandler {
-        fn can_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            url: Option<&CefString>,
-            _request_method: Option<&CefString>,
-        ) -> i32 {
-            // No download UI yet (M1): refuse, so nothing is saved or opened behind the user.
-            eprintln!("webview: download refused: {}", text(url));
-            0
-        }
-
-        fn on_before_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            _download_item: Option<&mut DownloadItem>,
-            _suggested_name: Option<&CefString>,
-            _callback: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            // Not reached while `can_download` refuses; 0 cancels for Alloy browsers.
-            0
         }
     }
 }

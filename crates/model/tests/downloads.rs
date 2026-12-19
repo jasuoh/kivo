@@ -182,3 +182,33 @@ fn download_dir_follows_xdg_user_dirs() {
     );
     assert_eq!(download_dir(home, None), PathBuf::from("/home/u/Downloads"));
 }
+
+#[test]
+fn status_text_shows_progress_and_end_state() {
+    use browser_model::downloads::status_text;
+    let s = |state| status_text(&state);
+    assert_eq!(
+        s(DownloadState::InProgress {
+            received: 1_200_000,
+            total: Some(2_600_000)
+        }),
+        "46 % \u{b7} 1.2 MB of 2.6 MB"
+    );
+    assert_eq!(
+        s(DownloadState::InProgress {
+            received: 512,
+            total: None
+        }),
+        "512 B"
+    );
+    assert_eq!(
+        s(DownloadState::InProgress {
+            received: 0,
+            total: Some(0)
+        }),
+        "0 B"
+    );
+    assert_eq!(s(DownloadState::Complete), "Done");
+    assert_eq!(s(DownloadState::Failed), "Failed");
+    assert_eq!(s(DownloadState::Cancelled), "Cancelled");
+}

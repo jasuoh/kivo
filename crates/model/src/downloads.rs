@@ -117,8 +117,9 @@ pub fn download_dir(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     let fallback = home.join("Downloads");
     let Some(value) = user_dirs.and_then(|conf| {
         conf.lines()
+            .rev()
             .filter_map(|l| l.trim().strip_prefix("XDG_DOWNLOAD_DIR="))
-            .last()
+            .next()
             .map(|v| v.trim().trim_matches('"').to_owned())
     }) else {
         return fallback;
@@ -235,4 +236,37 @@ impl Downloads {
     pub fn items(&self) -> &[Download] {
         &self.items
     }
+}
+
+/// The panel's status line for a download state, e.g. `46 % · 1.2 MB of 2.6 MB` or `Done`.
+pub fn status_text(state: &DownloadState) -> String {
+    match state {
+        DownloadState::InProgress {
+            received,
+            total: Some(total),
+        } if *total > 0 => format!(
+            "{} % \u{b7} {} of {}",
+            (received.min(total) * 100 / total),
+            bytes(*received),
+            bytes(*total)
+        ),
+        DownloadState::InProgress { received, .. } => bytes(*received),
+        DownloadState::Complete => "Done".into(),
+        DownloadState::Cancelled => "Cancelled".into(),
+        DownloadState::Failed => "Failed".into(),
+    }
+}
+
+fn bytes(n: u64) -> String {
+    const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
+    if n < 1000 {
+        return format!("{n} B");
+    }
+    let mut value = n as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
