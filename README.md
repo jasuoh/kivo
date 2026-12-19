@@ -29,7 +29,7 @@ to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats
 hand, not yet in CI), and every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
 
 Pages never control the browser. They cannot reach the interface, take its shortcuts, open
-windows without a click, start DevTools, download or launch programs, and they close only the tabs
+windows without a click, start DevTools, download without a click or launch programs, and they close only the tabs
 they opened. The full list is the Trust rules in [`docs/contracts/bridge.md`](docs/contracts/bridge.md).
 
 ## What you get

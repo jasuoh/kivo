@@ -230,6 +230,7 @@ else `~/.local/share/browser-dev`, mode 0700). Nothing is synced or uploaded.
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
 | CEF's own files | cookies, cache, local storage and other site data of Chromium | by CEF | — |
+| (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
 
 History is recorded per space for committed main-frame `http(s)` navigations only (never
 `about:`, `data:`, error pages or other schemes). A space's history can be turned off in the

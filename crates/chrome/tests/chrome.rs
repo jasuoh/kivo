@@ -5,10 +5,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use browser_chrome::{
-    Chrome, DialogKind, DialogReply, DialogRequest, ExitFullscreen, PROMPT_INPUT_DELAY,
-    ProtectedContentReply, Theme, in_memory,
+    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
+    PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
 };
 use browser_model::Split;
+use browser_model::downloads::{Download, DownloadState};
 use browser_model::{Command, State};
 use gpui::{
     AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, MouseExitEvent,
@@ -1238,4 +1239,65 @@ async fn not_now_and_escape_answer_no(cx: &mut TestAppContext) {
     h.cx.simulate_click(bounds.center(), Modifiers::none());
     h.cx.simulate_keystrokes("tab escape");
     assert_eq!(*replies.borrow(), [reply(&id, false)]);
+}
+
+fn set_downloads(
+    h: &mut Harness<'_>,
+    downloads: Vec<Download>,
+) -> Rc<RefCell<Vec<DownloadAction>>> {
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let log = actions.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, action: &DownloadAction, _| {
+            log.borrow_mut().push(*action)
+        })
+        .detach();
+        chrome.update(cx, |c, cx| c.set_downloads(downloads, cx));
+    });
+    h.cx.run_until_parked();
+    actions
+}
+
+#[gpui::test]
+async fn the_downloads_panel_offers_cancel_open_and_folder_by_state(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    assert!(
+        h.cx.debug_bounds("downloads").is_none(),
+        "hidden while empty"
+    );
+
+    let running = Download::new(1, "big.iso", "http://127.0.0.1:8000", "/d/big.iso".into());
+    let mut done = Download::new(
+        2,
+        "report.pdf",
+        "http://127.0.0.1:8000",
+        "/d/report.pdf".into(),
+    );
+    done.state = DownloadState::Complete;
+    let mut script = Download::new(3, "run.sh", "http://127.0.0.1:8000", "/d/run.sh".into());
+    script.state = DownloadState::Complete;
+    let actions = set_downloads(&mut h, vec![running, done, script]);
+
+    assert!(h.cx.debug_bounds("downloads").is_some());
+    assert!(
+        h.cx.debug_bounds("download-open-1").is_none(),
+        "no open while running"
+    );
+    assert!(
+        h.cx.debug_bounds("download-open-3").is_none(),
+        "a script is never opened"
+    );
+    assert!(h.cx.debug_bounds("download-folder-3").is_some());
+    click(&mut h, "download-cancel-1".into());
+    click(&mut h, "download-open-2".into());
+    click(&mut h, "download-folder-2".into());
+    assert_eq!(
+        *actions.borrow(),
+        [
+            DownloadAction::Cancel(1),
+            DownloadAction::Open(2),
+            DownloadAction::ShowInFolder(2)
+        ]
+    );
 }

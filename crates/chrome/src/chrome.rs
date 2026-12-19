@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use browser_model::downloads::{Download, DownloadState, can_open, status_text};
 use browser_model::{Command, History, Icon, Space, Split, State, Tab};
 use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
@@ -67,6 +68,8 @@ pub struct Chrome {
     history: Rc<RefCell<History>>,
     /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
     protected_prompts: HashMap<String, String>,
+    /// This run's downloads, newest first ([`Chrome::set_downloads`]).
+    downloads: Vec<Download>,
     protected_allow: FocusHandle,
     protected_not_now: FocusHandle,
     /// The prompt on screen (tab id, origin) and since when it is there unmoved: its buttons
@@ -203,6 +206,20 @@ pub struct ProtectedContentReply {
 
 impl EventEmitter<ProtectedContentReply> for Chrome {}
 
+/// The user acted on a download in the sidebar's downloads panel ([`Chrome::set_downloads`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadAction {
+    Cancel(u32),
+    /// Offered only when [`can_open`] allows it; the app checks again.
+    Open(u32),
+    ShowInFolder(u32),
+}
+
+impl EventEmitter<DownloadAction> for Chrome {}
+
+/// Most downloads the sidebar panel shows (the newest).
+const DOWNLOADS_SHOWN: usize = 4;
+
 impl Focusable for Chrome {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -294,6 +311,7 @@ impl Chrome {
             openers: HashMap::new(),
             history: Rc::default(),
             protected_prompts: HashMap::new(),
+            downloads: Vec::new(),
             protected_allow,
             protected_not_now,
             protected_shown: None,
@@ -546,6 +564,15 @@ impl Chrome {
     ) {
         if self.protected_prompts != prompts {
             self.protected_prompts = prompts;
+            cx.notify();
+        }
+    }
+
+    /// The downloads panel's entries, newest first (#100); the panel shows the newest few and
+    /// hides while the list is empty. Actions come back as [`DownloadAction`]s.
+    pub fn set_downloads(&mut self, downloads: Vec<Download>, cx: &mut Context<Self>) {
+        if self.downloads != downloads {
+            self.downloads = downloads;
             cx.notify();
         }
     }
@@ -1671,8 +1698,175 @@ impl Chrome {
                     .child(tabs)
                     .child(new_tab),
             )
+            .when(!self.downloads.is_empty(), |d| {
+                d.child(div().h(px(1.)).bg(look.line))
+                    .child(self.downloads_panel(cx))
+            })
             .child(div().h(px(1.)).bg(look.line))
             .child(switcher)
+    }
+
+    /// A small icon button for one download's action.
+    fn download_button(
+        &mut self,
+        key: String,
+        icon: &'static str,
+        label: String,
+        action: DownloadAction,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let t = &self.theme;
+        let look = self.look();
+        let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
+        let handle = self.handle(key.clone(), cx);
+        div()
+            .id(ElementId::Name(key.clone().into()))
+            .debug_selector(move || key.clone())
+            .track_focus(&handle)
+            .role(Role::Button)
+            .aria_label(label)
+            .size(px(size))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius))
+            .hover(move |s| s.bg(look.hover))
+            .active(move |s| s.bg(look.active))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(action)))
+            .child(svg().path(icon).size(px(icon_size)).text_color(look.ink_2))
+    }
+
+    /// The sidebar's downloads panel: file name, status and origin, a progress line while
+    /// running; cancel while running, open (harmless types only) and show in folder when done.
+    fn downloads_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme.clone();
+        let look = self.look();
+        let mut list = div()
+            .id("downloads")
+            .debug_selector(|| "downloads".into())
+            .flex()
+            .flex_col()
+            .gap(px(t.size.row_gap))
+            .role(Role::List)
+            .aria_label("Downloads")
+            .child(
+                div()
+                    .px(px(t.size.sidebar_padding))
+                    .text_size(px(t.font.caption))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.ink_3)
+                    .child("Downloads"),
+            );
+        for d in self.downloads.clone().into_iter().take(DOWNLOADS_SHOWN) {
+            let name = plain(&d.file_name, 120);
+            let origin = plain(&d.origin, 80);
+            let status = status_text(&d.state);
+            let mut buttons = div().flex().flex_none().items_center();
+            if let DownloadState::InProgress { .. } = d.state {
+                buttons = buttons.child(self.download_button(
+                    format!("download-cancel-{}", d.id),
+                    "icons/close.svg",
+                    format!("Cancel download of {name}"),
+                    DownloadAction::Cancel(d.id),
+                    cx,
+                ));
+            } else if d.state == DownloadState::Complete {
+                if can_open(&d) {
+                    buttons = buttons.child(self.download_button(
+                        format!("download-open-{}", d.id),
+                        "icons/open.svg",
+                        format!("Open {name}"),
+                        DownloadAction::Open(d.id),
+                        cx,
+                    ));
+                }
+                buttons = buttons.child(self.download_button(
+                    format!("download-folder-{}", d.id),
+                    "icons/folder.svg",
+                    format!("Show {name} in folder"),
+                    DownloadAction::ShowInFolder(d.id),
+                    cx,
+                ));
+            }
+            let fraction = match d.state {
+                DownloadState::InProgress {
+                    received,
+                    total: Some(total),
+                } if total > 0 => Some(received.min(total) as f32 / total as f32),
+                _ => None,
+            };
+            let failed = matches!(d.state, DownloadState::Failed | DownloadState::Cancelled);
+            list = list.child(
+                div()
+                    .id(ElementId::Name(format!("download-{}", d.id).into()))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{name}, {status}, from {origin}"))
+                    .px(px(t.size.sidebar_padding))
+                    .py(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .rounded(px(t.radius.row))
+                    .hover(move |s| s.bg(look.hover))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(t.font.row))
+                                            .text_color(if failed {
+                                                look.ink_3
+                                            } else {
+                                                look.ink_2
+                                            })
+                                            .child(name.clone()),
+                                    )
+                                    // The origin on its own line, so it is not cut off.
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(t.font.small))
+                                            .text_color(look.ink_3)
+                                            .child(origin),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(t.font.small))
+                                            .text_color(look.ink_3)
+                                            .child(status),
+                                    ),
+                            )
+                            .child(buttons),
+                    )
+                    .when_some(fraction, |row, f| {
+                        row.child(
+                            div()
+                                .h(px(2.))
+                                .w_full()
+                                .rounded(px(1.))
+                                .bg(look.line)
+                                .child(
+                                    div().h_full().w(relative(f)).rounded(px(1.)).bg(look.ink_3),
+                                ),
+                        )
+                    }),
+            );
+        }
+        list
     }
 
     /// What a content slot shows until `crates/webview` draws the page there.
