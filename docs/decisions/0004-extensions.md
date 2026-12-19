@@ -142,8 +142,9 @@ the lead owns that file.
   briefly; #93 verifies it. The spike showed why this matters: `windows.create` opens a Chrome
   window that has neither our navigation client nor the shield.
 - **`chrome-extension://` is never a top-level page from the web.** It loads only in browsers
-  the chrome itself creates for an extension's popup, its DevTools panel or a tab the chrome opens
-  for the extension's own page (owner decision 2026-12-19, #97: Bitwarden's "pop out"). It never loads from page
+  the chrome itself creates for an extension's popup, its DevTools panel or a tab the chrome
+  opens for the extension's own page (owner decision 2026-12-19, #97: Bitwarden's "pop out").
+  It never loads from page
   navigation, the address bar, `window.open`, links to web-accessible resources, or a window
   caught by the containment rule. For all other browsers, `top_level_allowed` keeps refusing the
   scheme.
@@ -224,7 +225,8 @@ may refuse); `chrome-extension://` only in browsers the chrome creates (the popu
 owner decision of 2026-12-19 a tab for the extension's own page, such as Bitwarden's "pop out":
 `tabs.create` only asks the app, the chrome opens the tab in the active space, and the only
 `chrome-extension://` URL accepted is one of the calling extension, never another extension's;
-web URLs follow the page-URL rule of `bridge.md`); no `Command`s for
+any other URL from `tabs.create` must be `http:`, `https:` or `about:blank`, as for
+page-supplied URLs in `bridge.md`); no `Command`s for
 extensions (the handler gives the app data, not control). The `GetDefaultClient` containment
 (#93) stays as a second line for windows created elsewhere.
 
