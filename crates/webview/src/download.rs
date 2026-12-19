@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use browser_model::downloads::{
     Download, DownloadState, GestureGate, part_path, safe_file_name, unique_download_name,
+    unique_file_name,
 };
 use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -72,7 +73,9 @@ pub fn enable_downloads(dir: PathBuf) -> Option<DownloadEvents> {
 
 /// Cancels a running download; nothing happens for a finished or unknown id.
 pub fn cancel_download(id: u32) {
-    if let Some(callback) = lock(&RUNNING).get(&id) {
+    // Not under the lock: CEF may report the cancel at once, which takes the lock again.
+    let callback = lock(&RUNNING).get(&id).cloned();
+    if let Some(callback) = callback {
         callback.cancel();
     }
 }
@@ -101,32 +104,78 @@ fn free_path(dir: &Path, name: &str, targets: &HashMap<u32, PathBuf>) -> Option<
     Some(dir.join(name))
 }
 
-/// Moves a complete `.part` file to `target`, never over an existing file: if `target` was
-/// taken meanwhile, to the next free name. Returns where it went.
-fn finish_file(target: &Path) -> Option<PathBuf> {
+/// Ends a download whose final path is `target`; `others` are the final paths of the other
+/// running downloads. A complete download's `.part` file moves to `target`, or to the next free
+/// name if `target` was taken meanwhile; it never replaces a file. Cancelled or failed: the
+/// `.part` file is deleted. Returns the end state (`Failed` if the move failed) and where the
+/// file is: if the move failed, the `.part` file stays and is reported, never deleted.
+fn finish(
+    target: &Path,
+    state: DownloadState,
+    others: &HashMap<u32, PathBuf>,
+) -> (DownloadState, PathBuf) {
     let part = part_path(target);
-    let dir = target.parent()?;
-    let mut dest = target.to_path_buf();
-    for _ in 0..3 {
-        // A hard link fails instead of replacing an existing file (rename would overwrite).
-        match std::fs::hard_link(&part, &dest) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&part);
-                strip_exec(&dest);
-                return Some(dest);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let name = dest.file_name()?.to_string_lossy().into_owned();
-                dest = free_path(dir, &name, &lock(&TARGETS))?;
-            }
-            Err(e) => {
-                eprintln!("webview: could not finish download {}: {e}", dest.display());
-                break;
-            }
+    if state != DownloadState::Complete {
+        let _ = std::fs::remove_file(&part);
+        return (state, target.to_path_buf());
+    }
+    match move_part(&part, target, others) {
+        Ok(dest) => {
+            strip_exec(&dest);
+            (DownloadState::Complete, dest)
+        }
+        Err(e) => {
+            eprintln!(
+                "webview: could not finish download {}: {e}",
+                target.display()
+            );
+            (DownloadState::Failed, part)
         }
     }
-    let _ = std::fs::remove_file(&part);
-    None
+}
+
+/// Claims a free name with an exclusive create (works on every file system, unlike hard
+/// links), then renames the `.part` file over that empty placeholder.
+fn move_part(
+    part: &Path,
+    target: &Path,
+    others: &HashMap<u32, PathBuf>,
+) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let dir = target
+        .parent()
+        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?
+        .to_string_lossy()
+        .into_owned();
+    for _ in 0..3 {
+        let free = unique_file_name(&name, |n| {
+            let p = dir.join(n);
+            p.symlink_metadata().is_ok()
+                || others.values().any(|o| *o == p)
+                || (p != target && part_path(&p).symlink_metadata().is_ok())
+        });
+        let dest = dir.join(free.ok_or_else(|| Error::from(ErrorKind::AlreadyExists))?);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        return match std::fs::rename(part, &dest) {
+            Ok(()) => Ok(dest),
+            Err(e) => {
+                let _ = std::fs::remove_file(&dest);
+                Err(e)
+            }
+        };
+    }
+    Err(Error::from(ErrorKind::AlreadyExists))
 }
 
 /// Cancels every running download and deletes its `.part` file; call before CEF shuts down.
@@ -246,24 +295,92 @@ wrap_download_handler! {
             let mut state = state_of(item);
             if state.is_finished() {
                 lock(&RUNNING).remove(&id);
-                // Only a complete file gets its final name; anything else loses its `.part`.
-                if let Some(target) = lock(&TARGETS).remove(&id) {
-                    if state == DownloadState::Complete {
-                        match finish_file(&target) {
-                            Some(path) if path != target => {
-                                send(DownloadEvent::Moved { id, path })
-                            }
-                            Some(_) => {}
-                            None => state = DownloadState::Failed,
-                        }
-                    } else {
-                        let _ = std::fs::remove_file(part_path(&target));
+                // Take the entry first: the guard must not live while `finish` runs.
+                let target = lock(&TARGETS).remove(&id);
+                if let Some(target) = target {
+                    let others = lock(&TARGETS).clone();
+                    let (end, path) = finish(&target, state, &others);
+                    if path != target {
+                        send(DownloadEvent::Moved { id, path });
                     }
+                    state = end;
                 }
             } else if let Some(callback) = callback {
                 lock(&RUNNING).insert(id, callback.clone());
             }
             send(DownloadEvent::Updated { id, state });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("webview-dl-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_complete_download_moves_to_its_free_final_name() {
+        let dir = temp_dir("free");
+        let target = dir.join("a.pdf");
+        std::fs::write(part_path(&target), b"data").unwrap();
+        let (state, path) = finish(&target, DownloadState::Complete, &HashMap::new());
+        assert_eq!((state, path), (DownloadState::Complete, target.clone()));
+        assert_eq!(names(&dir), ["a.pdf"]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"data");
+    }
+
+    #[test]
+    fn a_name_taken_meanwhile_is_never_overwritten() {
+        let dir = temp_dir("taken");
+        let target = dir.join("a.pdf");
+        std::fs::write(part_path(&target), b"new").unwrap();
+        std::fs::write(&target, b"old").unwrap();
+        // Another running download plans "a (1).pdf".
+        let others = HashMap::from([(9, dir.join("a (1).pdf"))]);
+        let (state, path) = finish(&target, DownloadState::Complete, &others);
+        assert_eq!(
+            (state, path),
+            (DownloadState::Complete, dir.join("a (2).pdf"))
+        );
+        assert_eq!(names(&dir), ["a (2).pdf", "a.pdf"]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_failed_move_keeps_nothing_half_done() {
+        // No .part to move (stands in for a move error): reported as failed, no empty
+        // placeholder left behind under the final name.
+        let dir = temp_dir("nopart");
+        let target = dir.join("a.pdf");
+        let (state, _) = finish(&target, DownloadState::Complete, &HashMap::new());
+        assert_eq!(state, DownloadState::Failed);
+        assert!(names(&dir).is_empty());
+    }
+
+    #[test]
+    fn cancel_and_failure_delete_the_part_file() {
+        for end in [DownloadState::Cancelled, DownloadState::Failed] {
+            let dir = temp_dir("cancel");
+            let target = dir.join("a.pdf");
+            std::fs::write(part_path(&target), b"half").unwrap();
+            let (state, _) = finish(&target, end.clone(), &HashMap::new());
+            assert_eq!(state, end);
+            assert!(names(&dir).is_empty());
         }
     }
 }

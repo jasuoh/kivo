@@ -14,6 +14,7 @@ const NAME_MAX_BYTES: usize = 200;
 
 /// Types that run code when opened: never opened from the chrome, only shown in the folder.
 const DANGEROUS: &[&str] = &[
+    "apk",
     "appimage",
     "bash",
     "bat",
@@ -24,24 +25,36 @@ const DANGEROUS: &[&str] = &[
     "cpl",
     "deb",
     "desktop",
+    "dll",
     "elf",
     "exe",
     "flatpakref",
+    "hta",
+    "htm",
+    "html",
     "jar",
+    "jnlp",
     "js",
+    "jse",
     "ksh",
     "lnk",
+    "msc",
     "msi",
+    "pif",
     "pl",
     "ps1",
     "py",
     "rb",
+    "reg",
     "rpm",
     "run",
     "scr",
     "sh",
     "snap",
+    "svg",
+    "vbe",
     "vbs",
+    "wsf",
     "zsh",
 ];
 
@@ -68,7 +81,15 @@ pub fn safe_file_name(suggested: &str) -> String {
 }
 
 fn is_bidi(c: char) -> bool {
-    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    // Bidi controls, line/paragraph separators and zero-width characters.
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }
 
 fn split_ext(name: &str) -> (&str, &str) {
@@ -88,7 +109,9 @@ fn cap(name: &str) -> String {
     while !stem.is_char_boundary(end.min(stem.len())) {
         end -= 1;
     }
-    format!("{}{ext}", &stem[..end.min(stem.len())])
+    let stem =
+        stem[..end.min(stem.len())].trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    format!("{stem}{ext}")
 }
 
 /// `name`, or `name (1)`, `name (2)`, ... before the extension: the first that `exists` says

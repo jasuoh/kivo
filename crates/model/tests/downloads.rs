@@ -252,3 +252,19 @@ fn a_moved_download_keeps_its_new_path_and_name() {
         ("a (1).pdf", Path::new("/d/a (1).pdf"))
     );
 }
+
+#[test]
+fn review_minors_more_dangerous_types_invisible_characters_and_capped_ends() {
+    for ext in [
+        "jnlp", "hta", "reg", "wsf", "vbe", "jse", "pif", "msc", "dll", "apk", "html", "htm", "svg",
+    ] {
+        assert!(is_dangerous(&format!("x.{ext}")), "{ext}");
+    }
+    assert_eq!(
+        safe_file_name("a\u{61c}b\u{2028}c\u{2029}d\u{200b}e\u{200c}f\u{200d}g\u{feff}h.txt"),
+        "abcdefgh.txt"
+    );
+    // Capping must not leave a trailing dot or space (no extension to keep here).
+    let name = safe_file_name(&format!("{}. {}", "a".repeat(198), "b".repeat(30)));
+    assert!(!name.ends_with('.') && !name.ends_with(' '), "{name:?}");
+}
