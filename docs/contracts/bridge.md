@@ -60,6 +60,9 @@ the browser.** Therefore:
 - **Page-supplied URLs are never searched.** URLs that come from a page (popups, drops,
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
+- **A second launch hands over only page URLs.** Its arguments are untrusted: the running
+  instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
+  active space and never applies a switch from it; Chromium never opens its own window for it.
 - **Pages cannot open windows.** `window.open` and `target=_blank` are allowed only after a
   user gesture. The popup keeps the CEF browser CEF created for it (so `window.opener` and
   `postMessage` keep working) and is shown as a tab in the opener's space; it never gets a
