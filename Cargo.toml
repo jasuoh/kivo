@@ -6,7 +6,7 @@ exclude = ["spikes"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.100"
-license = "UNLICENSED"
+license = "MPL-2.0"
 publish = false
 
 [workspace.lints.rust]

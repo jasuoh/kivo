@@ -136,5 +136,7 @@ Details and commands: [`docs/workflow.md`](docs/workflow.md).
 
 ## License
 
-Not chosen yet; until a `LICENSE` file is added, all rights are reserved. Vendored skills keep
-their own licenses ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+Our code is under the [Mozilla Public License 2.0](LICENSE). Chromium (through CEF) keeps its
+own licenses (`CREDITS.html` in the package), the shipped filter lists are GPLv3
+([`data/README.md`](data/README.md)), and vendored skills keep theirs
+([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
