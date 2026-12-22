@@ -78,6 +78,8 @@ where extension code comes from: `--load-extension`, `--disable-extensions-excep
 | `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
 | `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
 | `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
+| `TranslateRankerEnforcement` | Downloads the translate ranker model from `www.gstatic.com` in a space's own request context, although `translate.enabled` is off; seen in a network log (#10). | the name was read from `libcef.so` and checked with a network log; the source file was not checked |
+| `TranslateRankerQuery` | As `TranslateRankerEnforcement`: either of the two downloads the model (#10). | as above |
 
 **Component extensions (#95).** A fresh CEF 158 profile lists two component extensions
 (location 5) in `Default/Preferences` → `extensions.settings`, also without `--load-extension`:
@@ -230,7 +232,7 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 | `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space) and each space's history switch | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
-| CEF's own files | cookies, cache, local storage and other site data of Chromium | by CEF | — |
+| CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
 
 History is recorded per space for committed main-frame `http(s)` navigations only (never
@@ -239,7 +241,16 @@ command bar ("Turn history off for this space"): nothing more is recorded for it
 history of the last hour", "… of the last day" and "Clear all history of this space" delete
 those visits from memory and the file. Deleting a space deletes its history.
 
-What clearing does not cover:
+"Clear cookies and site data of this space" and "Delete this space" delete the space's Chromium
+folder. Chromium has it open while the browser runs, so its cookies are deleted at once, the
+rest (local storage, cache) when the browser quits, or at the next start after a crash. Until then
+the folder stays on disk, unused, with a `.delete` file next to it; if the space had no page open
+since the start, its cookies stay in it until then too. This is ordinary deletion, not
+a secure erase. Spaces with shared logins share one folder: it is cleared for all of them.
+Spaces keep logins apart; they do not hide you from sites, which can still recognise the
+same browser and IP address.
+
+What clearing history does not cover:
 
 - **Only our history file.** "Clear history" deletes visits from `history.jsonl`; it does not
   touch Chromium's back/forward lists of open tabs, its cache, cookies or other site data.

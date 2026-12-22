@@ -68,13 +68,15 @@ const SPACE_ICONS: [Icon; 8] = [
     Icon::Globe,
 ];
 
-/// The command for "New space": the next name, colour (from the theme's cycle) and icon.
-pub fn new_space_command(state: &State, palette: &[String]) -> Command {
+/// The command for "New space": the next name, colour (from the theme's cycle) and icon, with
+/// its own logins (`isolated`) or the shared ones.
+pub fn new_space_command(state: &State, palette: &[String], isolated: bool) -> Command {
     let n = state.spaces.len();
     Command::NewSpace {
         name: format!("Space {}", n + 1),
         color: palette[n % palette.len()].clone(),
         icon: SPACE_ICONS[n % SPACE_ICONS.len()],
+        isolated,
     }
 }
 
@@ -232,7 +234,18 @@ pub fn suggestions(
     let split = active.and_then(|s| s.split.as_ref()).is_some();
     let clear = |range| Command::ClearHistory { range };
     let actions = [
-        ("New space", "", new_space_command(state, palette), true),
+        (
+            "New space",
+            "Its own logins",
+            new_space_command(state, palette, true),
+            true,
+        ),
+        (
+            "New space with shared logins",
+            "",
+            new_space_command(state, palette, false),
+            typed,
+        ),
         (
             "Toggle compact mode",
             "Ctrl+S",
@@ -289,6 +302,22 @@ pub fn suggestions(
             "",
             clear(HistoryRange::All),
             typed,
+        ),
+        (
+            "Clear cookies and site data of this space",
+            "",
+            Command::ClearSiteData {
+                space_id: state.active_space_id.clone(),
+            },
+            typed,
+        ),
+        (
+            "Delete this space",
+            "",
+            Command::DeleteSpace {
+                space_id: state.active_space_id.clone(),
+            },
+            typed && state.spaces.len() > 1,
         ),
         // The protected content setting (#89); takes effect at the next start.
         if state.protected_content {
@@ -703,20 +732,24 @@ mod tests {
     fn new_space_cycles_names_colours_and_icons() {
         let mut state = State::default();
         assert_eq!(
-            new_space_command(&state, &palette()),
+            new_space_command(&state, &palette(), true),
             Command::NewSpace {
                 name: "Space 2".into(),
                 color: "#d0894b".into(),
-                icon: Icon::Work
+                icon: Icon::Work,
+                isolated: true,
             }
         );
-        state.apply(new_space_command(&state, &palette())).unwrap();
+        state
+            .apply(new_space_command(&state, &palette(), true))
+            .unwrap();
         assert_eq!(
-            new_space_command(&state, &palette()),
+            new_space_command(&state, &palette(), true),
             Command::NewSpace {
                 name: "Space 3".into(),
                 color: "#4f9d8a".into(),
-                icon: Icon::Code
+                icon: Icon::Code,
+                isolated: true,
             }
         );
     }

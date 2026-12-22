@@ -368,6 +368,27 @@ pub fn restored(mut state: State) -> State {
     state
 }
 
+/// The tabs that use another storage than in `before` (moved to a space with other logins, or
+/// their site data was cleared): their pages must be opened again (#10).
+pub fn tabs_with_new_storage(before: &State, after: &State) -> Vec<String> {
+    after
+        .spaces
+        .iter()
+        .flat_map(|space| space.pinned.iter().chain(&space.tabs))
+        .filter(|tab| before.space_of(&tab.id).is_some())
+        .filter(|tab| before.storage_of_tab(&tab.id) != after.storage_of_tab(&tab.id))
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
+/// Whether applying `command` can change which storage a tab or a space uses.
+pub fn changes_storage(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::MoveTab { .. } | Command::ClearSiteData { .. } | Command::DeleteSpace { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -986,6 +1007,49 @@ mod tests {
     }
 
     #[test]
+    fn pages_reopen_only_when_their_storage_changed() {
+        let (mut state, ids) = with_tabs(&["a.example", "b.example"]);
+        let first = state.active_space_id.clone();
+        let mut spaces = [false, true].map(|isolated| {
+            state
+                .apply(Command::NewSpace {
+                    name: "New".into(),
+                    color: state.spaces[0].color.clone(),
+                    icon: state.spaces[0].icon,
+                    isolated,
+                })
+                .unwrap();
+            state.active_space_id.clone()
+        });
+        let [shared, isolated] = &mut spaces;
+        let mut run = |command: Command| {
+            assert!(changes_storage(&command));
+            let before = state.clone();
+            state.apply(command).unwrap();
+            let mut tabs = tabs_with_new_storage(&before, &state);
+            tabs.sort();
+            tabs
+        };
+        let move_to = |tab: &String, space: &String| Command::MoveTab {
+            tab_id: tab.clone(),
+            to_space_id: space.clone(),
+            index: 0,
+            pinned: false,
+        };
+        let clear = |space: &String| Command::ClearSiteData {
+            space_id: space.clone(),
+        };
+        let none: [String; 0] = [];
+        assert_eq!(run(move_to(&ids[0], shared)), none, "same logins");
+        assert_eq!(run(move_to(&ids[0], isolated)), [ids[0].clone()]);
+        assert_eq!(run(clear(isolated)), [ids[0].clone()]);
+        assert_eq!(run(clear(&first)), [ids[1].clone()]);
+        // Closed tabs are not reopened.
+        let space_id = isolated.clone();
+        assert_eq!(run(Command::DeleteSpace { space_id }), none);
+    }
+
+    #[test]
     fn an_opener_in_another_space_falls_back_to_the_neighbour() {
         let (mut state, ids) = with_tabs(&["a.example", "c.example"]);
         let (a, c) = (ids[0].clone(), ids[1].clone());
@@ -995,6 +1059,7 @@ mod tests {
                 name: "Other".into(),
                 color: state.spaces[0].color.clone(),
                 icon: state.spaces[0].icon,
+                isolated: false,
             })
             .unwrap();
         let other = state.spaces[1].id.clone();

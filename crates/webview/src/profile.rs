@@ -26,7 +26,7 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     if root.symlink_metadata().is_ok() || old.symlink_metadata().is_err() {
         return Ok(());
     }
-    if in_use(&old) {
+    if in_use(&old, "browser-app") {
         return Err(io::Error::other(format!(
             "an older version is still running on {}: close it first",
             old.display()
@@ -52,15 +52,15 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether a running old version (binary `browser-app`) holds Chromium's lock on `profile`: a
-/// link to `<host>-<process id>`, which a crash leaves behind.
-fn in_use(profile: &Path) -> bool {
+/// Whether a running program named `binary` holds Chromium's lock on `profile`: a link to
+/// `<host>-<process id>`, which a crash leaves behind.
+pub fn in_use(profile: &Path, binary: &str) -> bool {
     std::fs::read_link(profile.join("SingletonLock"))
         .ok()
         .and_then(|lock| Some(lock.to_str()?.rsplit_once('-')?.1.to_owned()))
         .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
         // Starts with: a replaced binary reads "browser-app (deleted)".
-        .and_then(|exe| Some(exe.file_name()?.to_str()?.starts_with("browser-app")))
+        .and_then(|exe| Some(exe.file_name()?.to_str()?.starts_with(binary)))
         .unwrap_or(false)
 }
 

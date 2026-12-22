@@ -122,6 +122,15 @@ pub fn disabled_features() -> Vec<Feature> {
              admccjkmockfdflocgggjfgdacdodkdf) into every profile; without the feature the \
              component loader does not add it (#95). No AI, ever.",
         ),
+        f(
+            "TranslateRankerEnforcement",
+            "Downloads the translate ranker model from www.gstatic.com in a space's own request \
+             context, although `translate.enabled` is off; seen in a network log (#10).",
+        ),
+        f(
+            "TranslateRankerQuery",
+            "As `TranslateRankerEnforcement`: either of the two downloads the model (#10).",
+        ),
     ]
 }
 

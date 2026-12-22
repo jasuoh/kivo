@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::apply::{DEFAULT_COLOR, check_color};
+use crate::apply::{DEFAULT_COLOR, check_color, new_id};
 use crate::input::{is_web_url, loadable_url};
 use crate::types::State;
 
@@ -58,10 +58,24 @@ impl State {
     /// - an active tab that is not in its space is replaced by the first tab of
     ///   `pinned ++ tabs` (or none if the space is empty);
     /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
-    ///   its ratio is clamped to 0.2–0.8.
+    ///   its ratio is clamped to 0.2–0.8;
+    /// - a storage id that is not a UUID (it names a folder) or that was seen before is replaced
+    ///   by a new one: a separate space never shares another's logins (#10).
     fn sanitize(&mut self) {
         let mut space_ids = HashSet::new();
         self.spaces.retain(|s| space_ids.insert(s.id.clone()));
+        let mut storages = HashSet::new();
+        for id in self
+            .spaces
+            .iter_mut()
+            .filter_map(|s| s.storage.as_mut())
+            .chain(&mut self.shared_storage)
+        {
+            let valid = uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == *id);
+            if !valid || !storages.insert(id.clone()) {
+                *id = new_id();
+            }
+        }
         let mut tab_ids = HashSet::new();
         for space in &mut self.spaces {
             for list in [&mut space.pinned, &mut space.tabs] {

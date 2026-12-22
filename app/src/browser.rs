@@ -21,10 +21,10 @@ use kivo_webview::{DownloadEvent, Event, JsDialog, WebView};
 
 use crate::session::Session;
 use crate::tabs::{
-    Keep, close_page_opened_tab, dialog_request, discard_threshold, discarded_tabs,
-    fullscreen_on_screen, navigation_pending, page_may_close, record_page_event, reopen_url,
-    retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open, track_hidden,
-    visible_tabs,
+    Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
+    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, record_page_event,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open,
+    tabs_with_new_storage, track_hidden, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -335,6 +335,7 @@ impl Browser {
             });
             return;
         }
+        let before = changes_storage(&command).then(|| self.state.clone());
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -392,7 +393,31 @@ impl Browser {
             Effect::Reload { tab_id } => self.with_page(&tab_id, cx, |p| p.reload()),
             Effect::OpenDevTools { tab_id } => self.with_page(&tab_id, cx, |p| p.open_dev_tools()),
         }
+        if let Some(before) = before {
+            self.storage_changed(&before, cx);
+        }
         self.sync(window, cx);
+    }
+
+    /// After a command that may have changed which storage tabs use (#10): closes the pages that
+    /// are in the wrong one (`sync` opens the visible ones again), then deletes the storages no
+    /// space uses any more.
+    fn storage_changed(&mut self, before: &State, cx: &mut Context<Self>) {
+        for id in tabs_with_new_storage(before, &self.state) {
+            self.pages.remove(&id);
+            self.forget(&id, cx);
+            if let Some(tab) = self.state.tab_mut(&id) {
+                tab.loading = false;
+            }
+        }
+        for unused in before.storages().difference(&self.state.storages()) {
+            if let Err(error) = kivo_webview::delete_storage(unused.as_deref()) {
+                eprintln!("kivo: cannot delete site data: {error}");
+                let notice = "Some site data could not be deleted.";
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.show_error(notice, cx));
+            }
+        }
     }
 
     fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&kivo_webview::Page)) {
@@ -402,7 +427,8 @@ impl Browser {
     }
 
     fn open_page(&mut self, tab_id: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| WebView::new(url, window, cx));
+        let storage = self.state.storage_of_tab(tab_id);
+        let view = cx.new(|cx| WebView::new(url, storage, window, cx));
         self.adopt(tab_id, view, window, cx);
     }
 

@@ -1,0 +1,292 @@
+//! Where pages keep cookies, site data, cache and permissions: one CEF request context per
+//! storage (#10). `None` is the global context; an id is a space's own folder in the profile.
+//! Popups inherit their opener's context from CEF.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, MutexGuard};
+
+use cef::{
+    CefString, ImplCookieManager, ImplRequestContext, ImplRequestContextHandler, RequestContext,
+    RequestContextHandler, RequestContextSettings, WrapRequestContextHandler, rc::Rc as _,
+    request_context_create_context, request_context_get_global_context,
+    wrap_request_context_handler,
+};
+
+use crate::{profile, runtime};
+
+/// Chromium keeps the global context's data in `Default`; `profile` is the path we configure.
+const SHARED_DIRS: [&str; 2] = ["Default", "profile"];
+
+/// Suffix of the marker file next to a folder that is to be deleted.
+const DELETE: &str = ".delete";
+
+/// Creates a browser in the context (`None`: the global one). Not called at all when the
+/// storage was deleted meanwhile.
+type Waiter = Box<dyn FnOnce(Result<Option<RequestContext>, ()>) + Send>;
+
+enum Context {
+    /// CEF is still opening it (kept alive here); these pages wait for it.
+    Opening(Option<RequestContext>, Vec<Waiter>),
+    Ready(RequestContext),
+}
+
+struct Storages {
+    root: PathBuf,
+    contexts: HashMap<String, Context>,
+}
+
+static STORAGES: Mutex<Option<Storages>> = Mutex::new(None);
+
+fn storages() -> MutexGuard<'static, Option<Storages>> {
+    STORAGES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The folder of a space's storage. Chromium keeps a profile on disk only if its folder is a
+/// direct child of the root.
+fn dir_name(id: &str) -> String {
+    format!("space-{id}")
+}
+
+/// Before CEF starts: remembers the profile and deletes what [`delete_storage`] left for later.
+pub(crate) fn open(root: &Path) {
+    remove_marked(root);
+    *storages() = Some(Storages {
+        root: root.to_owned(),
+        contexts: HashMap::new(),
+    });
+}
+
+/// Before `cef::shutdown`: lets go of every context. Returns the profile for [`remove_marked`].
+pub(crate) fn close() -> Option<PathBuf> {
+    // Taken out first: dropping a context may call back into this module.
+    let taken = storages().take();
+    taken.map(|s| s.root)
+}
+
+/// Calls `waiter` with the context of `storage` once its hardening preferences are applied, or
+/// with an error if that is impossible: no page may run without them.
+pub(crate) fn with_context(storage: Option<&str>, waiter: Waiter) {
+    let Some(id) = storage else {
+        return waiter(Ok(None));
+    };
+    let mut guard = storages();
+    let Some(all) = guard.as_mut() else {
+        drop(guard);
+        return waiter(Err(()));
+    };
+    match all.contexts.get_mut(id) {
+        Some(Context::Ready(context)) => {
+            let context = context.clone();
+            drop(guard);
+            return waiter(Ok(Some(context)));
+        }
+        Some(Context::Opening(_, waiters)) => return waiters.push(waiter),
+        None => {}
+    }
+    let dir = all.root.join(dir_name(id));
+    all.contexts
+        .insert(id.to_owned(), Context::Opening(None, vec![waiter]));
+    // CEF may call back before it returns.
+    drop(guard);
+    let created = profile::create_private_dir(&dir)
+        .map_err(|e| eprintln!("webview: cannot create {}: {e}", dir.display()))
+        .ok()
+        .and_then(|()| {
+            let settings = RequestContextSettings {
+                cache_path: CefString::from(dir.to_string_lossy().as_ref()),
+                ..Default::default()
+            };
+            let mut handler = SpaceContextHandler::new(id.to_owned());
+            request_context_create_context(Some(&settings), Some(&mut handler))
+        });
+    match created {
+        Some(context) => {
+            if let Some(Context::Opening(held, _)) =
+                storages().as_mut().and_then(|all| all.contexts.get_mut(id))
+            {
+                *held = Some(context);
+            }
+        }
+        None => ready(id, None),
+    }
+}
+
+/// CEF opened the context of `id` (`None`: it failed): the waiting pages get it.
+fn ready(id: &str, context: Option<RequestContext>) {
+    let opening = {
+        let mut guard = storages();
+        let Some(all) = guard.as_mut() else { return };
+        // Gone: deleted while it was opening.
+        let Some(opening) = all.contexts.remove(id) else {
+            return;
+        };
+        if let Some(context) = &context {
+            all.contexts
+                .insert(id.to_owned(), Context::Ready(context.clone()));
+        }
+        opening
+    };
+    if let Context::Opening(_, waiters) = opening {
+        for waiter in waiters {
+            waiter(context.clone().map(Some).ok_or(()));
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct SpaceContextHandler {
+        id: String,
+    }
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
+            if runtime::SHUTTING_DOWN.load(Ordering::SeqCst) {
+                return;
+            }
+            let context = context.map(|c| c.clone()).filter(runtime::apply_space_prefs);
+            if context.is_none() {
+                eprintln!("webview: a space's storage is not usable: its pages stay closed");
+            }
+            ready(&self.id, context);
+        }
+    }
+}
+
+/// Deletes a storage no space uses any more: its cookies now, its folder when the browser quits
+/// (or at the next start), because Chromium has it open. Close its pages first and never use
+/// the storage again. An error means the folder will stay.
+pub fn delete_storage(storage: Option<&str>) -> io::Result<()> {
+    let (root, context) = {
+        let mut guard = storages();
+        let all = guard
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the browser is not running"))?;
+        let context = storage.and_then(|id| all.contexts.remove(id));
+        (all.root.clone(), context)
+    };
+    let marked = mark(&root, storage);
+    let context = match (storage, context) {
+        (None, _) => request_context_get_global_context(),
+        (_, Some(Context::Ready(context) | Context::Opening(Some(context), _))) => Some(context),
+        _ => None,
+    };
+    if let Some(cookies) = context.and_then(|c| c.cookie_manager(None)) {
+        cookies.delete_cookies(None, None, None);
+    }
+    marked
+}
+
+fn mark(root: &Path, storage: Option<&str>) -> io::Result<()> {
+    let dirs = match storage {
+        Some(id) => vec![dir_name(id)],
+        None => SHARED_DIRS.map(str::to_owned).to_vec(),
+    };
+    for dir in dirs {
+        std::fs::File::create(root.join(dir + DELETE))?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Deletes the marked folders, and a marker only after its folder: what fails is tried again at
+/// the next start. Does nothing while another instance runs on the profile.
+pub(crate) fn remove_marked(root: &Path) {
+    if profile::in_use(root, "kivo") {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(dir) = name.to_str().and_then(|n| n.strip_suffix(DELETE)) else {
+            continue;
+        };
+        if !dir.starts_with("space-") && !SHARED_DIRS.contains(&dir) {
+            continue;
+        }
+        let removed = match std::fs::remove_dir_all(root.join(dir)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+        if let Err(e) = removed.and_then(|()| std::fs::remove_file(entry.path())) {
+            eprintln!("webview: cannot delete the site data in {dir}: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("kivo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["Default", "profile", "space-a", "space-b", "WidevineCdm"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("Cookies"), "login").unwrap();
+        }
+        root
+    }
+
+    fn left(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_marked_storages_are_deleted() {
+        let root = profile("marked");
+        remove_marked(&root);
+        assert_eq!(left(&root).len(), 5, "nothing is marked");
+
+        mark(&root, Some("a")).unwrap();
+        // Not a storage: a marker never deletes anything else.
+        std::fs::write(root.join("WidevineCdm.delete"), "").unwrap();
+        remove_marked(&root);
+        assert_eq!(
+            left(&root),
+            [
+                "Default",
+                "WidevineCdm",
+                "WidevineCdm.delete",
+                "profile",
+                "space-b"
+            ]
+        );
+
+        mark(&root, None).unwrap();
+        remove_marked(&root);
+        assert_eq!(
+            left(&root),
+            ["WidevineCdm", "WidevineCdm.delete", "space-b"]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_second_launch_deletes_nothing_under_the_running_browser() {
+        let root = profile("running");
+        mark(&root, Some("a")).unwrap();
+        let exe = root.join("kivo");
+        std::fs::copy("/bin/sleep", &exe).unwrap();
+        let mut running = std::process::Command::new(&exe).arg("60").spawn().unwrap();
+        std::os::unix::fs::symlink(format!("host-{}", running.id()), root.join("SingletonLock"))
+            .unwrap();
+        remove_marked(&root);
+        let kept = root.join("space-a").exists();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert!(kept);
+        remove_marked(&root);
+        assert!(!root.join("space-a").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
