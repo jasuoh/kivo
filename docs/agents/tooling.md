@@ -11,7 +11,7 @@ themselves are in [`AGENTS.md`](../../AGENTS.md); the workflow in [`docs/workflo
 | Scope | [`IDEA.md`](../../IDEA.md) | problem, first user journey, deliberately later, assumptions, shared contracts |
 | Project skills | [`.agents/skills/`](../../.agents/skills/) (Claude: symlinks in `.claude/skills/`) | `project-init`, `ui-ux-pro-max` (design system), `taste-skill` (art direction, visual polish), `web-design-guidelines`, `playwright-cli`, `gh-fix-ci`, `gh-address-comments`, `to-tickets`, `ponytail` (smallest change), `ponytail-review` (code review), `emil-design-eng` (UI polish), `animate`, `review-animations`, `animation-performance`, `break-ui` (worst-case data); Codex only (Claude uses the plugins): `frontend-design`, `superpowers/` |
 | Agent roles | `.claude/agents/`, `.codex/agents/` | `scout` (find code), `reviewer` (find defects), `tester` (run checks, report failures) |
-| Claude plugins | `.claude/settings.json` | superpowers (TDD, planning, review, debugging), frontend-design; optional: Codex plugin for Claude (`/codex:review`) |
+| Claude plugins | `.claude/settings.json` | superpowers (TDD, planning, review, debugging), frontend-design, mattpocock-skills (`/mattpocock-skills:<name>`: `grill-with-docs`, `triage`, `wayfinder`, `improve-codebase-architecture`, …; where it overlaps with superpowers or `to-tickets`, the workflow in `AGENTS.md` decides); optional: Codex plugin for Claude (`/codex:review`) |
 | GitHub | `.github/` | CI (`app`, `ci`, `docker`), PR template with evidence, task/bug issue forms |
 
 Third-party skills are committed as plain copies; sources and licenses are in
