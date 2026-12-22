@@ -5,9 +5,9 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
-use browser_model::{Command, Effect, ModelError, State, loadable_url, origin};
-use browser_webview::{DialogKind, Event};
+use kivo_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
+use kivo_model::{Command, Effect, ModelError, State, loadable_url, origin};
+use kivo_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
 /// split while the split is visible (`docs/contracts/bridge.md`, State).
@@ -184,7 +184,7 @@ pub fn revived_tab(command: &Command, effect: &Effect) -> Option<String> {
 /// How long a tab stays hidden before its page is discarded when nothing is set.
 pub const DISCARD_AFTER_DEFAULT: Duration = Duration::from_secs(10 * 60);
 
-/// The discard threshold from the `BROWSER_DISCARD_AFTER_SECS` setting (whole seconds): unset
+/// The discard threshold from the `KIVO_DISCARD_AFTER_SECS` setting (whole seconds): unset
 /// or not a number keeps [`DISCARD_AFTER_DEFAULT`], `0` turns discarding off.
 pub fn discard_threshold(setting: Option<OsString>) -> Duration {
     setting
@@ -195,7 +195,7 @@ pub fn discard_threshold(setting: Option<OsString>) -> Duration {
 
 /// What keeps a hidden page loaded although its time is up: discarding it would stop or lose
 /// something the user cares about. `typed` and `audio` cover the page's current document only
-/// (the webview resets them when a new document commits); see [`browser_webview::Page`].
+/// (the webview resets them when a new document commits); see [`kivo_webview::Page`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keep {
     /// The page played sound.
@@ -371,7 +371,7 @@ pub fn restored(mut state: State) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::Split;
+    use kivo_model::Split;
 
     fn with_tabs(urls: &[&str]) -> (State, Vec<String>) {
         let mut state = State::default();

@@ -4,9 +4,9 @@
 //! A directory another local user could write to is skipped ([`trusted`]):
 //!
 //! 1. `filters/` next to the executable: the release package (`scripts/package.sh` puts the
-//!    binary at `browser/browser-app`, so the lists go to `browser/filters/*.txt`);
+//!    binary at `kivo/kivo`, so the lists go to `kivo/filters/*.txt`);
 //! 2. `$DATA_DIR/filters` (written by `scripts/fetch_filters.py`);
-//! 3. `filters/` in the profile (`~/.local/share/browser-dev/filters`);
+//! 3. `filters/` in the profile (`~/.local/share/kivo/filters`);
 //! 4. debug builds only: `data/raw/filters` of this checkout. Release builds never look there.
 
 use std::ffi::OsString;
@@ -14,7 +14,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use browser_shield::Shield;
+use kivo_shield::Shield;
 
 /// The directories searched for filter lists, in order (see the module docs). `exe` is the
 /// running executable, `profile` the profile root.
@@ -184,7 +184,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_shield::Decision;
+    use kivo_shield::Decision;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("app-filters-{name}-{}", std::process::id()));
@@ -245,16 +245,16 @@ mod tests {
     #[test]
     fn lists_are_searched_next_to_the_binary_then_data_dir_then_profile() {
         let dirs = lists_dirs(
-            Some(Path::new("/opt/browser/browser-app")),
+            Some(Path::new("/opt/kivo/kivo")),
             Some("/data".into()),
-            Path::new("/home/u/.local/share/browser"),
+            Path::new("/home/u/.local/share/kivo"),
         );
         assert_eq!(
             dirs[..3],
             [
-                PathBuf::from("/opt/browser/filters"),
+                PathBuf::from("/opt/kivo/filters"),
                 PathBuf::from("/data/filters"),
-                PathBuf::from("/home/u/.local/share/browser/filters"),
+                PathBuf::from("/home/u/.local/share/kivo/filters"),
             ]
         );
         let without = lists_dirs(None, None, Path::new("/p"));

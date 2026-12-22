@@ -3,13 +3,13 @@
 
 Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build:
 
-    xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/browser/browser-app
+    xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/kivo/kivo
 
 For each tab count (default 1 and 20) the script starts the browser twice, each time with a
 fresh, temporary profile: "cold" compiles the shield's filter lists into the profile's
 `shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
 later start. `DATA_DIR` is dropped from the environment, so the lists are the ones the binary
-finds by itself (the package's `browser/filters/`); the table says whether any were loaded.
+finds by itself (the package's `kivo/filters/`); the table says whether any were loaded.
 Each start opens that many pages, each from its own local HTTP server on 127.0.0.N (a separate
 site per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
 load only when shown, so the script then shows every tab once (Ctrl+Tab, needs `xdotool`) and
@@ -21,7 +21,7 @@ returns to the first. It reports:
   PSS splits them; PSS is the honest total.
 
 With --discard-after N, every tab count gets a third, warm start with the browser's discard
-threshold set to N seconds (`BROWSER_DISCARD_AFTER_SECS`): after the tabs were shown it waits
+threshold set to N seconds (`KIVO_DISCARD_AFTER_SECS`): after the tabs were shown it waits
 until every hidden tab has been discarded (N seconds plus one check period) and then measures.
 
 Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
@@ -140,9 +140,9 @@ def measure(
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
         # Without --discard-after, the browser's default (600 s) never triggers in a run.
-        env.pop("BROWSER_DISCARD_AFTER_SECS", None)
+        env.pop("KIVO_DISCARD_AFTER_SECS", None)
         if discard is not None:
-            env["BROWSER_DISCARD_AFTER_SECS"] = str(discard)
+            env["KIVO_DISCARD_AFTER_SECS"] = str(discard)
         log = Path(tmp, "stderr.log")
         start = time.monotonic()
         with log.open("w") as stderr:  # the browser keeps its own copy of the descriptor
@@ -198,7 +198,7 @@ def main() -> None:
         at = args.index("--")
         args, extra = args[:at], args[at + 1 :]
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("binary", help="browser-app executable")
+    parser.add_argument("binary", help="kivo executable")
     parser.add_argument("--tabs", type=int, nargs="+", default=[1, 20])
     parser.add_argument("--settle", type=float, default=10.0, help="idle seconds before memory")
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a paint")
@@ -221,7 +221,7 @@ def main() -> None:
     )
     print("|---|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
-        with tempfile.TemporaryDirectory(prefix="browser-shield-") as shield:
+        with tempfile.TemporaryDirectory(prefix="kivo-shield-") as shield:
             for n, discard in enumerate(runs):  # cold, warm, then warm with discarding
                 r = measure(
                     opts.binary,

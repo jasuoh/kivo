@@ -76,7 +76,7 @@ jobs:
             ~/.cargo/git
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Release build
-        run: cargo build --release -p browser-app
+        run: cargo build --release -p kivo
       - name: Package and check the size budget
         # CI never downloads: the committed sample list stands in for the real lists (about
         # 6.4 MB unpacked, 1.6 MB compressed; docs/size.md).

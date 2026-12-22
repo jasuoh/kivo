@@ -4,8 +4,8 @@
 
 use std::sync::RwLock;
 
-use browser_shield::{Decision, Shield};
 use cef::ResourceType;
+use kivo_shield::{Decision, Shield};
 
 static SHIELD: RwLock<Option<Shield>> = RwLock::new(None);
 

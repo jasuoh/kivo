@@ -6,8 +6,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use browser_model::downloads::{Download, DownloadState, can_open, status_text};
-use browser_model::{Command, History, Icon, Space, Split, State, Tab};
 use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
     DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
@@ -15,6 +13,8 @@ use gpui::{
     SharedString, Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, img,
     percentage, point, prelude::*, px, relative, svg,
 };
+use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
+use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
 
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
 use crate::favicon;
@@ -26,7 +26,7 @@ use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 
 /// The browser chrome. Render it as the window's root view, feed it every new
-/// `browser_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
+/// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
 /// emits (`cx.subscribe(&chrome, |chrome, command: &Command, cx| ...)`). Subscribe inside the
 /// window's build closure: the first frame already reports `ContentBounds`.
 pub struct Chrome {
@@ -484,7 +484,7 @@ impl Chrome {
         cx.notify();
     }
 
-    /// Shows an error (the `Display` text of a `browser_model::ModelError`) as a toast.
+    /// Shows an error (the `Display` text of a `kivo_model::ModelError`) as a toast.
     pub fn show_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.toast_generation += 1;
         let generation = self.toast_generation;

@@ -771,73 +771,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "browser-app"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "browser-chrome",
- "browser-model",
- "browser-shield",
- "browser-webview",
- "gpui",
- "gpui_platform",
-]
-
-[[package]]
-name = "browser-chrome"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "browser-model",
- "gpui",
- "gpui_platform",
- "image",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
- "unicode-segmentation",
- "url",
-]
-
-[[package]]
-name = "browser-hardening"
-version = "0.1.0"
-
-[[package]]
-name = "browser-model"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "browser-shield"
-version = "0.1.0"
-dependencies = [
- "adblock",
-]
-
-[[package]]
-name = "browser-webview"
-version = "0.1.0"
-dependencies = [
- "browser-chrome",
- "browser-hardening",
- "browser-model",
- "browser-shield",
- "cef",
- "futures",
- "gpui",
- "gpui_platform",
- "image",
- "smallvec",
- "url",
-]
-
-[[package]]
 name = "built"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3295,6 +3228,73 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "kivo"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gpui",
+ "gpui_platform",
+ "kivo-chrome",
+ "kivo-model",
+ "kivo-shield",
+ "kivo-webview",
+]
+
+[[package]]
+name = "kivo-chrome"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "kivo-model",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-segmentation",
+ "url",
+]
+
+[[package]]
+name = "kivo-hardening"
+version = "0.1.0"
+
+[[package]]
+name = "kivo-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "kivo-shield"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+]
+
+[[package]]
+name = "kivo-webview"
+version = "0.1.0"
+dependencies = [
+ "cef",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "kivo-chrome",
+ "kivo-hardening",
+ "kivo-model",
+ "kivo-shield",
+ "smallvec",
+ "url",
+]
 
 [[package]]
 name = "kurbo"

@@ -19,8 +19,8 @@ use crate::keys;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
-use browser_model::downloads::GestureGate;
-use browser_shield::Decision;
+use kivo_model::downloads::GestureGate;
+use kivo_shield::Decision;
 
 /// What a webview reports to its owner. Everything here is untrusted page data, already
 /// cleaned: text is plain and capped, URLs passed the page-URL rule.

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use browser_model::{
+use kivo_model::{
     Command, Effect, History, HistoryRange, MAX_HISTORY_AGE_SECS, MAX_HISTORY_VISITS, State,
 };
 
@@ -127,7 +127,7 @@ fn search_is_per_space() {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#112233".into(),
-            icon: browser_model::Icon::Work,
+            icon: kivo_model::Icon::Work,
         })
         .unwrap();
     assert!(urls(&history, &state, "example").is_empty());

@@ -26,7 +26,7 @@ Notes:
 - The lists are data loaded at runtime and are never committed. No uBlock Origin source code is
   used; `crates/shield` builds on Brave's `adblock` crate (MPL-2.0).
 - The release package ships them (decision [0003](../docs/decisions/0003-ship-filter-lists.md)):
-  `scripts/package.sh` copies them to `browser/filters/` with the GPLv3 text
+  `scripts/package.sh` copies them to `kivo/filters/` with the GPLv3 text
   (`data/licenses/GPL-3.0.txt`, the FSF text) and a `CREDITS` file. EasyList and EasyPrivacy are
   shipped under their GPLv3 option. A new list needs a credits line in `scripts/package.sh`, or
   packaging fails.

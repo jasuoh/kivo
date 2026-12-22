@@ -1,9 +1,9 @@
 //! Command bar logic without UI: which suggestions a query produces and which
-//! `browser_model::Command` each one sends.
+//! `kivo_model::Command` each one sends.
 
 use std::collections::{HashMap, HashSet};
 
-use browser_model::{
+use kivo_model::{
     Command, DEFAULT_SEARCH_URL, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input,
 };
 
@@ -428,7 +428,7 @@ fn is_bidi_control(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::Bookmark;
+    use kivo_model::Bookmark;
 
     fn palette() -> Vec<String> {
         vec!["#4f9d8a".into(), "#d0894b".into()]

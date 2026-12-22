@@ -4,17 +4,17 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use browser_chrome::{
-    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
-};
-use browser_model::Split;
-use browser_model::downloads::{Download, DownloadState};
-use browser_model::{Command, State};
 use gpui::{
     AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, MouseExitEvent,
     Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
+use kivo_chrome::{
+    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
+    PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
+};
+use kivo_model::Split;
+use kivo_model::downloads::{Download, DownloadState};
+use kivo_model::{Command, State};
 
 struct Harness<'a> {
     chrome: Entity<Chrome>,
@@ -24,7 +24,7 @@ struct Harness<'a> {
 }
 
 async fn open(initial: State, cx: &mut TestAppContext) -> Harness<'_> {
-    cx.update(browser_chrome::init);
+    cx.update(kivo_chrome::init);
     let state = Rc::new(RefCell::new(initial.clone()));
     let sent = Rc::new(RefCell::new(Vec::new()));
     // Subscribe inside the build closure, before the first frame, as the app does.
@@ -158,7 +158,7 @@ async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
             Command::NewSpace {
                 name: "Space 2".into(),
                 color: Theme::default().color.space_palette[1].clone(),
-                icon: browser_model::Icon::Work,
+                icon: kivo_model::Icon::Work,
             },
             Command::ActivateSpace {
                 space_id: first.clone()
@@ -628,7 +628,7 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#5b8def".into(),
-            icon: browser_model::Icon::Work,
+            icon: kivo_model::Icon::Work,
         })
         .unwrap();
     // One tab in "Work", two in the first space, which is active.
@@ -1112,7 +1112,7 @@ async fn command_bar_finds_history_and_opens_it(cx: &mut TestAppContext) {
     let mut initial = state_with_tabs(&["example.com"]);
     let tab = initial.spaces[0].tabs[0].id.clone();
     initial.tab_mut(&tab).unwrap().url = "https://docs.rs/".into();
-    let mut history = browser_model::History::default();
+    let mut history = kivo_model::History::default();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

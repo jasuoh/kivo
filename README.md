@@ -91,7 +91,7 @@ On Linux with Rust:
 ```bash
 python3 scripts/fetch_filters.py   # once: the filter lists, into data/raw/
 export CEF_PATH=$HOME/.cache/cef   # Chromium (about 1 GB) is downloaded here once
-cargo run -p browser-app
+cargo run -p kivo
 ```
 
 With only `make` and Docker or Podman, no root ([`docs/docker.md`](docs/docker.md)):
@@ -101,7 +101,7 @@ make run    # the browser on your desktop; make test runs all checks
 ```
 
 On a 42 school machine use `make run-42`: cache and build go to `/goinfre/$USER`. The interface
-alone, without Chromium: `cargo run -p browser-chrome --example demo`.
+alone, without Chromium: `cargo run -p kivo-chrome --example demo`.
 
 ## How it is built
 

@@ -8,16 +8,16 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use browser_chrome::{
-    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
-};
-use browser_model::downloads::Downloads;
-use browser_model::{Command, Effect, History, ProtectedContentPrompts, State};
-use browser_webview::{DownloadEvent, Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
     prelude::*,
 };
+use kivo_chrome::{
+    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
+};
+use kivo_model::downloads::Downloads;
+use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
+use kivo_webview::{DownloadEvent, Event, JsDialog, WebView};
 
 use crate::session::Session;
 use crate::tabs::{
@@ -48,7 +48,7 @@ pub struct Browser {
     pages: HashMap<String, Page>,
     /// When each hidden page was hidden.
     hidden_since: HashMap<String, Instant>,
-    /// The `BROWSER_DISCARD_AFTER_SECS` setting; zero turns discarding off.
+    /// The `KIVO_DISCARD_AFTER_SECS` setting; zero turns discarding off.
     discard_after: Duration,
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
@@ -143,7 +143,7 @@ impl Browser {
             cx.subscribe(
                 &chrome,
                 |this, _, action: &DownloadAction, _| match *action {
-                    DownloadAction::Cancel(id) => browser_webview::cancel_download(id),
+                    DownloadAction::Cancel(id) => kivo_webview::cancel_download(id),
                     DownloadAction::Open(id) => this
                         .downloads
                         .get(id)
@@ -162,14 +162,14 @@ impl Browser {
             this.save_now();
             async {}
         });
-        browser_webview::set_shield_enabled(state.shield.enabled);
+        kivo_webview::set_shield_enabled(state.shield.enabled);
         let mut this = Self {
             shield_enabled: state.shield.enabled,
             state,
             chrome,
             pages: HashMap::new(),
             hidden_since: HashMap::new(),
-            discard_after: discard_threshold(std::env::var_os("BROWSER_DISCARD_AFTER_SECS")),
+            discard_after: discard_threshold(std::env::var_os("KIVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
             committed: HashMap::new(),
@@ -205,8 +205,8 @@ impl Browser {
             std::env::var_os("HOME"),
             std::env::var_os("XDG_CONFIG_HOME"),
         );
-        let Some(mut events) = dir.and_then(browser_webview::enable_downloads) else {
-            eprintln!("browser: downloads off (no HOME, or enabled twice)");
+        let Some(mut events) = dir.and_then(kivo_webview::enable_downloads) else {
+            eprintln!("kivo: downloads off (no HOME, or enabled twice)");
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -240,7 +240,7 @@ impl Browser {
     /// A later launch on the same profile (#107): its page URLs ([`crate::relaunch_urls`]) open
     /// as tabs in the active space, and the window comes forward even without one.
     fn listen_for_relaunches(&self, window: &Window, cx: &mut Context<Self>) {
-        let mut relaunches = browser_webview::relaunches();
+        let mut relaunches = kivo_webview::relaunches();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(args) = relaunches.next().await {
                 let urls = crate::relaunch_urls(args);
@@ -395,7 +395,7 @@ impl Browser {
         self.sync(window, cx);
     }
 
-    fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&browser_webview::Page)) {
+    fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&kivo_webview::Page)) {
         if let Some(page) = self.pages.get(tab_id) {
             f(page.view.read(cx).page());
         }
@@ -658,7 +658,7 @@ impl Browser {
 
         if self.state.shield.enabled != self.shield_enabled {
             self.shield_enabled = self.state.shield.enabled;
-            browser_webview::set_shield_enabled(self.shield_enabled);
+            kivo_webview::set_shield_enabled(self.shield_enabled);
         }
         let active = visible.iter().find(|id| self.state_active(id)).cloned();
         self.state.shield.blocked_on_active_tab = active
