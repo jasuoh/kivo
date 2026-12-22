@@ -94,7 +94,9 @@ the browser.** Therefore:
     CEF reports when it asks (the page being left, never the model's `tab.url`, which already
     holds a typed target); another dialog without a frame URL shows "This page". Message and
     prompt default are plain text capped at 1000 characters; the `beforeunload` message is never
-    shown ("Leave site?" / "Reload site?" with Stay and Leave). A new dialog takes keyboard
+    shown ("Leave site?" / "Reload site?" with Stay and Leave). A `beforeunload` raised by a
+    cross-origin iframe is shown and counted as the top page's origin, like in Chrome (CEF names
+    no frame). A new dialog takes keyboard
     focus only if focus is already in its tab (its page or its previous dialog); otherwise it
     waits until the user activates its tab, clicks it, or focus comes back to its tab's page
     (the command bar closes). Dialogs are counted per tab and the origin of the main frame URL
@@ -166,7 +168,9 @@ the browser.** Therefore:
   and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
   origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
-  the opener wrote, until the popup commits another URL.
+  the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`
+  frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
+  popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a
   blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does. Like the

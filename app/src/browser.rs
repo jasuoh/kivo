@@ -447,7 +447,7 @@ impl Browser {
                             if url == "about:blank" {
                                 // Its opener can write it: show the opener's origin (Spoofing).
                                 self.chrome.update(cx, |chrome, cx| {
-                                    chrome.set_opener(&new_id, opener_url, cx)
+                                    chrome.set_opener(&new_id, tab_id, opener_url, cx)
                                 });
                             }
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));

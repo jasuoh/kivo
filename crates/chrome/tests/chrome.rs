@@ -978,6 +978,29 @@ async fn in_split_view_a_dialog_covers_only_its_half(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn leaving_a_split_tab_from_the_bar_does_not_focus_its_dialog(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let state = {
+        let mut state = h.state.borrow().clone();
+        state.apply(split(&ids[1], &ids[0], 0.5)).unwrap();
+        state
+    };
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    // b (left, active) asks while the command bar has the focus, then Ctrl+Tab goes to a.
+    h.cx.simulate_keystrokes("ctrl-l");
+    show_with(&mut h, &ids[1], dialog(DialogKind::Confirm, "?"), false);
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(h.user_commands().last(), Some(&activate(&ids[0])));
+    assert!(
+        !dialog_focused(&mut h, &ids[1]),
+        "Enter would answer b's dialog while a is active"
+    );
+}
+
+#[gpui::test]
 async fn long_origins_and_messages_wrap_inside_the_dialog(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let id = tab_ids(&h)[0].clone();

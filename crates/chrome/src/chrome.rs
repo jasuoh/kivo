@@ -16,9 +16,12 @@ use gpui::{
     percentage, point, prelude::*, px, relative, svg,
 };
 
-use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin};
+use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
 use crate::favicon;
-use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
+use crate::palette::{
+    self, BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions,
+    without_userinfo,
+};
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 
@@ -387,30 +390,31 @@ impl Chrome {
     /// reports for the opener's frame): while the tab stays on `about:blank`, the chrome shows
     /// that page's origin instead of `about:blank`, because the opener can write the popup's
     /// content (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits
-    /// another URL or closes.
-    pub fn set_opener(&mut self, tab_id: &str, opener_url: &str, cx: &mut Context<Self>) {
-        self.openers.insert(tab_id.to_owned(), origin(opener_url));
+    /// another URL or closes. An opener that is itself such a popup (`opener_tab`, on
+    /// `about:blank`) passes on the origin it shows.
+    pub fn set_opener(
+        &mut self,
+        tab_id: &str,
+        opener_tab: &str,
+        opener_url: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = match self.openers.get(opener_tab) {
+            Some(inherited) if opener_url == "about:blank" => inherited.clone(),
+            _ => origin(opener_url),
+        };
+        self.openers.insert(tab_id.to_owned(), origin);
         cx.notify();
     }
 
-    /// The address a tab shows: the opener's origin for a popup on `about:blank`, otherwise
-    /// the tab's URL without user info.
+    /// The address a tab shows ([`palette::shown_url`]).
     fn shown_url(&self, tab: &Tab) -> String {
-        match self.openers.get(&tab.id) {
-            Some(origin) if tab.url == "about:blank" => origin.clone(),
-            _ => without_userinfo(&tab.url),
-        }
+        palette::shown_url(tab, &self.openers)
     }
 
-    /// A tab's label: its title, or its shown address while it has no title of its own. A
-    /// popup on `about:blank` always shows its opener's origin: the opener writes its title too.
+    /// A tab's label ([`palette::tab_label`]).
     fn tab_label(&self, tab: &Tab) -> String {
-        let popup = tab.url == "about:blank" && self.openers.contains_key(&tab.id);
-        if popup || tab.title.is_empty() || tab.title == tab.url {
-            self.shown_url(tab)
-        } else {
-            tab.title.clone()
-        }
+        palette::tab_label(tab, &self.openers)
     }
 
     /// Shows a new state (after every applied command or webview event).
@@ -443,9 +447,10 @@ impl Chrome {
         self.state = state;
         if let Some(tab) = active_tab(&self.state)
             && was_active.as_deref() != Some(tab.id.as_str())
-            && self.dialog_ui.contains_key(&tab.id)
         {
-            self.focus_dialog = Some(tab.id.clone());
+            // Also drops a pending focus for the tab left behind: in split view its dialog is
+            // still on screen and would get the keys meant for the new tab.
+            self.focus_dialog = self.dialog_ui.contains_key(&tab.id).then(|| tab.id.clone());
         }
         let tab_ids: std::collections::HashSet<String> = self
             .state
@@ -526,7 +531,7 @@ impl Chrome {
             .map(|d| {
                 // The field is named by the page's (plain, capped) question, else the title.
                 let label = if d.message.is_empty() {
-                    format!("{} says", d.origin)
+                    says(&d.origin)
                 } else {
                     d.message.clone()
                 };
@@ -789,7 +794,7 @@ impl Chrome {
         };
         let text = match mode {
             BarMode::Navigate => active_tab(&self.state)
-                .map(|t| t.url.clone())
+                .map(|t| without_userinfo(&t.url))
                 .filter(|u| u != "about:blank")
                 .unwrap_or_default(),
             BarMode::NewTab => String::new(),
@@ -848,6 +853,7 @@ impl Chrome {
             &query,
             bar.mode,
             &self.state,
+            &self.openers,
             &history,
             &self.theme.color.space_palette,
             self.theme.size.title_max_chars,
@@ -1103,19 +1109,6 @@ fn icon_path(icon: Icon) -> &'static str {
         Icon::Book => "icons/book.svg",
         Icon::Music => "icons/music.svg",
         Icon::Globe => "icons/globe.svg",
-    }
-}
-
-/// `url` without its user info (`https://bank@evil.example/` shows as
-/// `https://evil.example/`), so it cannot pose as another site; unparsable text unchanged.
-fn without_userinfo(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-            parsed.into()
-        }
-        _ => url.to_owned(),
     }
 }
 
@@ -2490,11 +2483,7 @@ impl Chrome {
                 Some(dialog.origin.clone()),
                 "Changes you made may not be saved.".to_owned(),
             ),
-            _ => (
-                format!("{} says", dialog.origin),
-                None,
-                dialog.message.clone(),
-            ),
+            _ => (says(&dialog.origin), None, dialog.message.clone()),
         };
         let (accept_label, cancel_label) = match dialog.kind {
             DialogKind::Alert => ("OK", None),
@@ -2953,6 +2942,7 @@ mod tests {
         chrome.update(cx, |chrome, cx| {
             chrome.set_opener(
                 &popup,
+                &opener,
                 "https://user:pw@login.opener.example:8443/a?b#c",
                 cx,
             )
@@ -2967,6 +2957,16 @@ mod tests {
         chrome.read_with(cx, |chrome, _| {
             let tab = find_tab(&chrome.state, &popup).unwrap();
             assert_eq!(favicon::tile_letter(&chrome.shown_url(tab)), "L");
+        });
+        // A popup this popup opens shows the same origin, not "about:blank".
+        let nested = state.open_page_tab(&popup, "about:blank", true).unwrap();
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_state(state.clone(), cx);
+            chrome.set_opener(&nested, &popup, "about:blank", cx);
+        });
+        chrome.read_with(cx, |chrome, _| {
+            let tab = find_tab(&chrome.state, &nested).unwrap();
+            assert_eq!(chrome.shown_url(tab), origin);
         });
         // ... and drops it once the popup commits another URL, for good.
         let tab = state.tab_mut(&popup).unwrap();

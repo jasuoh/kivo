@@ -81,17 +81,22 @@ pub(crate) fn collapsible(kind: ResourceType) -> bool {
 /// JavaScript that collapses the elements of a frame that load `url`, which the shield just
 /// blocked, as uBlock Origin does: no broken-image icon and no empty frame where an ad was.
 /// It hides the matching elements now and every later one whose load fails with that URL
-/// (the blocked request may fail before or after the script runs). Run in the frame that
+/// (the blocked request may fail before or after the script runs). All calls in a document
+/// share one `error` listener and one URL set, kept on the document: a listener per URL would
+/// run them all for every failed load. Adding the same listener again is a no-op, and restores
+/// it after `document.open()` removed it. Run in the frame that
 /// holds the element: the requesting frame, or the parent of a blocked `<iframe>`.
 /// App-to-page only, in the page's main world like [`cosmetic_script`]; the page learns
 /// nothing it could not see from the failed load.
 pub(crate) fn collapse_script(url: &str) -> String {
     format!(
-        "(()=>{{const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
-         const f=e=>{{if(!(e instanceof Element)||!e.matches(q))return;\
-         for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&v.split('#')[0]===u)\
+        "(()=>{{const u={},d=document,k=Symbol.for('collapsed'),\
+         q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
+         let c=d[k];if(!c){{const s=new Set(),f=e=>{{if(!(e instanceof Element)||!e.matches(q))return;\
+         for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&s.has(v.split('#')[0]))\
          return e.style.setProperty('display','none','important');}};\
-         document.querySelectorAll(q).forEach(f);addEventListener('error',x=>f(x.target),true);}})();",
+         c={{s,f,l:x=>f(x.target)}};Object.defineProperty(d,k,{{value:c}});}}\
+         c.s.add(u);d.querySelectorAll(q).forEach(c.f);d.addEventListener('error',c.l,true);}})();",
         js_string(url)
     )
 }
