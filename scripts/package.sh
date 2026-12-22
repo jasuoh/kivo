@@ -6,9 +6,9 @@
 #
 # Usage: scripts/package.sh [release-dir] [out-dir]
 #   release-dir  `target/release` after `cargo build --release -p browser-app`
-#                (default: $CARGO_TARGET_DIR/release, else target/release)
+#                (default: $CARGO_TARGET_DIR/release, else target/release of this repository)
 #   out-dir      where `browser/` and `kivo-linux-x86_64.tar.xz` go
-#                (default: $CARGO_TARGET_DIR/package, else target/package)
+#                (default: $CARGO_TARGET_DIR/package, else target/package of this repository)
 # Budgets in MB (MiB), overridable: MAX_UNPACKED_MB, MAX_COMPRESSED_MB. Locales: LOCALES.
 # Filter lists: every *.txt in FILTERS_DIR (default: $DATA_DIR/filters, else data/raw/filters,
 # written by scripts/fetch_filters.py). This script downloads nothing.
@@ -16,8 +16,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
-release=${1:-${CARGO_TARGET_DIR:-target}/release}
-out=${2:-${CARGO_TARGET_DIR:-target}/package}
+release=${1:-${CARGO_TARGET_DIR:-$root/target}/release}
+out=${2:-${CARGO_TARGET_DIR:-$root/target}/package}
 locales=${LOCALES:-en-US}
 filters=${FILTERS_DIR:-${DATA_DIR:-$root/data/raw}/filters}
 max_unpacked_mb=${MAX_UNPACKED_MB:-360}
@@ -90,6 +90,8 @@ for file in libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.jso
 done
 for locale in $locales; do
   cp "$release/locales/$locale.pak" "$pkg/locales/"
+  # Its grammatical gender siblings (en-US_FEMININE.pak, ...), if any: a few bytes each.
+  find "$release/locales" -name "${locale}_*.pak" -exec cp {} "$pkg/locales/" \;
 done
 
 # The CEF build ships libcef.so with debug symbols (about 1.4 GB of 1.7 GB).

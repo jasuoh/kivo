@@ -51,6 +51,11 @@ directory with lists is used (`app/src/filters.rs`), so a package ignores lists 
 6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
 in the background.
 
+The package measures size; it is not an installer. Its `chrome-sandbox` is not setuid, so where
+unprivileged user namespaces are blocked (Ubuntu 24.04, AppArmor) it needs `chown root` and
+`chmod 4755`, or an AppArmor profile (#17). Only en-US ships, so `navigator.language` and
+`Accept-Language` are en-US for everyone, which also gives sites less to fingerprint.
+
 CI never calls external services, so the CI job `package` packages the committed sample list
 (`FILTERS_DIR=data/sample/filters`, 1 KB): it checks the copy and credits step, and its sizes
 (343 MB / 111 MB) are 6.4 MB unpacked and 1.6 MB compressed below a real package. Keep that
@@ -84,7 +89,7 @@ local pages, each tab its own site on `127.0.0.N`, shows every tab once
 (tabs from the command line load only when shown), lets it idle for 10 s and sums memory over all
 browser processes. PSS splits shared pages between processes and is the number to compare; RSS
 counts them once per process (1 tab: about 1 GB, 20 tabs: about 3.3 GB). First paint is the time
-until the page's colour shows on the X screen. Needs Pillow and `xdotool`.
+until the page's colour shows on the X screen. Needs Pillow >= 12.1 and `xdotool`.
 
 ### Discarded tabs
 

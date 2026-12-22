@@ -25,7 +25,7 @@ threshold set to N seconds (`BROWSER_DISCARD_AFTER_SECS`): after the tabs were s
 until every hidden tab has been discarded (N seconds plus one check period) and then measures.
 
 Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
-Needs Pillow (`PIL.ImageGrab`) for the screen polling.
+Needs Pillow >= 12.1 (`PIL.ImageGrab`, `Image.get_flattened_data`) for the screen polling.
 """
 
 import argparse
@@ -87,6 +87,21 @@ def memory_kib(pids: list[int]) -> tuple[int, int]:
     return rss, pss
 
 
+def stop(browser: subprocess.Popen) -> None:
+    """Ends the browser and every process of its group, also when the main process is gone."""
+    if browser.poll() is None:
+        browser.terminate()
+        try:
+            browser.wait(10)
+        except subprocess.TimeoutExpired:
+            pass
+    try:
+        os.killpg(browser.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # nothing left
+    browser.wait()
+
+
 def page_painted() -> bool:
     image = ImageGrab.grab(xdisplay=None).convert("RGB").resize((160, 100))
     hits = sum(1 for pixel in image.get_flattened_data() if pixel == PAGE_RGB)
@@ -100,12 +115,12 @@ def measure(
     timeout: float,
     extra: list[str],
     shield: Path,
+    warm: bool,
     discard: int | None = None,
 ) -> dict:
-    """One start. `shield` holds a cached `shield.dat` (and its stamp) for a warm start, or is
-    empty for a cold one, which leaves the compiled lists there. `discard`: the discard
+    """One start. A cold one leaves its compiled lists (`shield.dat` and its stamp, if any lists
+    were found) in `shield`, a `warm` one starts with them. `discard`: the discard
     threshold in seconds; the memory is read once every hidden tab is discarded."""
-    warm = any(shield.iterdir())
     with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
         for n in range(1, tabs + 1):
             Path(tmp, f"tab-{n}.html").write_text(PAGE.format(n=n))
@@ -157,12 +172,7 @@ def measure(
             pids = descendants(browser.pid)
             rss, pss = memory_kib(pids)
         finally:
-            os.killpg(browser.pid, signal.SIGTERM)
-            try:
-                browser.wait(10)
-            except subprocess.TimeoutExpired:
-                os.killpg(browser.pid, signal.SIGKILL)
-                browser.wait()
+            stop(browser)
             for server in servers:
                 server.shutdown()
         lists = "no filter lists" not in log.read_text()
@@ -212,9 +222,16 @@ def main() -> None:
     print("|---|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
         with tempfile.TemporaryDirectory(prefix="browser-shield-") as shield:
-            for discard in runs:  # cold, warm, then warm with discarding
+            for n, discard in enumerate(runs):  # cold, warm, then warm with discarding
                 r = measure(
-                    opts.binary, tabs, opts.settle, opts.timeout, extra, Path(shield), discard
+                    opts.binary,
+                    tabs,
+                    opts.settle,
+                    opts.timeout,
+                    extra,
+                    Path(shield),
+                    n > 0,
+                    discard,
                 )
                 paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
                 lists = "loaded" if r["lists"] else "none (blocks nothing)"

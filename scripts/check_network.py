@@ -11,7 +11,11 @@ fresh, temporary profile and Chromium's network log (`--log-net-log`), clicks in
 types (needs `xdotool`; a spellcheck dictionary download only starts once a page asks for
 spellchecking, so idle alone is not enough), then leaves the browser alone for --idle seconds
 (default 120). It exits 1 and lists every host when the network log names any host that is not
-loopback; it exits 2 when the typing did not reach the page (then the check proved nothing).
+loopback. It exits 2 when nothing was proved: the typing did not reach the page, `xdotool` is
+missing, the browser exited early or its network log is missing or cut off.
+
+It covers the hosts, URLs and socket addresses in Chromium's network log, not traffic Chromium
+does not log there (for example WebRTC media over UDP).
 
 Arguments after `--` go to the browser (containers running as root need `--no-sandbox`).
 Standard library only; never contacts anything but 127.0.0.1.
@@ -40,8 +44,22 @@ PAGE = b"""<!doctype html><title>network check</title>
 
 # Schemes that never leave the machine.
 LOCAL_SCHEMES = {"about", "blob", "chrome", "chrome-extension", "data", "devtools", "file"}
-# Network-log parameters that name a host or URL.
-HOST_KEYS = ("url", "original_url", "host", "host_port", "server_address", "proxy_server")
+# Network-log parameters that name a host, URL or socket address (a string or a list of them).
+HOST_KEYS = (
+    "url",
+    "original_url",
+    "host",
+    "host_port",
+    "server_address",
+    "proxy_server",
+    "address",
+    "address_list",
+    "remote_address",
+)
+
+
+class CheckError(Exception):
+    """The check could not run to its end, so it proved nothing (exit 2)."""
 
 
 class Page(http.server.BaseHTTPRequestHandler):
@@ -84,38 +102,53 @@ def is_local(host: str) -> bool:
 
 def remote_hosts(net_log: Path) -> dict[str, str]:
     """Every non-loopback host in a Chromium network log, with the first value naming it."""
-    text = net_log.read_text()
+    try:
+        text = net_log.read_text()
+    except OSError as error:
+        raise CheckError(f"no network log: {error}") from error
     try:
         log = json.loads(text)
     except json.JSONDecodeError:
         # A browser that did not shut down cleanly leaves the event list unterminated.
-        log = json.loads(text.rstrip().rstrip(",") + "]}")
+        try:
+            log = json.loads(text.rstrip().rstrip(",") + "]}")
+        except json.JSONDecodeError as error:
+            raise CheckError(f"unreadable network log: {error}") from error
     found: dict[str, str] = {}
     for event in log.get("events", []):
         params = event.get("params") or {}
         for key in HOST_KEYS:
-            value = params.get(key)
-            if not isinstance(value, str) or not value:
-                continue
-            host = host_of(value)
-            if host and not is_local(host):
-                found.setdefault(host, value)
+            values = params.get(key)
+            for value in values if isinstance(values, list) else [values]:
+                if not isinstance(value, str) or not value:
+                    continue
+                host = host_of(value)
+                if host and not is_local(host):
+                    found.setdefault(host, value)
     return found
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to browser-app")
-    parser.add_argument("--idle", type=float, default=120, help="seconds to idle after typing")
-    parser.add_argument("--keep", action="store_true", help="keep the profile and network log")
-    parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
-    args = parser.parse_args()
+def stop(browser: subprocess.Popen) -> None:
+    """Ends the browser and every process of its group, also when the main process is gone."""
+    if browser.poll() is None:
+        browser.terminate()
+        try:
+            browser.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+    try:
+        os.killpg(browser.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # nothing left
+    browser.wait()
 
+
+def record(args: argparse.Namespace, tmp: Path) -> Path:
+    """Runs the browser with its profile in `tmp`, types and idles; returns its network log."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
 
-    tmp = Path(tempfile.mkdtemp(prefix="browser-network-check-"))
     net_log = tmp / "net-log.json"
     env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"))
     browser = subprocess.Popen(
@@ -132,29 +165,40 @@ def main() -> int:
             subprocess.run(["xdotool", "mousemove", "640", "400", "click", "1"], check=True)
             subprocess.run(["xdotool", "type", "--delay", "50", "thsi is mispeled "], check=True)
             time.sleep(1)
+        if browser.poll() is None and Page.typed > 0:
+            print(f"typed into the page ({Page.typed} keystrokes seen), idling {args.idle:.0f} s")
+            time.sleep(args.idle)
         if browser.poll() is not None:
-            print(f"browser exited with {browser.returncode}", file=sys.stderr)
-            return 2
+            raise CheckError(f"browser exited with {browser.returncode}")
         if Page.typed == 0:
-            print("typing never reached the page: nothing was checked", file=sys.stderr)
-            return 2
-        print(f"typed into the page ({Page.typed} keystrokes seen), idling {args.idle:.0f} s")
-        time.sleep(args.idle)
+            raise CheckError("typing never reached the page")
     finally:
-        if browser.poll() is None:
-            os.killpg(browser.pid, signal.SIGTERM)
-            try:
-                browser.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                os.killpg(browser.pid, signal.SIGKILL)
-                browser.wait()
+        stop(browser)
         server.shutdown()
+    return net_log
 
-    hosts = remote_hosts(net_log)
-    if args.keep:
-        print(f"profile and network log kept in {tmp}")
-    else:
-        shutil.rmtree(tmp, ignore_errors=True)
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("binary", help="path to browser-app")
+    parser.add_argument("--idle", type=float, default=120, help="seconds to idle after typing")
+    parser.add_argument("--keep", action="store_true", help="keep the profile and network log")
+    parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
+    args = parser.parse_args()
+
+    tmp = Path(tempfile.mkdtemp(prefix="browser-network-check-"))
+    try:
+        if not shutil.which("xdotool"):
+            raise CheckError("xdotool is not installed")
+        hosts = remote_hosts(record(args, tmp))
+    except (CheckError, OSError, subprocess.CalledProcessError) as error:
+        print(f"nothing was checked: {error}", file=sys.stderr)
+        return 2
+    finally:
+        if args.keep:
+            print(f"profile and network log kept in {tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
     if hosts:
         print("FAIL: the browser contacted hosts nobody asked for:")
         for host, value in sorted(hosts.items()):

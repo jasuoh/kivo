@@ -213,7 +213,7 @@ CEF still loads them with the updater off was not checked.
   OAuth credentials from the command line, bypassing the environment-variable cleanup. `app`
   removes them in `apply_switches` (`OAUTH_SWITCHES`, #105); names checked against CEF 158 `libcef.so`.
 - Whether CEF 158 is really silent is checked by `scripts/check_network.py` (#76), not here.
-  It starts `browser-app` under Xvfb with a fresh profile and a local page, types into a text
+  Run it under `xvfb-run`: it starts `browser-app` with a fresh profile and a local page, types into a text
   field, idles (120 s by default) and fails on any connection to a non-local host in the
   network log. This crate only proves that each entry is present and documented.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
