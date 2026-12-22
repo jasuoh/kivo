@@ -83,15 +83,35 @@ fn prefix(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// The index of the character (as listed by [`char_lengths`]) at byte `offset` of `text`.
-fn char_index(text: &str, offset: usize) -> usize {
-    text[..offset].chars().count()
+/// The UTF-8 length of each character of `text`, for an AccessKit text run. A character is a
+/// grapheme, which is what the caret steps over; one too long for a `u8` is split.
+fn char_lengths(text: &str) -> Vec<u8> {
+    let mut lengths = Vec::new();
+    for mut grapheme in text.graphemes(true) {
+        while !grapheme.is_empty() {
+            let part = prefix(grapheme, u8::MAX.into()).len();
+            lengths.push(part as u8);
+            grapheme = &grapheme[part..];
+        }
+    }
+    lengths
 }
 
-/// The UTF-8 length of each character of `text`, for an AccessKit text run. Characters, not
-/// graphemes: every caret position is a character boundary, and a length always fits a `u8`.
-fn char_lengths(text: &str) -> Vec<u8> {
-    text.chars().map(|c| c.len_utf8() as u8).collect()
+/// The selection `range` (bytes) as the anchor and focus (caret) indices into `lengths`
+/// ([`char_lengths`]). An offset inside a character counts as its start.
+fn selection_indices(lengths: &[u8], range: &Range<usize>, reversed: bool) -> (usize, usize) {
+    let index = |offset: usize| {
+        let mut end = 0;
+        lengths
+            .iter()
+            .take_while(|len| {
+                end += usize::from(**len);
+                end <= offset
+            })
+            .count()
+    };
+    let (start, end) = (index(range.start), index(range.end));
+    if reversed { (end, start) } else { (start, end) }
 }
 
 /// Emitted after every change of the text.
@@ -733,12 +753,7 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.content.clone();
-        let (start, end) = (self.selected_range.start, self.selected_range.end);
-        let (anchor, focus) = if self.selection_reversed {
-            (end, start)
-        } else {
-            (start, end)
-        };
+        let (selected_range, reversed) = (self.selected_range.clone(), self.selection_reversed);
         div()
             .id("text-input")
             .role(accesskit::Role::TextInput)
@@ -755,11 +770,13 @@ impl Render for TextInput {
                 let run_id = tree.synthetic_node_id("run");
                 let mut run = accesskit::Node::new(accesskit::Role::TextRun);
                 run.set_value(content.to_string());
-                run.set_character_lengths(char_lengths(&content));
+                let lengths = char_lengths(&content);
+                let (anchor, focus) = selection_indices(&lengths, &selected_range, reversed);
+                run.set_character_lengths(lengths);
                 tree.push_child(run_id, run);
-                let position = |offset| accesskit::TextPosition {
+                let position = |character_index| accesskit::TextPosition {
                     node: run_id,
-                    character_index: char_index(&content, offset),
+                    character_index,
                 };
                 tree.parent_node()
                     .set_text_selection(accesskit::TextSelection {
@@ -863,10 +880,30 @@ mod tests {
     #[test]
     fn selection_offsets_count_characters() {
         // "héllo": é is two bytes; byte offsets 1..3 cover one character.
-        assert_eq!(char_index("héllo", 3), 2);
-        assert_eq!(char_index("héllo", 0), 0);
-        assert_eq!(char_index("héllo", 6), 5);
-        assert_eq!(char_lengths("hé"), vec![1, 2]);
+        let lengths = char_lengths("héllo");
+        assert_eq!(lengths, [1, 2, 1, 1, 1]);
+        assert_eq!(selection_indices(&lengths, &(1..3), false), (1, 2));
+        assert_eq!(selection_indices(&lengths, &(1..3), true), (2, 1));
+        assert_eq!(selection_indices(&lengths, &(6..6), false), (5, 5), "end");
+        assert_eq!(selection_indices(&[], &(0..0), false), (0, 0));
+    }
+
+    #[test]
+    fn characters_are_what_the_caret_steps_over() {
+        // e + combining acute (3 bytes), and a family of three joined emoji (18 bytes).
+        let text = "e\u{301}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}x";
+        let lengths = char_lengths(text);
+        assert_eq!(lengths, [3, 18, 1]);
+        assert_eq!(selection_indices(&lengths, &(3..21), false), (1, 2));
+        assert_eq!(
+            selection_indices(&lengths, &(1..1), false),
+            (0, 0),
+            "inside"
+        );
+        // A grapheme longer than a u8 is split at a char boundary, nothing is lost.
+        let long = format!("e{}", "\u{301}".repeat(200));
+        let lengths = char_lengths(&long);
+        assert_eq!(lengths, [255, 146]);
     }
 
     #[gpui::test]
