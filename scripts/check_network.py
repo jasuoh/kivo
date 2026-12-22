@@ -11,9 +11,10 @@ fresh, temporary profile and Chromium's network log (`--log-net-log`), clicks in
 types (needs `xdotool`; a spellcheck dictionary download only starts once a page asks for
 spellchecking, so idle alone is not enough), does the same in a space with its own logins (a
 separate Chromium context with its own background services, #10), then leaves the browser alone
-for --idle seconds (default 120). It exits 1 and lists every host when the network log names any host that is not
-loopback. It exits 2 when nothing was proved: the typing did not reach both pages, `xdotool` is
-missing, the browser exited early or its network log is missing or cut off.
+for --idle seconds (default 120). It exits 1 and lists every host when the network log names any
+host that is not loopback (a UDP socket that sent nothing contacted nobody). It exits 2 when
+nothing was proved: the typing did not reach both pages, `xdotool` is missing, the browser exited
+early or its network log is missing or cut off.
 
 It covers the hosts, URLs and socket addresses in Chromium's network log, not traffic Chromium
 does not log there (for example WebRTC media over UDP).
@@ -116,8 +117,17 @@ def remote_hosts(net_log: Path) -> dict[str, str]:
             log = json.loads(text.rstrip().rstrip(",") + "]}")
         except json.JSONDecodeError as error:
             raise CheckError(f"unreadable network log: {error}") from error
+    # Connecting a UDP socket sends nothing. Chromium does it to Google's DNS address to see
+    # whether the system has an IPv6 route, so it counts only if the socket sent something.
+    events = log.get("events", [])
+    types = log.get("constants", {}).get("logEventTypes", {})
+    if "UDP_CONNECT" not in types or "UDP_BYTES_SENT" not in types:
+        raise CheckError("the network log does not name its UDP events")
+    sent = {e["source"]["id"] for e in events if e["type"] == types["UDP_BYTES_SENT"]}
     found: dict[str, str] = {}
-    for event in log.get("events", []):
+    for event in events:
+        if event["type"] == types["UDP_CONNECT"] and event["source"]["id"] not in sent:
+            continue
         params = event.get("params") or {}
         for key in HOST_KEYS:
             values = params.get(key)
