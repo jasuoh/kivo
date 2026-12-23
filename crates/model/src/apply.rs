@@ -123,7 +123,7 @@ impl State {
     /// Applies one chrome command. On error the state is unchanged.
     pub fn apply(&mut self, command: Command) -> Result<Effect, ModelError> {
         match command {
-            Command::Ready | Command::OpenSettings => Ok(Effect::SendState),
+            Command::OpenSettings => Ok(Effect::SendState),
             Command::NewTab { input } => {
                 let input = input.as_deref().unwrap_or("");
                 Ok(self.open_tab(&resolve_input(input, self.search_engine)))

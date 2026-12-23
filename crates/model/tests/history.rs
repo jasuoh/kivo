@@ -442,3 +442,21 @@ fn a_title_only_names_the_visit_its_tab_recorded() {
         "A"
     );
 }
+
+#[test]
+fn a_page_that_keeps_changing_its_title_does_not_grow_the_file() {
+    let dir = temp_dir();
+    let path = dir.join("history.jsonl");
+    let mut history = History::open(&path, NOW).unwrap();
+    let (mut state, tab) = state_with("https://ticker.example/");
+    history.record(&state, &tab, NOW).unwrap();
+    for i in 0..2_500 {
+        state.tab_mut(&tab).unwrap().title = format!("ticker {i}");
+        history.retitle(&state, &tab).unwrap();
+    }
+    let lines = fs::read_to_string(&path).unwrap().lines().count();
+    assert!(lines <= 1_001, "{lines} lines for one visit");
+    let read = History::open(&path, NOW).unwrap();
+    let found = read.search(&state.active_space_id, "ticker", NOW, 5);
+    assert_eq!(found[0].title, "ticker 2499");
+}

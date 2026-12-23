@@ -126,6 +126,50 @@ pub fn page_may_close(
             .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| t.id == tab_id))
 }
 
+/// Whether a download that starts in `tab_id` leaves it empty: a page opened the tab at the file
+/// (`target="_blank"`) and nothing committed in it. A popup opened at `about:blank` counts as
+/// committed from the start (its opener can have written content into it) and stays. So does a
+/// tab whose opener is gone: without a tab the download would end with it ([`opener_is_open`]).
+pub fn opened_only_to_download(
+    state: &State,
+    committed: &HashMap<String, String>,
+    opened_by_page: &HashMap<String, String>,
+    tab_id: &str,
+) -> bool {
+    page_may_close(state, opened_by_page, tab_id)
+        && !committed.contains_key(tab_id)
+        && opened_by_page
+            .get(tab_id)
+            .is_some_and(|opener| opener_is_open(state, opener))
+}
+
+/// Whether the tab whose page opened a download still exists, in any space: a page kept without a
+/// tab for its download ends with it.
+pub fn opener_is_open(state: &State, opener: &str) -> bool {
+    state.space_of(opener).is_some()
+}
+
+/// Whether an event of a page kept without a tab for its download ends that page: it does more
+/// than download (its opener navigated it, or it opens something), which belongs in a tab. Its
+/// first navigation still stops loading: that became the download.
+pub fn ends_download_page(event: &Event) -> bool {
+    !matches!(
+        event,
+        Event::LoadingChanged { loading: false, .. }
+            | Event::BlockedCount(_)
+            | Event::Tooltip(_)
+            | Event::StatusMessage(_)
+    )
+}
+
+/// Whether the space still exists and still uses `storage`: if not, what runs in it must end.
+pub fn space_keeps_storage(state: &State, space_id: &str, storage: Option<&str>) -> bool {
+    state
+        .spaces
+        .iter()
+        .any(|s| s.id == space_id && state.storage_of_space(s) == storage)
+}
+
 /// The visible tabs whose page is fullscreen, and what the chrome's notice must do compared
 /// with `before` (the last result): `Some(true)` when a fullscreen page came on screen (a page
 /// entered fullscreen, or a tab still fullscreen became visible again), `Some(false)` when none
@@ -416,6 +460,65 @@ mod tests {
         }
         let ids = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
         (state, ids)
+    }
+
+    #[test]
+    fn only_an_empty_tab_a_page_opened_closes_for_its_download() {
+        let (mut state, ids) = with_tabs(&["a.example"]);
+        let mut open = |url| state.open_page_tab(&ids[0], url, true).unwrap();
+        let (file, blank) = (open("https://a.example/file.zip"), open("about:blank"));
+        let by_page = HashMap::from([
+            (file.clone(), ids[0].clone()),
+            (blank.clone(), ids[0].clone()),
+        ]);
+        let mut committed = HashMap::from([(blank.clone(), "about:blank".to_owned())]);
+        let closes =
+            |committed: &_, id: &str| opened_only_to_download(&state, committed, &by_page, id);
+        assert!(closes(&committed, &file));
+        assert!(
+            !closes(&committed, &blank),
+            "its opener can have written it"
+        );
+        assert!(!closes(&committed, &ids[0]), "the user opened it");
+        assert!(!closes(&committed, "gone"));
+        committed.insert(file.clone(), "https://a.example/".to_owned());
+        assert!(!closes(&committed, &file), "it shows a page");
+
+        committed.remove(&file);
+        assert!(opener_is_open(&state, &ids[0]));
+        let tab_id = ids[0].clone();
+        state.apply(Command::CloseTab { tab_id }).unwrap();
+        assert!(!opener_is_open(&state, &ids[0]));
+        assert!(
+            !opened_only_to_download(&state, &committed, &by_page, &file),
+            "without its opener the tab stays and keeps its download"
+        );
+    }
+
+    #[test]
+    fn a_page_kept_for_its_download_ends_when_it_does_anything_else() {
+        let loading = |loading| Event::LoadingChanged {
+            loading,
+            can_go_back: false,
+            can_go_forward: false,
+        };
+        assert!(!ends_download_page(&loading(false)));
+        assert!(ends_download_page(&loading(true)));
+        assert!(ends_download_page(&Event::AddressChanged(
+            "https://a.example/".to_owned()
+        )));
+        assert!(ends_download_page(&Event::Closed));
+    }
+
+    #[test]
+    fn a_deleted_space_or_storage_ends_what_runs_in_it() {
+        let mut state = State::default();
+        let id = state.spaces[0].id.clone();
+        let old = state.storage_of_space(&state.spaces[0]).map(str::to_owned);
+        assert!(space_keeps_storage(&state, &id, old.as_deref()));
+        assert!(!space_keeps_storage(&state, "gone", old.as_deref()));
+        state.apply(Command::ClearBrowsingData).unwrap();
+        assert!(!space_keeps_storage(&state, &id, old.as_deref()));
     }
 
     #[test]

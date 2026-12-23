@@ -6,8 +6,7 @@ types in `crates/model` together.
 **Status (2026-12-16): wired in (#7).** `app/` runs the Rust chrome (`crates/chrome`) with
 one webview (`crates/webview`) per tab; the Svelte spike from decision 0001 (`browser://`
 scheme, `cefQuery` bridge) is gone. Rules below that the code does not meet yet are listed as
-follow-ups in #7's PR. Aligning the model's doc comments and dropping `AppMessage` and the JSON
-derives is tracked in #24.
+follow-ups in #7's PR.
 
 Everything runs in one Rust process (plus CEF's own sub-processes). The chrome (`crates/chrome`),
 the app (`app/`) and the webviews (`crates/webview`) talk through **direct Rust calls and
@@ -143,6 +142,11 @@ the browser.** Therefore:
     the page's for opaque URLs), progress and state. Nothing is opened automatically; "Open"
     exists only for finished files whose type does not run code and that have no execute bit,
     otherwise only "Show in folder". The list is kept in memory only.
+    A tab a page opened only to download (`target="_blank"`: its page never commits) closes when
+    the download starts, if its opener's tab is still there; its page stays alive, unseen, until the download ends. If that page does
+    more than that (its opener navigates it), or its opener's tab, its space or its storage goes,
+    it is closed and the download cancelled. Script its opener put into it runs until then, like
+    in a hidden tab.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
 - **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
@@ -190,6 +194,8 @@ the browser.** Therefore:
   the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`
   frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
   popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info.
+- **Service workers.** The shield also checks the requests a service worker makes. They belong to
+  no page, so no tab counts them.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a
   blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does. Like the
@@ -229,7 +235,6 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 
 | Command | Fields | Effect |
 |---|---|---|
-| `Ready` | — | chrome is up; app renders the restored session (may be removed, see #24) |
 | `Navigate` | `input` | URL if it parses as one (scheme added if missing), else a search, in the active tab (new tab if none) |
 | `NewTab` | `input?` | open a tab in the active space and make it active |
 | `ActivateTab` / `CloseTab` | `tab_id` | |
@@ -278,7 +283,8 @@ title change, favicon (converted to a `data:` URL by the app), loading start/sto
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
 dropped the pending dialog), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
-load, unique across webviews) and `Closed`. A page's `window.close()` closes its tab only if a
+load, unique across webviews), `Crashed` (the renderer died: a toast; the page is never reloaded on its
+own) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
 app adds it as a tab in the opener's space without going through `NewTab` or `resolve_input`

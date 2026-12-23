@@ -1,7 +1,7 @@
 //! The window's root view: owns the `State` (single source of truth), the chrome and one
 //! webview per open tab. Chrome commands go through `State::apply` and their `Effect`s run on
 //! the webviews; webview events update the model; every change re-renders the chrome and saves
-//! the session (debounced). Contract: `docs/contracts/bridge.md`.
+//! the session (shortly after a change). Contract: `docs/contracts/bridge.md`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -23,12 +23,13 @@ use crate::filters::FilterLists;
 use crate::session::Session;
 use crate::tabs::{
     Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
-    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open,
-    tabs_with_new_storage, track_hidden, visible_tabs,
+    discarded_tabs, ends_download_page, fullscreen_on_screen, navigation_pending,
+    opened_only_to_download, opener_is_open, page_may_close, record_page_event, reopen_url,
+    retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
+    tabs_to_open, tabs_with_new_storage, track_hidden, visible_tabs,
 };
 
-/// How long the session waits for more changes before it is written.
+/// How long after a change the session is written, together with the changes until then.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// The longest pause between two checks for hidden pages to discard.
@@ -39,6 +40,17 @@ const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct Page {
     view: Entity<WebView>,
+    _events: Subscription,
+}
+
+/// The page of a closed tab whose download still runs ([`Browser::close_download_tab`]).
+struct DownloadPage {
+    /// The tab whose page opened it.
+    opener: String,
+    space_id: String,
+    storage: Option<String>,
+    /// Dropping it closes the browser, which cancels the download.
+    _view: Entity<WebView>,
     _events: Subscription,
 }
 
@@ -77,9 +89,13 @@ pub struct Browser {
     session: Session,
     /// The local history; the chrome's command bar searches it.
     history: Rc<RefCell<History>>,
-    save_generation: u64,
+    /// A write of the session is due ([`SAVE_DELAY`]).
+    save_scheduled: bool,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
+    /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
+    /// its browser stays until the download ends, because it would take the download with it.
+    download_pages: HashMap<u32, DownloadPage>,
     filter_lists: FilterLists,
     /// The day the filter lists in use were downloaded, if known.
     filters_date: Option<String>,
@@ -167,7 +183,7 @@ impl Browser {
                         .unwrap_or_default(),
                 },
             );
-        // The last changes are written on quit, without waiting for the debounce. Closing the
+        // The last changes are written on quit, without waiting for [`SAVE_DELAY`]. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
             this.save_now();
@@ -191,8 +207,9 @@ impl Browser {
             protected: ProtectedContentPrompts::default(),
             session,
             history,
-            save_generation: 0,
+            save_scheduled: false,
             downloads: Downloads::default(),
+            download_pages: HashMap::new(),
             filter_lists,
             filters_date,
             updating_filters: false,
@@ -227,7 +244,8 @@ impl Browser {
         };
         cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = events.next().await {
-                let updated = this.update(cx, |this, cx| this.on_download(event, cx));
+                let updated =
+                    this.update_in(cx, |this, window, cx| this.on_download(event, window, cx));
                 if updated.is_err() {
                     break;
                 }
@@ -236,10 +254,18 @@ impl Browser {
         .detach();
     }
 
-    fn on_download(&mut self, event: DownloadEvent, cx: &mut Context<Self>) {
+    fn on_download(&mut self, event: DownloadEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            DownloadEvent::Started(download) => self.downloads.start(download),
-            DownloadEvent::Updated { id, state } => self.downloads.update(id, state),
+            DownloadEvent::Started { download, browser } => {
+                self.close_download_tab(download.id, browser, window, cx);
+                self.downloads.start(download);
+            }
+            DownloadEvent::Updated { id, state } => {
+                if state.is_finished() {
+                    self.download_pages.remove(&id);
+                }
+                self.downloads.update(id, state);
+            }
             DownloadEvent::Moved { id, path } => self.downloads.moved(id, path),
             DownloadEvent::Blocked { origin } => {
                 let notice = format!("Blocked a download from {origin}");
@@ -251,6 +277,75 @@ impl Browser {
         let items = self.downloads.items().to_vec();
         self.chrome
             .update(cx, |chrome, cx| chrome.set_downloads(items, cx));
+    }
+
+    /// Closes the empty tab of a link that opened a new tab only to download (`target="_blank"`):
+    /// its page never commits. The user would close it, and the download with it.
+    fn close_download_tab(
+        &mut self,
+        download: u32,
+        browser: Option<i32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self
+            .pages
+            .iter()
+            .find(|(_, p)| browser.is_some() && p.view.read(cx).page().id() == browser)
+            .map(|(id, _)| id.clone())
+            .filter(|id| {
+                opened_only_to_download(&self.state, &self.committed, &self.opened_by_page, id)
+            })
+        else {
+            return;
+        };
+        if let (Some(page), Some(space)) = (self.pages.get(&tab_id), self.state.space_of(&tab_id)) {
+            let view = page.view.clone();
+            view.read(cx).page().set_hidden(true);
+            // Its opener can still navigate or script it: it ends with the first event that shows
+            // it does more, and at the latest with its opener's tab (`sync`).
+            let events = cx.subscribe(&view, move |this, _, event: &Event, _| {
+                if ends_download_page(event) {
+                    this.download_pages.remove(&download);
+                }
+            });
+            let page = DownloadPage {
+                opener: self
+                    .opened_by_page
+                    .get(&tab_id)
+                    .cloned()
+                    .unwrap_or_default(),
+                space_id: space.id.clone(),
+                storage: self.state.storage_of_space(space).map(str::to_owned),
+                _view: view,
+                _events: events,
+            };
+            self.download_pages.insert(download, page);
+        }
+        self.close_page_tab(&tab_id, window, cx);
+        self.sync(window, cx);
+    }
+
+    /// Closes a tab a page opened; its opener is shown again, not the neighbour (which may be
+    /// discarded), and takes the keyboard focus if the tab had it.
+    fn close_page_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let had_focus = self
+            .pages
+            .get(tab_id)
+            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+        let opener = self.opened_by_page.get(tab_id).cloned();
+        if let Ok(Effect::Closed { tab_ids }) =
+            close_page_opened_tab(&mut self.state, tab_id, opener.as_deref())
+        {
+            for id in tab_ids {
+                self.pages.remove(&id);
+                self.forget(&id, cx);
+            }
+        }
+        if had_focus {
+            self.sync(window, cx);
+            self.focus_active(window, cx);
+        }
     }
 
     /// A later launch on the same profile (#107): its page URLs ([`crate::relaunch_urls`]) open
@@ -386,12 +481,16 @@ impl Browser {
             }
         };
         // Clearing history and deleting a space delete visits.
-        crate::history::on_effect(
+        let cleared = crate::history::on_effect(
             &mut self.history.borrow_mut(),
             &user_command,
             &effect,
             crate::history::now(),
         );
+        if let Err(error) = cleared {
+            eprintln!("app: cannot delete from the history file: {error}");
+            self.notify_user("The history could not be deleted from the disk.", cx);
+        }
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
@@ -520,9 +619,12 @@ impl Browser {
     }
 
     /// After a command that may have changed which storage tabs use (#10): closes the pages that
-    /// are in the wrong one (`sync` opens the visible ones again), then deletes the storages no
+    /// are in the wrong one, with their downloads (`sync` opens the visible ones again), then deletes the storages no
     /// space uses any more. Returns the tabs of those pages.
     fn storage_changed(&mut self, before: &State, cx: &mut Context<Self>) -> Vec<String> {
+        let state = &self.state;
+        self.download_pages
+            .retain(|_, p| space_keeps_storage(state, &p.space_id, p.storage.as_deref()));
         let tabs = tabs_with_new_storage(before, &self.state);
         for id in &tabs {
             self.pages.remove(id);
@@ -593,7 +695,9 @@ impl Browser {
                     Some(new_id) => match popup.adopt() {
                         Some(page) => {
                             if url == "about:blank" {
-                                // Its opener can write it: show the opener's origin (Spoofing).
+                                // Its opener can write it: it shows a page although CEF reports
+                                // no commit, under the opener's origin (Spoofing).
+                                self.committed.insert(new_id.clone(), url.clone());
                                 self.chrome.update(cx, |chrome, cx| {
                                     chrome.set_opener(&new_id, tab_id, opener_url, cx)
                                 });
@@ -684,25 +788,21 @@ impl Browser {
                     self.sync(window, cx);
                     return;
                 }
-                let had_focus = self
-                    .pages
-                    .get(tab_id)
-                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
-                // Its opener is shown again, not the neighbour (which may be discarded).
-                let opener = self.opened_by_page.get(tab_id).cloned();
-                if let Ok(Effect::Closed { tab_ids }) =
-                    close_page_opened_tab(&mut self.state, tab_id, opener.as_deref())
-                {
-                    for id in tab_ids {
-                        self.pages.remove(&id);
-                        self.forget(&id, cx);
-                    }
-                }
-                if had_focus {
-                    self.sync(window, cx);
-                    self.focus_active(window, cx);
+                self.close_page_tab(tab_id, window, cx);
+            }
+            Event::Crashed => {
+                // Never reloaded automatically: it could crash again at once.
+                let Some(tab) = self.state.tab_mut(tab_id) else {
                     return;
-                }
+                };
+                tab.loading = false;
+                // Not a typed target that has not committed: another site's page crashed.
+                let url = self.committed.get(tab_id).unwrap_or(&tab.url);
+                let notice = format!(
+                    "The page {} crashed. Reload it to go on.",
+                    kivo_model::origin(url)
+                );
+                self.notify_user(notice, cx);
             }
             Event::ProtectedContentRequested { page_url, load } => {
                 // At most one prompt per page load; none once allowed (#89).
@@ -776,6 +876,9 @@ impl Browser {
         // A dialog whose tab is gone is cancelled (dropping it answers Cancel / Stay).
         retain_open_tabs(&mut self.dialogs, &self.state);
         retain_open_tabs(&mut self.committed, &self.state);
+        let state = &self.state;
+        self.download_pages
+            .retain(|_, p| opener_is_open(state, &p.opener));
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
             if let Some(url) = reopen_url(&self.state, &self.committed, &id) {
@@ -864,22 +967,22 @@ impl Browser {
             == Some(tab_id)
     }
 
-    /// Writes the session once no change came for [`SAVE_DELAY`].
+    /// Writes the session [`SAVE_DELAY`] after the first change since the last write. Not after
+    /// the last one: a page that changes its title all the time would put it off for ever.
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if !self
-            .session
-            .changed(&session_state(&self.state, &self.committed))
+        if self.save_scheduled
+            || !self
+                .session
+                .changed(&session_state(&self.state, &self.committed))
         {
             return;
         }
-        self.save_generation += 1;
-        let generation = self.save_generation;
+        self.save_scheduled = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             this.update(cx, |this, _| {
-                if this.save_generation == generation {
-                    this.save_now();
-                }
+                this.save_scheduled = false;
+                this.save_now();
             })
             .ok();
         })

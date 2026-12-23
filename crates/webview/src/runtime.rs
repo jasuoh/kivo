@@ -32,7 +32,6 @@ use crate::{components, profile, storage};
 /// ours (docs/privacy.md, "Security trade-offs"). Changes with every CEF update.
 pub const CHROMIUM_RELEASED: u64 = 1_796_083_200;
 
-/// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
 pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
@@ -69,6 +68,7 @@ impl Relaunches {
     }
 }
 
+/// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 pub(crate) static OPEN_BROWSERS: Mutex<Option<HashMap<i32, cef::Browser>>> = Mutex::new(None);
 
 /// Why CEF could not start.
@@ -94,10 +94,23 @@ impl fmt::Display for InitError {
 
 impl std::error::Error for InitError {}
 
-/// Must be the first call in `main`. Every Chromium sub-process (renderer, GPU, utility) runs
+/// Removes the variables Chromium reads Google API keys and OAuth clients from: a key the user set
+/// for their own programs (`GOOGLE_API_KEY`) must not turn Google services on.
+fn remove_google_env() {
+    for name in kivo_hardening::GOOGLE_API_KEY_ENV_VARS {
+        // SAFETY: called first in `main` ([`run_subprocess`]), while the process has one thread.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::remove_var(name)
+        };
+    }
+}
+
+/// Must be the first call in `main`, before any thread starts. Every Chromium sub-process (renderer, GPU, utility) runs
 /// this binary: for them it runs the process to completion and returns `Some(exit code)`; in
 /// the browser process it returns `None`.
 pub fn run_subprocess() -> Option<i32> {
+    remove_google_env();
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
     let is_browser = args
@@ -468,6 +481,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             apply_prefs(cef::request_context_get_global_context());
+            storage::watch_shared_workers();
             components::start();
         }
 

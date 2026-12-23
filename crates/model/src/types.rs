@@ -1,6 +1,4 @@
-//! Types of the bridge contract (`docs/contracts/bridge.md`). Serde is for the session file;
-//! `AppMessage` and the `Deserialize` derive on `Command` belong to the old JSON bridge and stay
-//! until #7 replaces it in `app/`.
+//! Types of the bridge contract (`docs/contracts/bridge.md`). Serde is for the session file only.
 
 use serde::{Deserialize, Serialize};
 
@@ -87,8 +85,7 @@ pub struct Bookmark {
 }
 
 /// Which part of a space's history `ClearHistory` deletes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryRange {
     LastHour,
     LastDay,
@@ -150,28 +147,9 @@ pub enum Icon {
     Globe,
 }
 
-/// Messages from the app to the old JSON chrome (removed with the JSON bridge in #7).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum AppMessage {
-    State {
-        state: State,
-    },
-    /// Shown as a toast.
-    Error {
-        message: String,
-    },
-}
-
 /// Commands from the chrome to the app.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Ready,
     Navigate {
         input: String,
     },
@@ -196,7 +174,6 @@ pub enum Command {
         color: String,
         icon: Icon,
         /// With its own logins and site data (#10), or sharing them.
-        #[serde(default = "on")]
         isolated: bool,
     },
     ActivateSpace {
