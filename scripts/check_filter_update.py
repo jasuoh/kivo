@@ -20,6 +20,7 @@ need `--no-sandbox`). Standard library only; never contacts anything but 127.0.0
 
 import argparse
 import http.server
+import json
 import os
 import shutil
 import subprocess
@@ -155,8 +156,16 @@ class Browser:
         return self.log.read_text(errors="replace").count("filter lists not updated")
 
 
+def pass_onboarding(session: Path) -> None:
+    """Accepts the first-run screen, which takes every key until then (#11)."""
+    xdotool("key", "Return")
+    wait("the first-run screen stayed",
+         lambda: session.exists() and "onboarding" not in json.loads(session.read_text()))
+
+
 def first_run(args, browser: Browser, updated: Path) -> None:
     wait("the page never opened", lambda: Server.probes > 3, 60)
+    pass_onboarding(updated.with_name("session.json"))
     check("no list is requested without the command", not Server.listed)
 
     for mode in ["missing", "redirect", "web page", "cut off", "too large"]:

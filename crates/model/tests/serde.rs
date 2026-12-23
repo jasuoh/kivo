@@ -34,7 +34,9 @@ fn contract_example() -> State {
         },
         protected_content: false,
         glass: true,
+        security_updates: false,
         shared_storage: None,
+        ..State::default()
     }
 }
 

@@ -385,7 +385,10 @@ pub fn tabs_with_new_storage(before: &State, after: &State) -> Vec<String> {
 pub fn changes_storage(command: &Command) -> bool {
     matches!(
         command,
-        Command::MoveTab { .. } | Command::ClearSiteData { .. } | Command::DeleteSpace { .. }
+        Command::MoveTab { .. }
+            | Command::ClearSiteData { .. }
+            | Command::ClearBrowsingData
+            | Command::DeleteSpace { .. }
     )
 }
 
@@ -1044,6 +1047,9 @@ mod tests {
         assert_eq!(run(move_to(&ids[0], isolated)), [ids[0].clone()]);
         assert_eq!(run(clear(isolated)), [ids[0].clone()]);
         assert_eq!(run(clear(&first)), [ids[1].clone()]);
+        let mut all = ids.clone();
+        all.sort();
+        assert_eq!(run(Command::ClearBrowsingData), all);
         // Closed tabs are not reopened.
         let space_id = isolated.clone();
         assert_eq!(run(Command::DeleteSpace { space_id }), none);

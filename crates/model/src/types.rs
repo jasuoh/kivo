@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::input::SearchEngine;
+
 /// The full browser state: the chrome renders it after every change, the app saves it as the
 /// session file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,10 +23,23 @@ pub struct State {
     /// session only when off.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub glass: bool,
+    /// The user turned on security updates (#29): the browser fetches the current CRLSet and
+    /// certificate data from Google. Off by default; written to the session only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub security_updates: bool,
     /// The storage of every space without its own ([`Space::storage`]); `None` is the engine's
     /// default one. Clearing the shared site data replaces it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_storage: Option<String>,
+    /// The first-run screen is still open (#11): only a profile without a session starts with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onboarding: bool,
+    /// Developer mode: the chrome shows the UI only developers need. Off: Everyday mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub developer_mode: bool,
+    /// Where typed words are searched.
+    #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
+    pub search_engine: SearchEngine,
 }
 
 /// A space: its own pinned tabs, tabs, active tab and split view.
@@ -224,12 +239,30 @@ pub enum Command {
     ClearSiteData {
         space_id: String,
     },
+    /// Delete the history, cookies and site data of every space (#11).
+    ClearBrowsingData,
+    /// Developer mode on, or Everyday mode.
+    SetDeveloperMode {
+        enabled: bool,
+    },
+    SetSearchEngine {
+        engine: SearchEngine,
+    },
+    /// The user is done with the first-run screen.
+    FinishOnboarding,
+    /// Show the settings page. The chrome opens it itself; the app never gets this command.
+    OpenSettings,
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {
         enabled: bool,
     },
     /// Turn the see-through window ground on or off; takes effect at once.
     SetGlass {
+        enabled: bool,
+    },
+    /// Turn security updates (CRLSet, certificate data) on or off (#29). Off stops new requests at
+    /// once; on takes effect at the next start.
+    SetSecurityUpdates {
         enabled: bool,
     },
     /// Download the shield's filter lists now (#82). The only thing that ever downloads them.

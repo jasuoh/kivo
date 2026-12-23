@@ -21,7 +21,8 @@ use std::process::ExitCode;
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use kivo_chrome::Assets;
-use kivo_model::Command;
+use kivo_model::{Command, State};
+use kivo_webview::ComponentOptIns;
 
 use crate::browser::Browser;
 use crate::filters::FilterLists;
@@ -38,9 +39,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Read before CEF starts: protected content (#89) changes CEF's switches.
+    // Read before CEF starts: protected content (#89) and security updates (#29) change CEF's
+    // switches.
     let (session, mut state) = Session::open(root.join("session.json"));
     kivo_webview::set_protected_content(state.protected_content);
+    kivo_webview::set_component_opt_ins(component_opt_ins(&state));
     if !state.protected_content {
         remove_widevine_cdm(&root);
     }
@@ -92,6 +95,14 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// What the user allows the component updater to fetch.
+pub(crate) fn component_opt_ins(state: &State) -> ComponentOptIns {
+    ComponentOptIns {
+        protected_content: state.protected_content,
+        security_updates: state.security_updates,
+    }
+}
+
 /// Where Chromium's component updater installs the Widevine CDM (and its Linux hint file
 /// `latest-component-updated-widevine-cdm`): the CEF root cache path, Chromium's user data dir.
 const WIDEVINE_CDM_DIR: &str = "WidevineCdm";
@@ -128,6 +139,17 @@ pub(crate) fn relaunch_urls(args: impl IntoIterator<Item = String>) -> Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_setting_opts_in_to_its_own_components() {
+        let mut state = State::default();
+        assert_eq!(component_opt_ins(&state), ComponentOptIns::default());
+        state.security_updates = true;
+        assert!(component_opt_ins(&state).security_updates);
+        assert!(!component_opt_ins(&state).protected_content);
+        state.protected_content = true;
+        assert!(component_opt_ins(&state).protected_content);
+    }
 
     #[test]
     fn the_widevine_cdm_is_removed_only_from_its_directory() {

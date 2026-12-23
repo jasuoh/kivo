@@ -45,6 +45,7 @@ family = ".SystemUIFont"
 row = 13.0
 caption = 12.0
 input = 15.0
+title = 20.0
 small = 11.0
 
 [size]

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, MouseExitEvent,
-    Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    AppContext as _, Bounds, Entity, FocusHandle, Focusable as _, Modifiers, MouseButton,
+    MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use kivo_chrome::{
     Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -14,7 +14,7 @@ use kivo_chrome::{
 };
 use kivo_model::Split;
 use kivo_model::downloads::{Download, DownloadState};
-use kivo_model::{Command, State};
+use kivo_model::{Command, SearchEngine, State};
 
 struct Harness<'a> {
     chrome: Entity<Chrome>,
@@ -1360,6 +1360,30 @@ async fn not_now_and_escape_answer_no(cx: &mut TestAppContext) {
     assert_eq!(*replies.borrow(), [reply(&id, false)]);
 }
 
+fn set_build_outdated(h: &mut Harness<'_>, outdated: bool) {
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |c, cx| c.set_build_outdated(outdated, cx)));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn an_outdated_build_shows_a_notice_until_it_is_dismissed(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+    h.cx.simulate_accessibility_activation();
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("build-outdated").is_some());
+    let json =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree built");
+    assert!(json.contains("more than 60 days old"), "{json}");
+    click(&mut h, "build-outdated-dismiss".into());
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+    // The daily check finds the same: dismissed stays dismissed in this run.
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+}
+
 fn set_downloads(
     h: &mut Harness<'_>,
     downloads: Vec<Download>,
@@ -1438,4 +1462,203 @@ async fn four_pinned_tabs_share_one_row_and_show_their_name(cx: &mut TestAppCont
     h.cx.executor().advance_clock(Duration::from_secs(2));
     h.cx.run_until_parked();
     assert!(h.cx.debug_bounds("pin-tooltip").is_some());
+}
+
+fn first_run() -> State {
+    State {
+        onboarding: true,
+        ..State::default()
+    }
+}
+
+fn shown(h: &mut Harness<'_>, selector: &'static str) -> bool {
+    h.cx.run_until_parked();
+    h.cx.debug_bounds(selector).is_some()
+}
+
+#[gpui::test]
+async fn the_first_run_screen_is_done_by_keyboard_alone(cx: &mut TestAppContext) {
+    let mut h = open(first_run(), cx).await;
+    assert!(shown(&mut h, "onboarding"));
+    // It starts on the mode; Tab goes to the search engine, then to security updates.
+    h.cx.simulate_keystrokes("right tab down down tab space enter");
+    assert_eq!(
+        h.user_commands(),
+        [
+            Command::SetDeveloperMode { enabled: true },
+            Command::SetSearchEngine {
+                engine: SearchEngine::Startpage
+            },
+            Command::SetSearchEngine {
+                engine: SearchEngine::Brave
+            },
+            Command::SetSecurityUpdates { enabled: true },
+            Command::FinishOnboarding,
+        ]
+    );
+    assert!(!shown(&mut h, "onboarding"));
+    h.cx.simulate_keystrokes("ctrl-t");
+    assert!(h.bar_open(), "the browser is usable");
+}
+
+#[gpui::test]
+async fn the_first_run_screen_keeps_the_defaults_on_enter(cx: &mut TestAppContext) {
+    let mut h = open(first_run(), cx).await;
+    // Nothing else works yet, and nothing takes the focus away.
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.cx.update(|window, cx| {
+        window.focus(&page, cx);
+        window.refresh();
+    });
+    h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("ctrl-t escape ctrl-, f12");
+    assert!(!h.bar_open());
+    assert!(shown(&mut h, "onboarding"));
+    assert_eq!(h.user_commands(), []);
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [Command::FinishOnboarding]);
+    assert!(!shown(&mut h, "onboarding"));
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
+    let state = h.state.borrow();
+    assert!(!state.developer_mode && !state.security_updates);
+    assert_eq!(state.search_engine, SearchEngine::DuckDuckGo);
+}
+
+#[gpui::test]
+async fn the_first_run_screen_works_with_the_mouse(cx: &mut TestAppContext) {
+    let mut h = open(first_run(), cx).await;
+    for control in [
+        "mode-developer",
+        "engine-Kagi",
+        "security-updates",
+        "settings-done",
+    ] {
+        click(&mut h, control.into());
+    }
+    let state = h.state.borrow().clone();
+    assert!(state.developer_mode && state.security_updates && !state.onboarding);
+    assert_eq!(state.search_engine, SearchEngine::Kagi);
+    assert!(!shown(&mut h, "onboarding"));
+}
+
+#[gpui::test]
+async fn settings_open_by_shortcut_command_bar_and_sidebar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    assert!(!shown(&mut h, "settings"));
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(shown(&mut h, "settings"));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!shown(&mut h, "settings"));
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.cx.simulate_input("settings");
+    h.cx.simulate_keystrokes("down enter");
+    assert!(shown(&mut h, "settings"));
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "settings"));
+    click(&mut h, "open-settings".into());
+    assert!(shown(&mut h, "settings"));
+    assert_eq!(h.user_commands(), [], "the app never hears of it");
+}
+
+#[gpui::test]
+async fn settings_change_at_once_and_give_way_to_a_page(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-, tab up");
+    assert_eq!(h.state.borrow().search_engine, SearchEngine::Google);
+    // The command bar opens above them; Escape closes it first.
+    h.cx.simulate_keystrokes("ctrl-l escape");
+    assert!(shown(&mut h, "settings"));
+    // Another tab, or the same one again: its page shows.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert!(!shown(&mut h, "settings"));
+    h.cx.simulate_keystrokes("ctrl-,");
+    click(&mut h, "tab-row-0".into());
+    assert!(!shown(&mut h, "settings"));
+}
+
+#[gpui::test]
+async fn clear_data_asks_first_and_comes_back_to_the_settings(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-, shift-tab shift-tab enter");
+    assert!(shown(&mut h, "confirm"));
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [], "the question starts on Cancel");
+    assert!(shown(&mut h, "settings"));
+    h.cx.simulate_keystrokes("enter tab enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), [Command::ClearBrowsingData]);
+    assert!(shown(&mut h, "settings"));
+}
+
+#[gpui::test]
+async fn a_covered_protected_content_prompt_waits(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    protected_prompt(&mut h, &id, "https://a.example");
+    wait_out_the_input_delay(&mut h);
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "protected-content"));
+    h.cx.simulate_keystrokes("escape");
+    assert!(shown(&mut h, "protected-content"));
+    // Its input delay starts again: a click right after closing the settings does not count.
+    click(&mut h, "protected-content-allow".into());
+    assert!(shown(&mut h, "protected-content"));
+}
+
+/// Two tabs, the page of the active one focused as the app does it, then the settings.
+async fn settings_over_a_focused_page(cx: &mut TestAppContext) -> (Harness<'_>, FocusHandle) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let page = h.cx.update(|window, cx| {
+        let page = cx.focus_handle();
+        window.focus(&page, cx);
+        page
+    });
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(shown(&mut h, "settings"));
+    assert!(!h.cx.update(|window, _| page.is_focused(window)));
+    (h, page)
+}
+
+#[gpui::test]
+async fn leaving_the_settings_for_a_tab_frees_the_focus_before_the_app_acts(
+    cx: &mut TestAppContext,
+) {
+    let (h, page) = settings_over_a_focused_page(cx).await;
+    // The app moves the focus on from a page it hides, so that page must have it by then.
+    let had_focus = Rc::new(RefCell::new(Vec::new()));
+    let (log, probe, chrome) = (had_focus.clone(), page.clone(), h.chrome.clone());
+    h.cx.update(|window, cx| {
+        window
+            .subscribe(&chrome, cx, move |_, command: &Command, window, _| {
+                if matches!(command, Command::ActivateTab { .. }) {
+                    log.borrow_mut().push(probe.is_focused(window));
+                }
+            })
+            .detach();
+    });
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(*had_focus.borrow(), [true]);
+}
+
+#[gpui::test]
+async fn a_dialog_that_opened_under_the_settings_gets_the_focus_after_them(
+    cx: &mut TestAppContext,
+) {
+    let (mut h, _) = settings_over_a_focused_page(cx).await;
+    let id = tab_ids(&h)[1].clone();
+    show_with(&mut h, &id, dialog(DialogKind::Confirm, "Sure?"), false);
+    h.cx.run_until_parked();
+    assert!(!dialog_focused(&mut h, &id));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(dialog_focused(&mut h, &id));
+}
+
+#[gpui::test]
+async fn ctrl_w_closes_the_settings_not_the_tab_behind_them(cx: &mut TestAppContext) {
+    let (mut h, page) = settings_over_a_focused_page(cx).await;
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert!(!shown(&mut h, "settings"));
+    assert_eq!(h.user_commands(), []);
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
 }

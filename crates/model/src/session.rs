@@ -20,8 +20,9 @@ impl State {
         write_atomic(path, &serde_json::to_vec_pretty(self)?)
     }
 
-    /// Reads the state from `path`. A missing file gives the default state. A corrupt file
-    /// (not valid JSON, no spaces, or an unknown active space) gives the default state too and
+    /// Reads the state from `path`. A missing file gives the default state
+    /// with the onboarding open. A corrupt file
+    /// (not valid JSON, no spaces, or an unknown active space) gives the same and
     /// is moved to `<path>.bak`. Other I/O errors are returned.
     ///
     /// The file is not trusted: stale references, duplicate ids, invalid colours and tab URLs
@@ -29,7 +30,7 @@ impl State {
     pub fn load(path: &Path) -> io::Result<State> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(first_run()),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => String::new(),
             Err(e) => return Err(e),
         };
@@ -40,9 +41,16 @@ impl State {
             }
             _ => {
                 fs::rename(path, with_suffix(path, ".bak"))?;
-                Ok(State::default())
+                Ok(first_run())
             }
         }
+    }
+}
+
+fn first_run() -> State {
+    State {
+        onboarding: true,
+        ..State::default()
     }
 }
 

@@ -1,4 +1,11 @@
-use kivo_model::{DEFAULT_SEARCH_URL, resolve_input};
+use kivo_model::SearchEngine;
+
+const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
+
+/// [`kivo_model::resolve_input`] with the default search engine.
+fn resolve_input(input: &str) -> String {
+    kivo_model::resolve_input(input, SearchEngine::default())
+}
 
 fn search(q: &str) -> String {
     format!("{DEFAULT_SEARCH_URL}{q}")
@@ -6,7 +13,7 @@ fn search(q: &str) -> String {
 
 #[test]
 fn default_search_engine_is_duckduckgo() {
-    assert_eq!(DEFAULT_SEARCH_URL, "https://duckduckgo.com/?q=");
+    assert_eq!(resolve_input("rust"), "https://duckduckgo.com/?q=rust");
 }
 
 #[test]
@@ -375,4 +382,36 @@ fn origins_ignore_path_and_user_info() {
     );
     assert_eq!(origin("about:blank"), "about:blank");
     assert_eq!(origin("not a url"), "not a url");
+}
+
+#[test]
+fn a_search_goes_to_the_chosen_engine_and_an_address_does_not() {
+    let expected = [
+        (
+            SearchEngine::DuckDuckGo,
+            "https://duckduckgo.com/?q=a%26b+c",
+        ),
+        (
+            SearchEngine::Startpage,
+            "https://www.startpage.com/sp/search?query=a%26b+c",
+        ),
+        (
+            SearchEngine::Brave,
+            "https://search.brave.com/search?q=a%26b+c",
+        ),
+        (SearchEngine::Kagi, "https://kagi.com/search?q=a%26b+c"),
+        (
+            SearchEngine::Google,
+            "https://www.google.com/search?q=a%26b+c",
+        ),
+    ];
+    assert_eq!(expected.map(|(engine, _)| engine), SearchEngine::ALL);
+    for (engine, url) in expected {
+        assert_eq!(kivo_model::resolve_input("a&b c", engine), url);
+        assert_eq!(engine.search_url("a&b c"), url);
+        assert_eq!(
+            kivo_model::resolve_input("example.org", engine),
+            "https://example.org/"
+        );
+    }
 }
