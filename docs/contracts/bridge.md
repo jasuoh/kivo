@@ -134,6 +134,13 @@ the browser.** Therefore:
     otherwise only "Show in folder". The list is kept in memory only.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
+- **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
+  request context: cookies, site data, cache and permissions are never shared with another space.
+  Popups and links opened in a new tab stay in their opener's space and storage. The profile
+  hardening preferences are set and read back in every context before its first page; if one does
+  not hold, the space's pages do not open. The chrome asks before `MoveTab` into other logins,
+  `ClearSiteData` and `DeleteSpace`; pages cannot trigger, cover or answer that question, and it
+  takes every key while it is open (Escape still leaves fullscreen).
 - **Discarded tabs.** A tab hidden for longer than the threshold (`KIVO_DISCARD_AFTER_SECS`,
   default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
   its browser closed without `beforeunload`, so its renderer memory is released. The model keeps
@@ -181,12 +188,14 @@ the browser.** Therefore:
 
 `kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
 `shield` (`enabled`, `blocked_on_active_tab`), `protected_content` (bool, saved only when
-true) and `glass` (bool, default `true`, saved only when false: the desktop shows faintly
-through the window ground). Each `Space` has `id`, `name`, `color`
+true), `glass` (bool, default `true`, saved only when false: the desktop shows faintly
+through the window ground) and `shared_storage`. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
-and `history` (bool, default `true`; whether the space records history). `bookmarks` and
-`history` are omitted from the JSON at their defaults. The app owns it; the chrome renders from a read-only
+`history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
+space's own logins and site data; `None`: it uses `shared_storage`, which is `None` for the
+engine's default storage). `bookmarks`, `history`, `storage` and `shared_storage` are omitted from
+the JSON at their defaults. A storage id that is damaged or used twice is replaced on load. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
 0.2–0.8. Split view is **visible** only while the space's `active_tab_id` is the split's
@@ -210,8 +219,9 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `NewTab` | `input?` | open a tab in the active space and make it active |
 | `ActivateTab` / `CloseTab` | `tab_id` | |
 | `MoveTab` | `tab_id`, `to_space_id`, `index`, `pinned` | reorder, pin/unpin, move between spaces; `index` counts within the target list (`pinned` or `tabs`) and is clamped |
-| `NewSpace` | `name`, `color` (`#rrggbb`), `icon` | create and activate |
-| `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error |
+| `NewSpace` | `name`, `color` (`#rrggbb`), `icon`, `isolated` | create and activate; `isolated` gives it its own logins, fixed from then on |
+| `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error; its storage is deleted when no other space uses it |
+| `ClearSiteData` | `space_id` | the space (and every space sharing its logins) gets a new, empty storage; the old one is deleted |
 | `UpdateSpace` | `space_id`, `name?`, `color?`, `icon?` | |
 | `SetCompact` | `compact` | |
 | `Split` | `Some(split)` or `None` to leave split view | also changes `ratio` |
@@ -233,6 +243,10 @@ those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
 draws the webview of each visible tab in its content card (split view: one per half, sized by
 `ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
+
+After `MoveTab`, `ClearSiteData` and `DeleteSpace` the app compares the storages before and after:
+it closes the pages of tabs that now use another one (visible tabs open again at once, others when
+shown) and deletes the storages no space uses any more.
 
 ## Events (webview → app)
 

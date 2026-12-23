@@ -1,5 +1,6 @@
 //! Applying bridge commands to the state.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::input::{loadable_url, origin, resolve_input};
@@ -95,6 +96,7 @@ impl Default for State {
             split: None,
             bookmarks: Vec::new(),
             history: true,
+            storage: None,
         };
         Self {
             active_space_id: space.id.clone(),
@@ -106,6 +108,7 @@ impl Default for State {
             },
             protected_content: false,
             glass: true,
+            shared_storage: None,
         }
     }
 }
@@ -183,7 +186,12 @@ impl State {
                 }
                 Ok(Effect::SendState)
             }
-            Command::NewSpace { name, color, icon } => {
+            Command::NewSpace {
+                name,
+                color,
+                icon,
+                isolated,
+            } => {
                 check_color(&color)?;
                 let space = Space {
                     id: new_id(),
@@ -196,6 +204,7 @@ impl State {
                     split: None,
                     bookmarks: Vec::new(),
                     history: true,
+                    storage: isolated.then(new_id),
                 };
                 self.active_space_id = space.id.clone();
                 self.spaces.push(space);
@@ -236,6 +245,10 @@ impl State {
                 let space = self.spaces.remove(si);
                 if self.active_space_id == space_id {
                     self.active_space_id = self.spaces[si.min(self.spaces.len() - 1)].id.clone();
+                }
+                // The last shared space takes the shared storage with it: a later one starts empty.
+                if space.storage.is_none() && self.spaces.iter().all(|s| s.storage.is_some()) {
+                    self.shared_storage = Some(new_id());
                 }
                 let tab_ids = space
                     .pinned
@@ -313,6 +326,15 @@ impl State {
                 space_id: self.active_space_id.clone(),
                 range,
             }),
+            Command::ClearSiteData { space_id } => {
+                let si = self.space_index(&space_id)?;
+                // A new, empty storage: the app deletes one that no space uses any more.
+                match &mut self.spaces[si].storage {
+                    Some(own) => *own = new_id(),
+                    None => self.shared_storage = Some(new_id()),
+                }
+                Ok(Effect::SendState)
+            }
             Command::SetProtectedContent { enabled } => {
                 self.protected_content = enabled;
                 Ok(Effect::SendState)
@@ -361,6 +383,27 @@ impl State {
             .iter()
             .find(|s| s.id == space_id)
             .is_some_and(|s| s.bookmarks.iter().any(|b| b.url == url))
+    }
+
+    /// The storage the space's pages use (#10): its own, else the shared one. `None` is the
+    /// engine's default storage.
+    pub fn storage_of_space<'a>(&'a self, space: &'a Space) -> Option<&'a str> {
+        space
+            .storage
+            .as_ref()
+            .or(self.shared_storage.as_ref())
+            .map(String::as_str)
+    }
+
+    /// The storage of the space that holds the tab.
+    pub fn storage_of_tab(&self, tab_id: &str) -> Option<&str> {
+        self.space_of(tab_id).and_then(|s| self.storage_of_space(s))
+    }
+
+    /// Every storage a space uses.
+    pub fn storages(&self) -> HashSet<Option<String>> {
+        let of = |s| self.storage_of_space(s).map(str::to_owned);
+        self.spaces.iter().map(of).collect()
     }
 
     /// The space that holds the tab, if any.
@@ -503,6 +546,6 @@ pub(crate) fn check_color(color: &str) -> Result<(), ModelError> {
     }
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }

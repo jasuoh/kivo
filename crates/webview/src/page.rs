@@ -252,13 +252,32 @@ impl Page {
     }
 
     /// Creates a windowless browser of `width`x`height` logical pixels loading `url`. A URL
-    /// that is not `http:`, `https:` or `about:blank` loads `about:blank` instead.
-    pub fn create(url: &str, width: i32, height: i32, scale: f32) -> Page {
+    /// that is not `http:`, `https:` or `about:blank` loads `about:blank` instead. `storage` is
+    /// where it keeps cookies and site data (`crate::storage`); if that cannot be opened there
+    /// is no browser and [`Event::Closed`] follows.
+    pub fn create(url: &str, storage: Option<&str>, width: i32, height: i32, scale: f32) -> Page {
         let shared = Self::new_shared(width, height, scale);
         let url = if policy::top_level_allowed(url) {
             url
         } else {
             "about:blank"
+        };
+        let (page, url) = (Page(shared.clone()), url.to_owned());
+        crate::storage::with_context(
+            storage,
+            Box::new(move |context| Self::create_browser(shared, &url, context)),
+        );
+        page
+    }
+
+    fn create_browser(shared: Arc<Shared>, url: &str, context: Result<Option<RequestContext>, ()>) {
+        // Its tab may have gone while the storage was opening.
+        if shared.close_requested.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(mut context) = context else {
+            shared.send(Event::Closed);
+            return;
         };
         let window_info = WindowInfo {
             windowless_rendering_enabled: 1,
@@ -272,12 +291,11 @@ impl Page {
             Some(&CefString::from(url)),
             Some(&browser_settings()),
             None,
-            None,
+            context.as_mut(),
         );
         if ok != 1 {
             eprintln!("webview: CEF refused to create a browser");
         }
-        Page(shared)
     }
 
     /// CEF's browser id, once the browser exists.

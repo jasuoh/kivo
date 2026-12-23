@@ -25,7 +25,7 @@ use kivo_hardening::{PrefScope, PrefValue};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-use crate::profile;
+use crate::{profile, storage};
 
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
@@ -129,6 +129,8 @@ pub fn profile_root() -> Result<PathBuf, InitError> {
 pub fn initialize_with_profile(root: &Path) -> Result<(), InitError> {
     let cache = root.join("profile");
     profile::create_private_dir(root).map_err(InitError::Profile)?;
+    storage::open(root);
+    // The shared storage may just have been deleted.
     profile::create_private_dir(&cache).map_err(InitError::Profile)?;
     *OPEN_BROWSERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(HashMap::new());
     let settings = Settings {
@@ -177,7 +179,12 @@ pub fn shutdown() {
     {
         std::thread::sleep(Duration::from_millis(20));
     }
+    let root = storage::close();
     cef::shutdown();
+    // Chromium has let go of the folders now.
+    if let Some(root) = root {
+        storage::remove_marked(&root);
+    }
 }
 
 fn new_app() -> App {
@@ -353,13 +360,27 @@ fn pref_outcome(
 }
 
 /// Sets the hardening preferences on the global request context (profile prefs) and the global
-/// preference manager (local state), then reads each one back. Runs on the CEF UI thread once
-/// the context exists, before the first browser is created.
+/// preference manager (local state). Runs on the CEF UI thread once the context exists, before
+/// the first browser is created.
 fn apply_prefs(profile: Option<cef::RequestContext>) {
+    set_prefs(profile.as_ref(), kivo_hardening::prefs());
+}
+
+/// Sets the hardening preferences of a space's own request context (#10); the local state ones
+/// hold for the whole browser already. Returns whether the context has every one of them.
+pub(crate) fn apply_space_prefs(context: &cef::RequestContext) -> bool {
+    let profile = kivo_hardening::prefs()
+        .into_iter()
+        .filter(|p| matches!(p.scope, PrefScope::Profile));
+    set_prefs(Some(context), profile.collect())
+}
+
+/// Sets each preference and reads it back; returns whether all of them hold.
+fn set_prefs(profile: Option<&cef::RequestContext>, prefs: Vec<kivo_hardening::Pref>) -> bool {
     let global = cef::preference_manager_get_global();
-    let profile = profile.as_ref().map(cef::PreferenceManager::from);
-    let mut applied = 0;
-    for pref in kivo_hardening::prefs() {
+    let profile = profile.map(cef::PreferenceManager::from);
+    let (mut applied, total) = (0, prefs.len());
+    for pref in prefs {
         let manager = match pref.scope {
             PrefScope::Profile => profile.as_ref(),
             PrefScope::Global => global.as_ref(),
@@ -396,10 +417,8 @@ fn apply_prefs(profile: Option<cef::RequestContext>) {
             Err(line) => eprintln!("{line}"),
         }
     }
-    eprintln!(
-        "webview: {applied}/{} hardening preferences applied and read back",
-        kivo_hardening::prefs().len()
-    );
+    eprintln!("webview: {applied}/{total} hardening preferences applied and read back");
+    applied == total
 }
 
 wrap_app! {

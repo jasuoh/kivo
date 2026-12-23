@@ -13,6 +13,7 @@ pub mod policy;
 mod profile;
 mod runtime;
 mod shield;
+mod storage;
 mod view;
 
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
@@ -22,4 +23,5 @@ pub use runtime::{
     run_subprocess, set_protected_content, shutdown,
 };
 pub use shield::{set_shield, set_shield_enabled};
+pub use storage::delete_storage;
 pub use view::WebView;

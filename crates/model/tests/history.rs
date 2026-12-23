@@ -128,6 +128,7 @@ fn search_is_per_space() {
             name: "Work".into(),
             color: "#112233".into(),
             icon: kivo_model::Icon::Work,
+            isolated: false,
         })
         .unwrap();
     assert!(urls(&history, &state, "example").is_empty());

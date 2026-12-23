@@ -18,6 +18,7 @@ fn new_space(state: &mut State, name: &str) -> String {
             name: name.into(),
             color: "#112233".into(),
             icon: Icon::Work,
+            isolated: false,
         })
         .unwrap();
     state.active_space_id.clone()
@@ -355,7 +356,8 @@ fn invalid_color_is_an_error() {
             state.apply(Command::NewSpace {
                 name: "W".into(),
                 color: color.into(),
-                icon: Icon::Work
+                icon: Icon::Work,
+                isolated: false,
             }),
             Err(ModelError::InvalidColor(color.into()))
         );

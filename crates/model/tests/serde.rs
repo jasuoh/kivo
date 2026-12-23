@@ -26,6 +26,7 @@ fn contract_example() -> State {
             split: None,
             bookmarks: Vec::new(),
             history: true,
+            storage: None,
         }],
         shield: ShieldState {
             enabled: true,
@@ -33,6 +34,7 @@ fn contract_example() -> State {
         },
         protected_content: false,
         glass: true,
+        shared_storage: None,
     }
 }
 
@@ -173,7 +175,8 @@ fn new_space() {
         Command::NewSpace {
             name: "Work".into(),
             color: "#112233".into(),
-            icon: Icon::Work
+            icon: Icon::Work,
+            isolated: true,
         }
     );
 }

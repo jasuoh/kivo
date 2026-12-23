@@ -105,7 +105,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            let webview = cx.new(|cx| WebView::new(&url, window, cx));
+            let webview = cx.new(|cx| WebView::new(&url, None, window, cx));
             cx.subscribe(&webview, |_, event: &Event, _| {
                 eprintln!("event: {event:?}");
                 // One page only: popups are closed, never left running unseen.

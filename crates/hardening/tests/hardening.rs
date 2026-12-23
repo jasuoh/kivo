@@ -96,6 +96,8 @@ fn required_features_are_disabled() {
         "NetworkTimeServiceQuerying",
         "AimServerRequestOnStartupEnabled",
         "ApiGlicPrivate",
+        "TranslateRankerEnforcement",
+        "TranslateRankerQuery",
     ] {
         assert!(names.contains(&name), "feature {name} not disabled");
     }

@@ -9,11 +9,12 @@ Run under Xvfb with a built binary:
 The script serves a page with one text field on 127.0.0.1, starts the browser on it with a
 fresh, temporary profile and Chromium's network log (`--log-net-log`), clicks into the field and
 types (needs `xdotool`; a spellcheck dictionary download only starts once a page asks for
-spellchecking, so idle alone is not enough), then leaves the browser alone for --idle seconds
-(default 120). It exits 1 and lists every host when the network log names any host that is not
-loopback (a UDP socket that sent nothing contacted nobody). It exits 2 when nothing was proved:
-the typing did not reach the page, `xdotool` is missing, the browser exited early, or its network
-log is missing, unreadable or lacks the keystroke requests to the local page.
+spellchecking, so idle alone is not enough), does the same in a space with its own logins (a
+separate Chromium context with its own background services, #10), then leaves the browser alone
+for --idle seconds (default 120). It exits 1 and lists every host when the network log names any
+host that is not loopback (a UDP socket that sent nothing contacted nobody). It exits 2 when
+nothing was proved: the typing did not reach both pages, `xdotool` is missing, the browser exited
+early, or its network log is missing, unreadable or lacks the keystroke requests to the local page.
 
 It covers the hosts, URLs and socket addresses in Chromium's network log, not traffic Chromium
 does not log there (for example WebRTC media over UDP).
@@ -34,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -69,7 +71,7 @@ class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/typed":
             Page.typed += 1
-        body = PAGE if self.path == "/" else b""
+        body = PAGE if self.path in ("/", "/space") else b""
         self.send_response(200 if body else 204)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -177,6 +179,36 @@ def stop(browser: subprocess.Popen) -> None:
     browser.wait()
 
 
+def session(url: str) -> dict:
+    """Two spaces: a shared one without tabs, and one with its own storage and `url` open."""
+    tab = {"id": "tab", "url": url, "title": "", "favicon": None, "loading": False}
+
+    def space(name: str, tabs: list[dict]) -> dict:
+        active = tabs[0]["id"] if tabs else None
+        return {"id": name, "name": name, "color": "#4f9d8a", "icon": "home", "pinned": [],
+                "tabs": tabs, "activeTabId": active, "split": None}
+
+    own = space("own", [tab]) | {"storage": str(uuid.uuid4())}
+    return {"activeSpaceId": "shared", "compact": False, "spaces": [space("shared", []), own],
+            "shield": {"enabled": True, "blockedOnActiveTab": 0}}
+
+
+def type_into_page(browser: subprocess.Popen, name: str) -> None:
+    """Clicks into the page on screen and types until the page has seen a key."""
+    Page.typed = 0
+    deadline = time.monotonic() + 60
+    while Page.typed == 0 and time.monotonic() < deadline and browser.poll() is None:
+        time.sleep(3)  # first: let the window and the page paint
+        subprocess.run(["xdotool", "mousemove", "640", "400", "click", "1"], check=True)
+        subprocess.run(["xdotool", "type", "--delay", "50", "thsi is mispeled "], check=True)
+        time.sleep(1)
+    if browser.poll() is not None:
+        raise CheckError(f"browser exited with {browser.returncode}")
+    if Page.typed == 0:
+        raise CheckError(f"typing never reached the page in the {name} space")
+    print(f"typed into the page in the {name} space ({Page.typed} keystrokes seen)")
+
+
 def record(args: argparse.Namespace, tmp: Path) -> Path:
     """Runs the browser with its profile in `tmp`, types and idles; returns its network log."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
@@ -184,6 +216,9 @@ def record(args: argparse.Namespace, tmp: Path) -> Path:
     url = f"http://127.0.0.1:{server.server_address[1]}/"
 
     net_log = tmp / "net-log.json"
+    profile = tmp / "data" / "kivo"
+    profile.mkdir(parents=True)
+    (profile / "session.json").write_text(json.dumps(session(url + "space")))
     env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"))
     browser = subprocess.Popen(
         [args.binary, url, f"--log-net-log={net_log}", *args.extra],
@@ -193,19 +228,15 @@ def record(args: argparse.Namespace, tmp: Path) -> Path:
         start_new_session=True,
     )
     try:
-        deadline = time.monotonic() + 60
-        while Page.typed == 0 and time.monotonic() < deadline and browser.poll() is None:
-            time.sleep(3)  # first: let the window and the page paint
-            subprocess.run(["xdotool", "mousemove", "640", "400", "click", "1"], check=True)
-            subprocess.run(["xdotool", "type", "--delay", "50", "thsi is mispeled "], check=True)
-            time.sleep(1)
-        if browser.poll() is None and Page.typed > 0:
-            print(f"typed into the page ({Page.typed} keystrokes seen), idling {args.idle:.0f} s")
-            time.sleep(args.idle)
+        type_into_page(browser, "shared")
+        subprocess.run(["xdotool", "key", "ctrl+2"], check=True)
+        type_into_page(browser, "separate")
+        if not any(profile.glob("space-*")):
+            raise CheckError("the separate space has no storage of its own")
+        print(f"idling {args.idle:.0f} s")
+        time.sleep(args.idle)
         if browser.poll() is not None:
             raise CheckError(f"browser exited with {browser.returncode}")
-        if Page.typed == 0:
-            raise CheckError("typing never reached the page")
     finally:
         stop(browser)
         server.shutdown()

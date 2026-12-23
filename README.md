@@ -35,7 +35,8 @@ no telemetry.
 </p>
 
 - **One bar for everything.** Ctrl+L opens addresses, search, tabs and commands in one place.
-- **Spaces and split view.** Each space keeps its own colour and tabs; two tabs sit side by side.
+- **Spaces and split view.** Each space keeps its own colour, tabs and, unless you choose otherwise,
+  its own logins; two tabs sit side by side.
   Ctrl+S hides the sidebar, it slides back from the left edge.
 - **The real DevTools.** F12 opens the complete Chromium DevTools: Elements, Network, Performance,
   Memory. A page can never open them itself.
@@ -79,8 +80,7 @@ Numbers and method: [`docs/size.md`](docs/size.md).
 - Linux only. There is no macOS or Windows build.
 - No sync between devices and no auto-update.
 
-Next: isolated spaces and a production guard for client work ([#10](https://github.com/jasuoh/browser/issues/10),
-[#13](https://github.com/jasuoh/browser/issues/13)), a Linux release, import and reader mode
+Next: a production guard for client work ([#13](https://github.com/jasuoh/browser/issues/13)), a Linux release, import and reader mode
 ([#17](https://github.com/jasuoh/browser/issues/17), [#101](https://github.com/jasuoh/browser/issues/101),
 [#102](https://github.com/jasuoh/browser/issues/102)).
 
