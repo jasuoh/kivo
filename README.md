@@ -69,7 +69,7 @@ no telemetry.
 
 Kivo does not contact anyone on its own. [`scripts/check_network.py`](scripts/check_network.py) tests
 that: it starts a fresh profile, types into a local page, waits two minutes and fails if Chromium's
-network log names any outside host. The check is part of CI.
+network log names any outside host. You can run it against your own build.
 
 Three things can go online besides the pages you open, and only after you ask for them:
 
@@ -128,8 +128,8 @@ export CEF_PATH=$HOME/.cache/cef   # Chromium (about 1 GB) is downloaded here on
 cargo run -p kivo
 ```
 
-With only `make` and Docker or Podman, no root: `make run` opens the browser and `make test` runs all
-checks. [`docs/docker.md`](docs/docker.md) has the details, also for 42 school machines.
+With only `make` and Docker or Podman, no root: `make run` opens the browser and `make test` runs
+formatting, lint and tests. [`docs/docker.md`](docs/docker.md) has the details, also for 42 school machines.
 
 ## How it is built
 
