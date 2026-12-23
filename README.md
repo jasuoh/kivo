@@ -91,14 +91,14 @@ the silence. Pages cannot control the browser either: the rules are under "Trust
 ## Install
 
 Kivo is one archive for x86-64 Linux; betas appear under
-[Releases](https://github.com/jasuoh/browser/releases). **[`docs/install.md`](docs/install.md)** shows
+[Releases](https://github.com/jasuoh/kivo/releases). **[`docs/install.md`](docs/install.md)** shows
 how to check, install, update and remove it. Do not skip the step for Chromium's sandbox: Kivo does
 not start on current Ubuntu without it.
 
 ## What is missing in the beta
 
 - **Some videos.** Sites that offer only H.264 or AAC do not play
-  ([#131](https://github.com/jasuoh/browser/issues/131)).
+  ([#131](https://github.com/jasuoh/kivo/issues/131)).
 - **Location and screen sharing.** They are refused for every site. Camera, microphone and notifications
   work: Kivo asks you first. Notifications come only from sites open in a tab.
 - **Phishing warnings.** Google Safe Browsing is off, because it contacts Google. The filter lists do not
@@ -109,7 +109,7 @@ not start on current Ubuntu without it.
   new version yourself.
 - **Sync, import from other browsers, macOS and Windows.**
 
-The plan for the beta and what follows is in [#120](https://github.com/jasuoh/browser/issues/120).
+The plan for the beta and what follows is in [#120](https://github.com/jasuoh/kivo/issues/120).
 
 ## Light by design
 
@@ -154,7 +154,7 @@ design system in [`design-system/browser/MASTER.md`](design-system/browser/MASTE
 
 ## Contribute
 
-Report bugs and ideas as [issues](https://github.com/jasuoh/browser/issues). Before you change code, read
+Report bugs and ideas as [issues](https://github.com/jasuoh/kivo/issues). Before you change code, read
 [`AGENTS.md`](AGENTS.md), the rules for people and coding agents alike, and
 [`docs/workflow.md`](docs/workflow.md), the way from an issue to a merged pull request.
 
