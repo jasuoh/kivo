@@ -1440,6 +1440,15 @@ fn reply(tab: &str, allow: bool) -> ProtectedContentReply {
     }
 }
 
+/// Presses keys one after the other, down and up: GPUI presses a button when the key comes up.
+fn press(h: &mut Harness<'_>, keys: &'static str) {
+    for key in keys.split(' ') {
+        h.cx.simulate_keystrokes(key);
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        h.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+}
+
 fn wait_out_the_input_delay(h: &mut Harness<'_>) {
     std::thread::sleep(PROMPT_INPUT_DELAY + Duration::from_millis(50));
     h.cx.run_until_parked();
@@ -1494,12 +1503,12 @@ async fn an_ignored_early_click_leaves_no_focus_for_a_later_key(cx: &mut TestApp
         // or a later Space (video play/pause) or Enter would answer it.
         click(&mut h, "protected-content-allow".into());
         wait_out_the_input_delay(&mut h);
-        h.cx.simulate_keystrokes(key);
+        press(&mut h, key);
         assert_eq!(*replies.borrow(), [], "{key}");
         assert!(h.cx.debug_bounds("protected-content").is_some(), "{key}");
         // Focus that comes back to Allow after the prompt settled counts.
         h.cx.simulate_keystrokes("tab shift-tab");
-        h.cx.simulate_keystrokes(key);
+        press(&mut h, key);
         assert_eq!(*replies.borrow(), [reply(&id, true)], "{key}");
     }
 }
@@ -2641,9 +2650,9 @@ async fn the_device_prompt_works_with_the_keyboard(cx: &mut TestAppContext) {
     let replies = ask_for_devices(&mut h, &id, BOTH);
     wait_out_the_input_delay(&mut h);
     click(&mut h, "devices-remember".into());
-    // Off and on again, then Block, then Allow.
-    h.cx.simulate_keystrokes("space space tab tab enter");
-    assert_eq!(*replies.borrow(), [device_reply(&id, true, true)]);
+    // Space takes the tick off again; then Block, then Allow.
+    press(&mut h, "space tab tab enter");
+    assert_eq!(*replies.borrow(), [device_reply(&id, true, false)]);
 }
 
 #[gpui::test]
@@ -2744,4 +2753,49 @@ async fn the_settings_list_remembered_sites_and_remove_them(cx: &mut TestAppCont
     h.cx.simulate_keystrokes("enter");
     assert_eq!(h.user_commands().last(), Some(&forget("https://a.example")));
     assert!(!shown(&mut h, "site-devices"));
+}
+
+#[gpui::test]
+async fn a_prompt_that_goes_away_gives_its_focus_up(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let stranded = |h: &mut Harness<'_>| {
+        let chrome = h.chrome.clone();
+        h.cx.update(|window, cx| chrome.read(cx).is_focus_on_a_gone_prompt(window))
+    };
+    ask_for_devices(&mut h, &ids[1], BOTH);
+    wait_out_the_input_delay(&mut h);
+    assert!(!stranded(&mut h));
+    click(&mut h, "devices-remember".into());
+    assert!(!stranded(&mut h), "it is still there");
+    // Another tab, a page that goes, another question.
+    let state = h.state.borrow().clone();
+    let mut other = state.clone();
+    other.apply(activate(&ids[0])).unwrap();
+    h.chrome.update(h.cx, |c, cx| c.set_state(other, cx));
+    assert!(stranded(&mut h));
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    show_device_prompt(&mut h, &ids[1], CAMERA);
+    show_device_prompt(&mut h, &ids[1], BOTH);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-remember".into());
+    h.chrome
+        .update(h.cx, |c, cx| c.set_device_prompts([].into(), cx));
+    assert!(stranded(&mut h));
+}
+
+#[gpui::test]
+async fn the_page_gets_the_focus_back_after_the_last_site_was_removed(cx: &mut TestAppContext) {
+    let (mut h, page) = settings_over_a_focused_page(cx).await;
+    let mut state = h.state.borrow().clone();
+    let tab = tab_ids(&h)[0].clone();
+    state.remember_devices(&tab, "https://a.example", BOTH, true);
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    click(&mut h, "forget-site-0".into());
+    assert!(!shown(&mut h, "site-devices"));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
 }

@@ -225,6 +225,14 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     reload()
     check("Escape refuses", answer("Escape") == "NotAllowedError")
     reload()
+    key("a")
+    click(572, prompt(True) - 73)
+    key("ctrl+Tab", 1)
+    key("ctrl+Tab", 1)
+    check("another tab takes the focus from the prompt, and the page has it again",
+          answered("key", "x") == "x")
+    reload()
+    prompt(False)
     check("nothing is in use", not in_use())
     if shots:
         key("a")

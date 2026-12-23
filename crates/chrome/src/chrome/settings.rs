@@ -21,6 +21,8 @@ pub(super) struct Settings {
     stops: Vec<(Stop, FocusHandle)>,
     /// The stop that has the focus, or gets it back.
     current: usize,
+    /// The current stop was removed: the next frame gives the new one the focus.
+    moved: bool,
     /// What had the focus before.
     return_focus: Option<FocusHandle>,
 }
@@ -43,6 +45,7 @@ impl Settings {
             first_run,
             stops,
             current: 0,
+            moved: false,
             return_focus: None,
         };
         if !first_run {
@@ -71,6 +74,7 @@ impl Settings {
             self.current = self.current + count - before;
         } else if self.current >= kept {
             self.current = kept - 1;
+            self.moved = true;
         }
     }
 
@@ -87,10 +91,13 @@ impl Settings {
         match self.focused(window) {
             Some(index) => self.current = index,
             None => {
-                self.return_focus = window.focused(cx);
+                if !self.moved {
+                    self.return_focus = window.focused(cx);
+                }
                 window.focus(&self.stops[self.current].1, cx);
             }
         }
+        self.moved = false;
     }
 
     /// After closing: gives the focus back unless something else took it.

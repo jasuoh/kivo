@@ -13,7 +13,7 @@ mod settings;
 mod vim;
 
 use gpui::{
-    Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
+    Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, ClickEvent, Context,
     CursorStyle, Div, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
     RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window,

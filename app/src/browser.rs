@@ -1080,10 +1080,7 @@ impl Browser {
                     .remember_devices(tab_id, &asked.origin, asked.devices, reply.allow);
             }
         }
-        // Dropping the requests refuses them. The page goes on, if it is still the one shown.
-        if self.state_active(tab_id) {
-            self.focus_tab(tab_id, window, cx);
-        }
+        // Dropping the requests refuses them.
         self.sync(window, cx);
     }
 
@@ -1234,6 +1231,13 @@ impl Browser {
         });
         if let Some(dialog) = focused.and_then(|id| self.chrome.read(cx).dialog_focus(id, cx)) {
             window.focus(&dialog, cx);
+        }
+    }
+
+    /// Every frame: the page shown gets the focus of a prompt that is gone (answered, or its page went).
+    fn take_focus_from_gone_prompts(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chrome.read(cx).is_focus_on_a_gone_prompt(window) {
+            self.focus_active(window, cx);
         }
     }
 
@@ -1553,6 +1557,7 @@ impl Drop for Browser {
 
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_focus_from_gone_prompts(window, cx);
         self.keep_keys_from_waiting_pages(window, cx);
         div().size_full().child(self.chrome.clone())
     }

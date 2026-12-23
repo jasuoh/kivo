@@ -64,6 +64,16 @@ pub(super) struct Prompts {
     focused: Option<Instant>,
 }
 
+impl Activation {
+    /// GPUI also presses the focused button with Enter or Space, when the key comes up.
+    fn of(click: &ClickEvent) -> Self {
+        match click {
+            ClickEvent::Keyboard(_) => Self::Key,
+            _ => Self::Click,
+        }
+    }
+}
+
 impl Prompts {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Chrome>) -> (Self, [Subscription; 3]) {
         let [allow, refuse, remember_box] = [(); 3].map(|()| cx.focus_handle().tab_stop(true));
@@ -170,6 +180,26 @@ impl Chrome {
         }
     }
 
+    /// Whether the keyboard focus is on a control of a prompt that is not there any more (another
+    /// tab, another page, an answer): the page shown has to get it.
+    pub fn is_focus_on_a_gone_prompt(&self, window: &Window) -> bool {
+        let Prompts {
+            allow,
+            refuse,
+            remember_box,
+            shown,
+            ..
+        } = &self.prompts;
+        let focused = [allow, refuse, remember_box]
+            .iter()
+            .any(|handle| handle.is_focused(window));
+        let shown = shown.as_ref().map(|(tab, prompt, _)| (tab, prompt));
+        let now = active_tab(&self.state).and_then(|t| Some((&t.id, self.prompts.of(&t.id)?)));
+        let now = now.as_ref().map(|(tab, prompt)| (*tab, prompt));
+        // `shown` is of the last frame.
+        focused && (now.is_none() || now != shown)
+    }
+
     fn answer_prompt(
         &mut self,
         tab_id: &str,
@@ -254,20 +284,14 @@ impl Chrome {
                 .border(px(look.ring_width))
                 .border_color(gpui::transparent_black())
                 .focus_visible(move |s| s.border_color(look.ring))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.answer_prompt(&id, allow, Activation::Click, cx)
+                .on_click(cx.listener(move |this, click, _, cx| {
+                    this.answer_prompt(&id, allow, Activation::of(click), cx)
                 }))
                 .child(label)
         };
         let remember = matches!(prompt, Prompt::Devices(_)).then(|| self.remember_box(tab_id, cx));
         let id = tab_id.to_owned();
-        let Prompts {
-            allow,
-            refuse,
-            remember_box,
-            ..
-        } = &self.prompts;
-        let handles = (allow.clone(), refuse.clone(), remember_box.clone());
+        let Prompts { allow, refuse, .. } = &self.prompts;
         let panel = div()
             .id(keys[0])
             .debug_selector(move || keys[0].into())
@@ -291,20 +315,11 @@ impl Chrome {
                 spread_radius: px(0.),
                 inset: false,
             }])
-            // Enter or Space activates the focused control; Escape refuses.
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
-                let (allow, refuse, remember_box) = &handles;
+            // Escape refuses. Enter and Space press the focused control when they come up.
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                 match e.keystroke.key.as_str() {
                     "escape" => this.answer_prompt(&id, false, Activation::Escape, cx),
-                    "enter" | "space" if allow.is_focused(window) => {
-                        this.answer_prompt(&id, true, Activation::Key, cx)
-                    }
-                    "enter" | "space" if refuse.is_focused(window) => {
-                        this.answer_prompt(&id, false, Activation::Key, cx)
-                    }
-                    "enter" | "space" if remember_box.is_focused(window) => {
-                        this.toggle_remember(&id, Activation::Key, cx)
-                    }
+                    "enter" | "space" => {}
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -374,9 +389,9 @@ impl Chrome {
             .border(px(look.ring_width))
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(look.ring))
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.toggle_remember(&id, Activation::Click, cx)),
-            )
+            .on_click(cx.listener(move |this, click, _, cx| {
+                this.toggle_remember(&id, Activation::of(click), cx)
+            }))
             .child(self.check_mark(checked))
             .child(LABEL)
     }
