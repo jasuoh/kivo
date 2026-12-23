@@ -13,7 +13,7 @@ mod types;
 pub use apply::{Effect, ModelError};
 pub use build_age::build_outdated;
 pub use history::{History, HistoryMatch, MAX_HISTORY_AGE_SECS, MAX_HISTORY_VISITS};
-pub use input::{DEFAULT_SEARCH_URL, loadable_url, origin, resolve_input};
+pub use input::{SearchEngine, loadable_url, origin, resolve_input};
 pub use protected::ProtectedContentPrompts;
 pub use types::{
     AppMessage, Bookmark, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,

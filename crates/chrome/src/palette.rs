@@ -3,9 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kivo_model::{
-    Command, DEFAULT_SEARCH_URL, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input,
-};
+use kivo_model::{Command, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input};
 
 /// Why the command bar was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,8 +108,8 @@ pub fn suggestions(
     let mut out = Vec::new();
 
     if !query.is_empty() {
-        let url = resolve_input(query);
-        let (kind, label) = if url.starts_with(DEFAULT_SEARCH_URL) {
+        let url = resolve_input(query, state.search_engine);
+        let (kind, label) = if url == state.search_engine.search_url(query) {
             (
                 SuggestionKind::Search,
                 format!(
@@ -257,7 +255,12 @@ pub fn suggestions(
             },
             true,
         ),
-        ("Open DevTools", "", Command::OpenDevTools, has_tab),
+        (
+            "Open DevTools",
+            "",
+            Command::OpenDevTools,
+            has_tab && state.developer_mode,
+        ),
         (
             "Leave split view",
             "",
@@ -322,6 +325,7 @@ pub fn suggestions(
             },
             typed && state.spaces.len() > 1,
         ),
+        ("Settings", "Ctrl+,", Command::OpenSettings, true),
         (
             "Update filter lists",
             filter_lists,
@@ -341,22 +345,6 @@ pub fn suggestions(
                 "Allow protected content (DRM)",
                 "",
                 Command::SetProtectedContent { enabled: true },
-                true,
-            )
-        },
-        // Security updates (#29): what it asks, and when it starts, is in the label.
-        if state.security_updates {
-            (
-                "Turn off security updates",
-                "",
-                Command::SetSecurityUpdates { enabled: false },
-                true,
-            )
-        } else {
-            (
-                "Turn on security updates (from Google, after a restart)",
-                "",
-                Command::SetSecurityUpdates { enabled: true },
                 true,
             )
         },
@@ -634,9 +622,8 @@ mod tests {
                 "Example Domain",
                 "New space",
                 "Toggle compact mode",
-                "Open DevTools",
-                "Allow protected content (DRM)",
-                "Turn on security updates (from Google, after a restart)"
+                "Settings",
+                "Allow protected content (DRM)"
             ]
         );
         let s = suggestions("", BarMode::NewTab, &state, &[], &palette(), 200, 2);
@@ -670,45 +657,45 @@ mod tests {
     }
 
     #[test]
-    fn security_updates_are_switched_on_and_off_in_the_command_bar() {
-        let mut state = State::default();
-        let find = |state: &State| {
-            let s = suggestions(
-                "security updates",
+    fn devtools_need_developer_mode_and_an_active_tab() {
+        let offered = |state: &State| {
+            suggestions(
+                "devtools",
                 BarMode::Navigate,
                 state,
                 &[],
                 &palette(),
                 200,
                 8,
-            );
-            s.last().unwrap().clone()
+            )
+            .iter()
+            .any(|s| s.command == Command::OpenDevTools)
         };
-        let on = find(&state);
-        // What it does and where it asks is in the label: the user decides on it.
-        assert_eq!(
-            on.label,
-            "Turn on security updates (from Google, after a restart)"
-        );
-        assert_eq!(on.command, Command::SetSecurityUpdates { enabled: true });
-        state.security_updates = true;
-        let off = find(&state);
-        assert_eq!(off.label, "Turn off security updates");
-        assert_eq!(off.command, Command::SetSecurityUpdates { enabled: false });
+        let mut state = state_with_tabs();
+        assert!(!offered(&state), "Everyday mode");
+        state.developer_mode = true;
+        assert!(offered(&state));
+        let without_tab = State {
+            developer_mode: true,
+            ..State::default()
+        };
+        assert!(!offered(&without_tab));
     }
 
     #[test]
-    fn devtools_needs_an_active_tab() {
-        let s = suggestions(
-            "devtools",
-            BarMode::Navigate,
-            &State::default(),
-            &[],
-            &palette(),
-            200,
-            8,
-        );
-        assert!(s.iter().all(|s| s.command != Command::OpenDevTools));
+    fn a_search_row_names_a_search_only() {
+        let kind = |query: &str, search_engine| {
+            let state = State {
+                search_engine,
+                ..State::default()
+            };
+            suggestions(query, BarMode::Navigate, &state, &[], &palette(), 200, 8)[0].kind
+        };
+        for engine in kivo_model::SearchEngine::ALL {
+            assert_eq!(kind("rust gpui", engine), SuggestionKind::Search);
+            // The address of a search is an address.
+            assert_eq!(kind(&engine.search_url("a"), engine), SuggestionKind::Open);
+        }
     }
 
     #[test]

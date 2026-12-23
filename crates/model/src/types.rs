@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::input::SearchEngine;
+
 /// The full browser state: the chrome renders it after every change, the app saves it as the
 /// session file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,6 +27,15 @@ pub struct State {
     /// default one. Clearing the shared site data replaces it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_storage: Option<String>,
+    /// The first-run screen is still open (#11): only a profile without a session starts with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onboarding: bool,
+    /// Developer mode: the chrome shows the UI only developers need. Off: Everyday mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub developer_mode: bool,
+    /// Where typed words are searched.
+    #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
+    pub search_engine: SearchEngine,
 }
 
 /// A space: its own pinned tabs, tabs, active tab and split view.
@@ -224,6 +235,19 @@ pub enum Command {
     ClearSiteData {
         space_id: String,
     },
+    /// Delete the history, cookies and site data of every space (#11).
+    ClearBrowsingData,
+    /// Developer mode on, or Everyday mode.
+    SetDeveloperMode {
+        enabled: bool,
+    },
+    SetSearchEngine {
+        engine: SearchEngine,
+    },
+    /// The user is done with the first-run screen.
+    FinishOnboarding,
+    /// Show the settings page. The chrome opens it itself; the app never gets this command.
+    OpenSettings,
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {
         enabled: bool,

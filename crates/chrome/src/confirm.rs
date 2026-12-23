@@ -55,6 +55,13 @@ pub fn question(state: &State, command: &Command) -> Option<Question> {
                 accept: "Clear data",
             })
         }
+        Command::ClearBrowsingData => Some(Question {
+            title: "Clear the data of all spaces?".into(),
+            message: "This deletes the history, cookies and site data of every space. You are \
+                      logged out of every site, and all open tabs reload."
+                .into(),
+            accept: "Clear data",
+        }),
         Command::DeleteSpace { space_id } => {
             let space = find(space_id).filter(|_| state.spaces.len() > 1)?;
             let tabs = match space.pinned.len() + space.tabs.len() {
@@ -155,6 +162,7 @@ mod tests {
         let mut one = state.clone();
         one.apply(delete(1)).unwrap();
         assert!(!message(&one, delete(0)).contains("keep"));
+        assert!(message(&state, Command::ClearBrowsingData).contains("every space"));
         // Commands that lose nothing never ask, nor does one that will fail.
         assert_eq!(question(&state, &Command::Reload), None);
         let gone = Command::DeleteSpace {

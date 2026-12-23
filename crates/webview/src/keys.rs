@@ -12,13 +12,14 @@ pub const RIGHT_MOUSE: u32 = 1 << 6;
 pub const COMMAND: u32 = 1 << 7;
 
 /// Shortcuts the chrome owns (Trust: "the chrome sees input first"): command bar, new / close /
-/// switch tab, compact mode, DevTools. `ctrl` means Control, or Command on macOS. The chrome's
+/// switch tab, compact mode, settings, DevTools. `ctrl` means Control, or Command on macOS. The chrome's
 /// keystroke interceptor catches them first; the webview refuses them again as a second line.
 pub const RESERVED: &[&str] = &[
     "ctrl-l",
     "ctrl-t",
     "ctrl-w",
     "ctrl-s",
+    "ctrl-,",
     "ctrl-1",
     "ctrl-2",
     "ctrl-3",
@@ -181,6 +182,7 @@ mod tests {
                 "ctrl-t",
                 "ctrl-w",
                 "ctrl-s",
+                "ctrl-,",
                 "ctrl-1",
                 "ctrl-2",
                 "ctrl-3",

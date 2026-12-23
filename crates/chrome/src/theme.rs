@@ -46,6 +46,7 @@ pub struct Fonts {
     pub row: f32,
     pub caption: f32,
     pub input: f32,
+    pub title: f32,
     pub small: f32,
 }
 
@@ -138,6 +139,7 @@ impl Theme {
             ("font.row", self.font.row),
             ("font.caption", self.font.caption),
             ("font.input", self.font.input),
+            ("font.title", self.font.title),
             ("font.small", self.font.small),
             ("size.sidebar_width", s.sidebar_width),
             ("size.row_height", s.row_height),

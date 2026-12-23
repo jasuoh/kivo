@@ -1,0 +1,558 @@
+//! The settings page and the first-run screen (#11): the same few choices. Settings cover the
+//! content card; the first-run screen covers the window and takes every key until it is done.
+
+use super::*;
+use kivo_model::SearchEngine;
+
+/// The controls in focus order. A group of choices is one stop: the arrow keys choose in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    Mode,
+    Engine,
+    SecurityUpdates,
+    ClearData,
+    Done,
+}
+
+pub(super) struct Settings {
+    pub(super) first_run: bool,
+    stops: Vec<(Stop, FocusHandle)>,
+    /// The stop that has the focus, or gets it back.
+    current: usize,
+    /// What had the focus before.
+    return_focus: Option<FocusHandle>,
+}
+
+impl Settings {
+    pub(super) fn new(first_run: bool, cx: &App) -> Self {
+        let stops = [
+            Stop::Mode,
+            Stop::Engine,
+            Stop::SecurityUpdates,
+            Stop::ClearData,
+            Stop::Done,
+        ]
+        .into_iter()
+        // A new profile has no data to clear.
+        .filter(|stop| !(first_run && *stop == Stop::ClearData))
+        .map(|stop| (stop, cx.focus_handle().tab_stop(true)))
+        .collect();
+        Self {
+            first_run,
+            stops,
+            current: 0,
+            return_focus: None,
+        }
+    }
+
+    fn focused(&self, window: &Window) -> Option<usize> {
+        self.stops.iter().position(|(_, h)| h.is_focused(window))
+    }
+
+    fn handle(&self, stop: Stop) -> Option<&FocusHandle> {
+        self.stops.iter().find(|(s, _)| *s == stop).map(|(_, h)| h)
+    }
+
+    /// Every frame: keeps the focus on the controls, also when a page took it meanwhile.
+    pub(super) fn hold_focus(&mut self, window: &mut Window, cx: &mut App) {
+        match self.focused(window) {
+            Some(index) => self.current = index,
+            None => {
+                self.return_focus = window.focused(cx);
+                window.focus(&self.stops[self.current].1, cx);
+            }
+        }
+    }
+
+    /// After closing: gives the focus back unless something else took it.
+    pub(super) fn release_focus(&self, fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+        if self.focused(window).is_some() || window.focused(cx).is_none() {
+            window.focus(self.return_focus.as_ref().unwrap_or(fallback), cx);
+        }
+    }
+}
+
+/// Whether the user asked for a page with `command`: it shows instead of the settings.
+pub(super) fn shows_a_page(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Navigate { .. }
+            | Command::NewTab { .. }
+            | Command::ActivateTab { .. }
+            | Command::ActivateSpace { .. }
+            | Command::NewSpace { .. }
+            | Command::Split { .. }
+            | Command::GoBack
+            | Command::GoForward
+            | Command::Reload
+    )
+}
+
+/// One choice of a group.
+struct Choice {
+    key: String,
+    label: &'static str,
+    detail: Option<&'static str>,
+    selected: bool,
+    command: Command,
+}
+
+impl Chrome {
+    pub fn is_settings_open(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| !s.first_run)
+    }
+
+    /// Opens the settings page, or closes it. Not during the first-run screen.
+    pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_command_bar(window, cx);
+        match &self.settings {
+            Some(settings) if settings.first_run => {}
+            Some(_) => self.close_settings(cx),
+            None => {
+                self.settings = Some(Settings::new(false, cx));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Closes the settings or the first-run screen and gives the focus back, before the app gets a
+    /// command sent after this: the app moves the focus on from a page it hides.
+    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.take() else {
+            return;
+        };
+        let (this, window) = (cx.entity().downgrade(), self.window);
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        settings.release_focus(&this.focus, window, cx);
+                        // As when the command bar closes: a page may wait on its dialog.
+                        if let Some(tab) = active_tab(&this.state).map(|t| t.id.clone()) {
+                            this.focus_dialog_of(&tab, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+        });
+        cx.notify();
+    }
+
+    /// A key while the settings or the first-run screen are open. Returns whether it was used;
+    /// the first-run screen uses all of them.
+    pub(super) fn on_settings_key(
+        &mut self,
+        k: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(settings) = &mut self.settings else {
+            return false;
+        };
+        let first_run = settings.first_run;
+        let m = &k.modifiers;
+        if m.control || m.alt || m.platform {
+            // The tab behind the settings is not what the user means to close.
+            if !first_run && m.secondary(cx) && !m.alt && !m.shift && k.key == "w" {
+                self.close_settings(cx);
+                return true;
+            }
+            return first_run;
+        }
+        let current = settings.focused(window).unwrap_or(settings.current);
+        let (stop, count) = (settings.stops[current].0, settings.stops.len());
+        match k.key.as_str() {
+            "escape" if !first_run => self.close_settings(cx),
+            "tab" => {
+                let step = if m.shift { count - 1 } else { 1 };
+                settings.current = (current + step) % count;
+                window.focus(&settings.stops[settings.current].1, cx);
+                cx.notify();
+            }
+            // Like the default button of a dialog: the defaults are one key away.
+            "enter" if first_run => self.finish_settings(cx),
+            "enter" | "space" => match stop {
+                Stop::Mode | Stop::Engine => {}
+                Stop::SecurityUpdates => self.toggle_security_updates(cx),
+                Stop::ClearData => self.send(Command::ClearBrowsingData, cx),
+                Stop::Done => self.finish_settings(cx),
+            },
+            "down" | "right" => self.choose_next(stop, 1, cx),
+            "up" | "left" => self.choose_next(stop, -1, cx),
+            _ => return first_run,
+        }
+        true
+    }
+
+    fn choose_next(&mut self, stop: Stop, step: isize, cx: &mut Context<Self>) {
+        let choices = match stop {
+            Stop::Mode => self.modes(),
+            Stop::Engine => self.engines(),
+            _ => return,
+        };
+        let selected = choices.iter().position(|c| c.selected).unwrap_or(0);
+        let next = (selected as isize + step).rem_euclid(choices.len() as isize) as usize;
+        self.send(choices[next].command.clone(), cx);
+    }
+
+    fn toggle_security_updates(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.security_updates;
+        self.send(Command::SetSecurityUpdates { enabled }, cx);
+    }
+
+    fn finish_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.as_ref().is_some_and(|s| s.first_run) {
+            // The new state closes the screen.
+            self.send(Command::FinishOnboarding, cx);
+        } else {
+            self.close_settings(cx);
+        }
+    }
+
+    fn modes(&self) -> Vec<Choice> {
+        let developer = self.state.developer_mode;
+        let mode = |enabled, key: &str, label, detail| Choice {
+            key: key.into(),
+            label,
+            detail: Some(detail),
+            selected: enabled == developer,
+            command: Command::SetDeveloperMode { enabled },
+        };
+        vec![
+            mode(
+                false,
+                "mode-everyday",
+                "Everyday",
+                "Developer tools stay out of the way.",
+            ),
+            mode(
+                true,
+                "mode-developer",
+                "Developer",
+                "Developer tools are in the command bar.",
+            ),
+        ]
+    }
+
+    fn engines(&self) -> Vec<Choice> {
+        SearchEngine::ALL
+            .into_iter()
+            .map(|engine| Choice {
+                key: format!("engine-{}", engine.name()),
+                label: engine.name(),
+                detail: None,
+                selected: engine == self.state.search_engine,
+                command: Command::SetSearchEngine { engine },
+            })
+            .collect()
+    }
+
+    /// The settings page over the content card, or the first-run screen over the window.
+    pub(super) fn settings_view(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let settings = self.settings.as_ref()?;
+        let first_run = settings.first_run;
+        let t = &self.theme;
+        let look = self.look();
+        let (key, title) = if first_run {
+            ("onboarding", "Welcome to Kivo")
+        } else {
+            ("settings", "Settings")
+        };
+        let column = div()
+            .w(px(t.size.command_bar_width))
+            .max_w_full()
+            // Centred while it fits, scrolled from its top otherwise.
+            .my_auto()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(24.))
+            .py(px(24.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .id("settings-title")
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(title)
+                            .text_size(px(t.font.title))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.ink)
+                            .child(title),
+                    )
+                    .when(first_run, |d| {
+                        d.child(self.hint(
+                            "Three choices, then you can browse. Change them any time in \
+                             Settings (Ctrl+,).",
+                        ))
+                    }),
+            )
+            .child(
+                self.section("Mode")
+                    .child(self.choices("Mode", Stop::Mode, self.modes(), cx))
+                    .child(self.hint("F12 opens DevTools in both.")),
+            )
+            .child(
+                self.section("Search engine")
+                    .child(self.choices("Search engine", Stop::Engine, self.engines(), cx))
+                    .child(self.hint(
+                        "What you type goes there only when you press Enter. Kagi needs an \
+                         account.",
+                    )),
+            )
+            .child(self.security_updates(cx))
+            .when(!first_run, |d| {
+                d.child(
+                    self.section("Clear data")
+                        .child(self.hint(
+                            "Deletes the history, cookies and site data of all spaces. Tabs and \
+                             bookmarks stay.",
+                        ))
+                        .child(div().flex().child(self.action(
+                            "clear-data",
+                            "Clear data\u{2026}",
+                            Stop::ClearData,
+                            |this, cx| this.send(Command::ClearBrowsingData, cx),
+                            cx,
+                        ))),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(12.))
+                    .child(self.hint(if first_run {
+                        "Tab and arrow keys to choose, Enter to start"
+                    } else {
+                        "Changes are saved at once"
+                    }))
+                    .child(self.action(
+                        "settings-done",
+                        if first_run { "Start browsing" } else { "Done" },
+                        Stop::Done,
+                        |this, cx| this.finish_settings(cx),
+                        cx,
+                    )),
+            );
+        let ground: Hsla = if first_run {
+            t.ground(&active_space(&self.state).color)
+        } else {
+            t.color.card.into()
+        };
+        Some(
+            div()
+                .id(key)
+                .debug_selector(move || key.into())
+                .role(if first_run { Role::Dialog } else { Role::Main })
+                .aria_label(title)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .overflow_y_scroll()
+                .bg(ground)
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(24.))
+                .child(column)
+                .into_any_element(),
+        )
+    }
+
+    fn section(&self, label: &'static str) -> Div {
+        div().flex().flex_col().gap(px(8.)).child(
+            div()
+                .text_size(px(self.theme.font.row))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(self.look().ink)
+                .child(label),
+        )
+    }
+
+    fn hint(&self, text: &'static str) -> Div {
+        div()
+            .text_size(px(self.theme.font.caption))
+            .text_color(self.look().ink_3)
+            .child(text)
+    }
+
+    /// A group of choices, one of them selected; the selected one is the group's focus stop.
+    fn choices(
+        &self,
+        label: &'static str,
+        stop: Stop,
+        choices: Vec<Choice>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let t = &self.theme;
+        let look = self.look();
+        let handle = self.settings.as_ref().and_then(|s| s.handle(stop)).cloned();
+        div()
+            .id(label)
+            .role(Role::RadioGroup)
+            .aria_label(label)
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(choices.into_iter().map(|choice| {
+                let Choice {
+                    key,
+                    label,
+                    detail,
+                    selected,
+                    command,
+                } = choice;
+                let selector = key.clone();
+                let focus = handle.clone();
+                div()
+                    .id(ElementId::Name(key.into()))
+                    .debug_selector(move || selector.clone())
+                    .when_some(focus.clone().filter(|_| selected), |d, h| d.track_focus(&h))
+                    .role(Role::RadioButton)
+                    .aria_toggled(selected.into())
+                    .aria_label(label)
+                    .when_some(detail, |d, detail| d.aria_description(detail))
+                    .min_w_0()
+                    .min_h(px(t.size.row_height))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(2.))
+                    .rounded(px(t.radius.row))
+                    .map(|d| match detail {
+                        // Cards of equal width.
+                        Some(_) => d.flex_1().px(px(12.)).py(px(8.)),
+                        // Names of different length share the row by their length.
+                        None => d.flex_auto().flex_shrink_0().items_center().px(px(8.)),
+                    })
+                    .bg(if selected {
+                        look.active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .text_color(if selected { look.ink } else { look.ink_2 })
+                    .when(!selected, |d| {
+                        d.hover(move |s| s.bg(look.hover).text_color(look.ink))
+                    })
+                    .border(px(look.ring_width))
+                    .border_color(if selected {
+                        gpui::transparent_black()
+                    } else {
+                        look.line
+                    })
+                    .focus_visible(move |s| s.border_color(look.ring))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(handle) = &focus {
+                            window.focus(handle, cx);
+                        }
+                        this.send(command.clone(), cx);
+                    }))
+                    .child(label)
+                    .when_some(detail, |d, detail| d.child(self.hint(detail)))
+            }))
+    }
+
+    /// The "Security updates" switch (#29) with what it sends and where.
+    fn security_updates(&self, cx: &Context<Self>) -> impl IntoElement {
+        const LABEL: &str = "Security updates";
+        const TEXT: &str = "Fetches lists of revoked and trusted certificates from Google every \
+                            five hours; Google sees your IP address, browser version, \
+                            language and basic facts about your computer. Starts after a \
+                            restart, stops at once.";
+        let t = &self.theme;
+        let look = self.look();
+        let on = self.state.security_updates;
+        let handle = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.handle(Stop::SecurityUpdates));
+        let (width, height) = (t.size.icon_button, t.size.icon);
+        let knob = height - 4.0;
+        div()
+            .id("security-updates")
+            .debug_selector(|| "security-updates".into())
+            .when_some(handle, |d, h| d.track_focus(h))
+            .role(Role::Switch)
+            .aria_toggled(on.into())
+            .aria_label(LABEL)
+            .aria_description(TEXT)
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            // The focus ring sits outside the text column.
+            .px(px(8.))
+            .py(px(6.))
+            .mx(px(-8. - look.ring_width))
+            .rounded(px(t.radius.row))
+            .hover(move |s| s.bg(look.hover))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_security_updates(cx)))
+            .child(
+                self.section(LABEL)
+                    .gap(px(4.))
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.hint(TEXT)),
+            )
+            .child(
+                div()
+                    .w(px(width))
+                    .h(px(height))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px(px(2.))
+                    .rounded_full()
+                    .when(on, |d| d.justify_end().bg(look.ring))
+                    .when(!on, |d| d.bg(look.active))
+                    .child(div().size(px(knob)).rounded_full().bg(if on {
+                        t.color.card.into()
+                    } else {
+                        look.ink_2
+                    })),
+            )
+    }
+
+    fn action(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        stop: Stop,
+        run: fn(&mut Self, &mut Context<Self>),
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let t = &self.theme;
+        let look = self.look();
+        let handle = self.settings.as_ref().and_then(|s| s.handle(stop));
+        div()
+            .id(key)
+            .debug_selector(move || key.into())
+            .when_some(handle, |d, h| d.track_focus(h))
+            .role(Role::Button)
+            .aria_label(label)
+            .h(px(t.size.row_height))
+            .px(px(14.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(t.radius.small))
+            .text_size(px(t.font.row))
+            .text_color(look.ink)
+            .bg(look.active)
+            .hover(move |s| s.bg(look.hover))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
+            .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
+            .child(label)
+    }
+}

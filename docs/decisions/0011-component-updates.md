@@ -40,8 +40,7 @@ Spike (CEF 158.0.7, Linux x86-64, `--log-net-log` with `Everything`, 2026-12-23)
    clock, at the start and once a day, never over the network. Not the date Kivo was built: the
    70-day limit counts from Chromium's build, and a rebuild with the same CEF is no fresher. A test
    fails after a CEF update until the date is changed too.
-4. **The security switch lives in the command bar** until the onboarding and settings page (#11)
-   exist.
+4. **The security switch lives on the first-run screen and the settings page** (#11).
 
 ## Consequences
 
