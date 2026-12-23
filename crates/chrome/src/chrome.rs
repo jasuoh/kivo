@@ -1946,7 +1946,7 @@ impl Chrome {
         const TITLE: &str = "Kivo needs an update";
         const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let dismiss = self
             .icon_button("build-outdated-dismiss", "icons/close.svg", "Dismiss", cx)
             .debug_selector(|| "build-outdated-dismiss".into())
