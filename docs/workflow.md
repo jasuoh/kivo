@@ -240,6 +240,7 @@ workflows run and put the results into the PR:
 | Sign-in prompt (HTTP authentication) | `cargo build -p kivo`, then `scripts/check_sign_in.py` |
 | Context menu of a page | `cargo build -p kivo`, then `scripts/check_context_menu.py` |
 | Camera and microphone, prompts of a page | `cargo build -p kivo`, then `scripts/check_devices.py` |
+| Files dropped into a page | `cargo build -p kivo`, then `scripts/check_drop.py` |
 | Notifications | `cargo build -p kivo`, then `scripts/check_notifications.py` (its header has the command) |
 | `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
 | Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |

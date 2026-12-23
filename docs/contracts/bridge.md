@@ -253,7 +253,8 @@ the browser.** Therefore:
     or selects, are not), `about:blank` content its opener wrote, and a live `window.opener`
     relationship (the reloaded page has no opener and cannot close itself).
   - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog or sign-in,
-    tabs with a running download,
+    tabs with a running download, tabs that use the camera or the microphone, tabs of a site that may show
+    notifications, tabs that got dropped files,
     tabs whose current document played sound (CEF reports only the start of sound, so this
     holds until the next document), and tabs whose current document the user edited text in:
     printable characters, IME text, Backspace, Delete, cut or paste. CEF cannot tell whether a
@@ -280,7 +281,12 @@ the browser.** Therefore:
     the same document: another page never gets the clipboard.
 - **Drag and drop.** Data dragged out of a page onto the chrome is untrusted (URLs follow the
   page-URL rule, text is never executed). Chrome-internal data (tab ids) is never dropped into
-  a page.
+  a page. Files from another program can be (#144): while they are over a page it learns only their number
+  and types, and it gets exactly those files when the user lets go, to read, without a path or lasting
+  access. A page that does not handle the drop stays as it is; no tab opens a `file:` URL. The page gets all
+  files or none: with a folder, a name that is not valid UTF-8, or a list longer than GPUI reads (4 KiB,
+  about 40 files), nothing is dropped and a notice says why. A page that files were dropped on is not
+  discarded, whatever it did with them.
 - **Spoofing.** Titles, tooltips and status text are stripped of control and bidi characters
   and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's

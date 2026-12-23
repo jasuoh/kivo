@@ -14,18 +14,19 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui::{
-    App, Bounds, Context, Corners, CursorStyle, DispatchPhase, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, RenderImage, ScrollDelta, ScrollEvent, Style, Subscription, Task, UTF16Selection,
-    Window, div, point, prelude::*, px, relative, size,
+    App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable, GlobalElementId, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, KeyUpEvent,
+    Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, Style, Subscription, Task,
+    UTF16Selection, Window, div, point, prelude::*, px, relative, size,
 };
 
 use crate::ask::{Answer, Question, Target};
 use crate::hints::{Hinting, Hints, Typed};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
+use crate::policy::{self, DropRefused};
 use crate::vim::{Step, Vim, VimAction, VimMode, types_text};
 
 /// Pixels per wheel "line" (GTK's tick size in cefclient).
@@ -36,6 +37,14 @@ const VIM_SCROLL: i32 = 60;
 const VIM_ANSWER: Duration = Duration::from_millis(150);
 /// How long a page may take to say where its links are; nothing else waits for that.
 const HINTS_ANSWER: Duration = Duration::from_secs(1);
+
+struct FileDrag {
+    paths: ExternalPaths,
+    /// What the page gets: all of them or nothing.
+    files: Result<Vec<String>, DropRefused>,
+    /// The page knows about the drag.
+    entered: bool,
+}
 
 /// One web page drawn into the window. Emits [`Event`]s; drop it (or call [`Page::close`]) to
 /// destroy the CEF browser.
@@ -50,6 +59,8 @@ pub struct WebView {
     /// It gets no other release.
     pressed: Vec<MouseButton>,
     hovered: bool,
+    /// Files dragged over the window from another program.
+    file_drag: Option<FileDrag>,
     bounds: Bounds<Pixels>,
     /// Vim mode, while it is on.
     vim: Option<Vim>,
@@ -125,6 +136,7 @@ impl WebView {
             composing: None,
             pressed: Vec::new(),
             hovered: false,
+            file_drag: None,
             bounds: Bounds::default(),
             vim: None,
             keys_down: HashSet::new(),
@@ -426,6 +438,80 @@ impl WebView {
         (f32::from(p.x) as i32, f32::from(p.y) as i32)
     }
 
+    /// Files from another program move over the window.
+    fn files_moved(
+        &mut self,
+        event: &DragMoveEvent<ExternalPaths>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // GPUI's moves for a file drag have the left button down. Without it the drag is over: the
+        // other program sent its list after the drop, and GPUI 0.3 took that for a new drag.
+        if event.event.pressed_button.is_none() {
+            self.end_file_drag();
+            cx.stop_active_drag(window);
+            return;
+        }
+        let paths = event.drag(cx);
+        if self.file_drag.as_ref().is_some_and(|d| d.paths == *paths) {
+            return;
+        }
+        let paths = paths.clone();
+        self.end_file_drag();
+        // Text or links from another program.
+        if paths.paths().is_empty() {
+            return;
+        }
+        self.file_drag = Some(FileDrag {
+            files: policy::dropped_files(paths.paths()),
+            paths,
+            entered: false,
+        });
+    }
+
+    /// The pointer of a file drag is at `position`, on the page (`over`) or not.
+    fn drag_files(&mut self, position: Point<Pixels>, over: bool) {
+        let (x, y) = self.local(position);
+        let Some(FileDrag {
+            files: Ok(files),
+            entered,
+            ..
+        }) = &mut self.file_drag
+        else {
+            return;
+        };
+        match (over, *entered) {
+            (true, false) => self.page.files_enter(files, x, y),
+            (true, true) => self.page.files_over(x, y),
+            (false, true) => self.page.files_leave(),
+            (false, false) => {}
+        }
+        *entered = over;
+    }
+
+    /// The user let go of the files on the page.
+    fn files_dropped(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.drag_files(position, true);
+        let Some(drag) = self.file_drag.take() else {
+            return;
+        };
+        match drag.files {
+            Ok(_) => {
+                let (x, y) = self.local(position);
+                self.page.files_drop(x, y);
+            }
+            Err(refused) => cx.emit(Event::DropRefused(refused)),
+        }
+    }
+
+    /// The file drag is over for this page, without a drop: it ended elsewhere, or the page is
+    /// hidden now.
+    pub fn end_file_drag(&mut self) {
+        if self.file_drag.take().is_some_and(|drag| drag.entered) {
+            self.page.files_leave();
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         if keys::is_reserved(k) {
@@ -521,6 +607,7 @@ impl Render for WebView {
             .size_full()
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
+            .on_drag_move(cx.listener(Self::files_moved))
             .child(PageElement { view: cx.entity() })
     }
 }
@@ -695,6 +782,9 @@ impl Element for PageElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if !cx.has_active_drag() {
+            self.view.update(cx, |this, _| this.end_file_drag());
+        }
         let view = self.view.read(cx);
         let (image, cursor, focus) = (view.image.clone(), view.cursor, view.focus.clone());
         if let Some(image) = image {
@@ -726,7 +816,12 @@ impl Element for PageElement {
                 return;
             }
             let over = hb.is_hovered(window);
+            let dragging = cx.has_active_drag();
             entity.update(cx, |this, _| {
+                if dragging && this.file_drag.is_some() {
+                    // `is_hovered` is false after a key press, and a file drag does not change that.
+                    return this.drag_files(e.position, hb.is_hovered_at(e.position, window));
+                }
                 if e.pressed_button.is_none() {
                     // Whatever took the release, no button is down any more.
                     this.pressed.clear();
@@ -736,7 +831,9 @@ impl Element for PageElement {
                     return;
                 }
                 let (x, y) = this.local(e.position);
-                let flags = WebView::mouse_flags(&e.modifiers, e.pressed_button);
+                // Not a button that went down elsewhere, such as in the program files come from.
+                let button = e.pressed_button.filter(|b| this.pressed.contains(b));
+                let flags = WebView::mouse_flags(&e.modifiers, button);
                 let leave = !over && !captured;
                 this.page.mouse_move(x, y, flags, leave);
                 this.hovered = over;
@@ -746,6 +843,13 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+            // No drag goes on when the left button goes down, and none of files with any button:
+            // the other program holds the pointer (see `files_moved`).
+            if phase == DispatchPhase::Capture
+                && (e.button == MouseButton::Left || entity.read(cx).file_drag.is_some())
+            {
+                cx.stop_active_drag(window);
+            }
             if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
                 return;
             }
@@ -771,8 +875,23 @@ impl Element for PageElement {
         });
 
         let entity = self.view.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+        let hb = hitbox.clone();
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
+                return;
+            }
+            // Not GPUI's `on_drop`: it misses drops after a key press, like `is_hovered`.
+            // A release of a button pressed in the page is no drop (see `files_moved`).
+            let view = entity.read(cx);
+            if cx.has_active_drag()
+                && view.file_drag.is_some()
+                && view.pressed.is_empty()
+                && e.button == MouseButton::Left
+                && hb.is_hovered_at(e.position, window)
+            {
+                entity.update(cx, |this, cx| this.files_dropped(e.position, cx));
+                cx.stop_active_drag(window);
+                cx.stop_propagation();
                 return;
             }
             let Some(button) = cef_button(e.button) else {

@@ -21,6 +21,7 @@ use kivo_model::downloads::Downloads;
 use kivo_model::{
     Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
 };
+use kivo_webview::policy::DropRefused;
 use kivo_webview::{
     ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
     NotificationRequest, SignIn, VimAction, VimMode, WebView,
@@ -995,6 +996,21 @@ impl Browser {
                     }
                 }
             }
+            Event::DropRefused(why) => {
+                let notice = match why {
+                    DropRefused::NotAFile => {
+                        "Only files can be dropped into a page, no folders. Nothing was dropped."
+                    }
+                    DropRefused::Name => {
+                        "Files whose names are not valid UTF-8 cannot be dropped into a page. \
+                         Nothing was dropped."
+                    }
+                    DropRefused::TooMany => {
+                        "These are too many files to drop at once. Nothing was dropped."
+                    }
+                };
+                return self.notify_user(notice, cx);
+            }
             Event::NotificationRequest(request) => {
                 if let Some(allow) = self.state.site_notifications(tab_id, &request.origin) {
                     return request.answer(allow);
@@ -1494,9 +1510,15 @@ impl Browser {
         }
         // Hidden pages stop painting and see `visibilityState` "hidden".
         for (id, page) in &self.pages {
-            page.view.read(cx).page().set_hidden(!visible.contains(id));
+            let hidden = !visible.contains(id);
+            page.view.read(cx).page().set_hidden(hidden);
             let on = self.state.vim_mode;
-            page.view.update(cx, |view, cx| view.set_vim(on, cx));
+            page.view.update(cx, |view, cx| {
+                view.set_vim(on, cx);
+                if hidden {
+                    view.end_file_drag();
+                }
+            });
         }
         // The discard clock of each hidden page starts when it is hidden.
         track_hidden(

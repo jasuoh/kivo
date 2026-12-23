@@ -1,6 +1,8 @@
 //! Pure Trust rules from `docs/contracts/bridge.md` that the CEF handlers apply: which URLs a
 //! page may navigate to and how page-supplied text is cleaned before it leaves the crate.
 
+use std::path::PathBuf;
+
 use url::Url;
 
 /// Longest title passed on, in characters (Trust: "caps title length").
@@ -138,6 +140,40 @@ pub fn plain_text(text: &str, max_chars: usize) -> String {
         count += 1;
     }
     out
+}
+
+/// Why a page does not get the files the user dropped on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropRefused {
+    /// One of them is a folder, or gone.
+    NotAFile,
+    /// CEF takes text only.
+    Name,
+    /// GPUI reads no more than [`DROP_LIST_MAX`]: the rest would be missing without a word.
+    TooMany,
+}
+
+/// The most bytes of a list of dropped files that GPUI 0.3 reads on X11
+/// (`gpui_platform_linux`, `SelectionNotify`).
+const DROP_LIST_MAX: usize = 4096;
+
+/// The files a page gets when the user drops `paths` on it: all of them or none.
+pub(crate) fn dropped_files(paths: &[PathBuf]) -> Result<Vec<String>, DropRefused> {
+    // The list has one `file://localhost/...` a line; a program may escape every special character.
+    let bytes = paths.iter().map(|path| {
+        let path = path.as_os_str().as_encoded_bytes();
+        let escaped = |b: &u8| !(b.is_ascii_alphanumeric() || b"/.-_".contains(b));
+        "file://localhost\r\n".len() + path.len() + 2 * path.iter().filter(|b| escaped(b)).count()
+    });
+    if bytes.sum::<usize>() >= DROP_LIST_MAX {
+        return Err(DropRefused::TooMany);
+    }
+    let file = |path: &PathBuf| match path.to_str() {
+        None => Err(DropRefused::Name),
+        Some(text) if path.is_file() => Ok(text.to_owned()),
+        Some(_) => Err(DropRefused::NotAFile),
+    };
+    paths.iter().map(file).collect()
 }
 
 #[cfg(test)]
@@ -308,5 +344,30 @@ mod tests {
         );
         assert_eq!(proxy_url("::1", 3128), "http://[::1]:3128");
         assert_eq!(proxy_url("[::1]", 3128), "http://[::1]:3128");
+    }
+
+    #[test]
+    fn a_page_gets_all_dropped_files_or_none() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let dir = std::env::temp_dir().join(format!("kivo-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = [dir.as_os_str().as_encoded_bytes(), b"/\xff"].concat();
+        let odd = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+        let (a, b) = (dir.join("a b.txt"), dir.join("\u{e4}"));
+        for file in [&a, &b, &odd] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let text = |p: &PathBuf| p.to_str().unwrap().to_owned();
+        let drop = |paths: &[&PathBuf]| {
+            dropped_files(&paths.iter().map(|p| (*p).clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(drop(&[&a, &b]), Ok(vec![text(&a), text(&b)]));
+        assert_eq!(drop(&[&a, &dir]), Err(DropRefused::NotAFile), "a folder");
+        assert_eq!(drop(&[&dir.join("gone")]), Err(DropRefused::NotAFile));
+        assert_eq!(drop(&[&a, &odd]), Err(DropRefused::Name));
+        // GPUI would have cut the list.
+        let many = vec![&a; DROP_LIST_MAX / text(&a).len()];
+        assert_eq!(drop(&many), Err(DropRefused::TooMany));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
