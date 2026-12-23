@@ -117,6 +117,7 @@ Format:
   anything else. Page and download events come through two channels, so the start of loading and the
   empty title of the navigation that became the download could arrive after it and counted as
   "anything else".
-- **Fix:** `ends_download_page` ignores both; a new page still ends it when it commits.
+- **Fix:** `ends_download_page` ignores both; a new page still ends it when it commits. Not fixed: a
+  `.part` file can still stay when a tab closes in the moment its download finishes.
 - **Prevent:** never take the order of events from two channels for granted, and try timing-dependent
   behaviour at least 20 times.
