@@ -309,6 +309,21 @@ pub fn suggestions(
             clear(HistoryRange::All),
             typed,
         ),
+        if state.glass {
+            (
+                "Turn off window transparency",
+                "",
+                Command::SetGlass { enabled: false },
+                typed,
+            )
+        } else {
+            (
+                "Turn on window transparency",
+                "",
+                Command::SetGlass { enabled: true },
+                typed,
+            )
+        },
         (
             "Clear cookies and site data of this space",
             "",
@@ -654,6 +669,31 @@ mod tests {
             s.last().unwrap().command,
             Command::SetProtectedContent { enabled: false }
         );
+    }
+
+    #[test]
+    fn window_transparency_is_switched_in_the_command_bar() {
+        let mut state = State::default();
+        for (glass, label) in [
+            (true, "Turn off window transparency"),
+            (false, "Turn on window transparency"),
+        ] {
+            state.glass = glass;
+            let s = suggestions(
+                "transparency",
+                BarMode::Navigate,
+                &state,
+                &[],
+                &palette(),
+                200,
+                8,
+            );
+            assert_eq!(s.last().unwrap().label, label);
+            assert_eq!(
+                s.last().unwrap().command,
+                Command::SetGlass { enabled: !glass }
+            );
+        }
     }
 
     #[test]

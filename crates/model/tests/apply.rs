@@ -490,6 +490,23 @@ fn protected_content_is_off_by_default_and_saved_only_when_on() {
 }
 
 #[test]
+fn glass_is_on_by_default_and_saved_only_when_off() {
+    let mut state = State::default();
+    assert!(state.glass);
+    // On: the session file (and the contract example) has no such key.
+    let on = serde_json::to_value(&state).unwrap();
+    assert!(on.get("glass").is_none());
+    assert_eq!(
+        state.apply(Command::SetGlass { enabled: false }),
+        Ok(Effect::SendState)
+    );
+    let off = serde_json::to_string(&state).unwrap();
+    assert!(!serde_json::from_str::<State>(&off).unwrap().glass);
+    // A session written before the setting existed loads with it on.
+    assert!(serde_json::from_value::<State>(on).unwrap().glass);
+}
+
+#[test]
 fn security_updates_are_off_by_default_and_saved_only_when_on() {
     let mut state = State::default();
     assert!(!state.security_updates);
