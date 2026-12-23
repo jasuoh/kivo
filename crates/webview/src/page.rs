@@ -19,7 +19,7 @@ use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::keys;
 use crate::log::address;
-use crate::menu::{ContextMenu, PageContextMenu};
+use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -247,15 +247,14 @@ pub(crate) struct Shared {
     pub(crate) step_after: Mutex<Option<(String, bool)>>,
     /// What Vim mode asked the page.
     pub(crate) asking: Mutex<Asking>,
-    /// The user's last input asked for a context menu, and none came yet.
-    pub(crate) menu_wanted: AtomicBool,
+    pub(crate) menu: Mutex<MenuGate>,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
     /// the opener's frame.
     opener: Mutex<Option<(UnboundedSender<Msg>, String, String)>>,
     /// The id of the main frame's current page load ([`eme::next_load_id`]).
-    pub(crate) load: AtomicU64,
+    load: AtomicU64,
     /// The page load that last reported a Widevine request: one report per load.
     eme_reported: AtomicU64,
     /// The URL the main frame is loading, empty once loading ended ([`policy::sign_in_allowed`]).
@@ -271,7 +270,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn text(s: Option<&CefString>) -> String {
+fn text(s: Option<&CefString>) -> String {
     s.map(|s| s.to_string()).unwrap_or_default()
 }
 
@@ -308,7 +307,7 @@ impl Page {
             on_match: AtomicBool::new(false),
             step_after: Mutex::default(),
             asking: Mutex::default(),
-            menu_wanted: AtomicBool::new(false),
+            menu: Mutex::default(),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -505,6 +504,9 @@ impl Page {
 
     pub(crate) fn set_focus(&self, focused: bool) {
         self.0.focused.store(focused, Ordering::SeqCst);
+        if !focused {
+            self.note_input(false);
+        }
         if let Some(host) = self.host() {
             host.set_focus(focused.into());
         }
@@ -545,8 +547,7 @@ impl Page {
             self.note_gesture();
             // The click moves the selection.
             self.0.on_match.store(false, Ordering::SeqCst);
-            let menu = button == MouseButtonType::RIGHT;
-            self.0.menu_wanted.store(menu, Ordering::SeqCst);
+            self.note_input(button == MouseButtonType::RIGHT);
         }
         if let Some(host) = self.host() {
             host.send_mouse_click_event(
@@ -558,12 +559,18 @@ impl Page {
         }
     }
 
+    /// The user did something with this page, or left it; `asks`: it asks for a context menu.
+    pub(crate) fn note_input(&self, asks: bool) {
+        lock(&self.0.menu).input(asks);
+    }
+
     /// The view's size in logical pixels.
     pub(crate) fn view_size(&self) -> (i32, i32) {
         self.0.view_size()
     }
 
     pub(crate) fn wheel(&self, x: i32, y: i32, dx: i32, dy: i32, modifiers: u32) {
+        self.note_input(false);
         if let Some(host) = self.host() {
             host.send_mouse_wheel_event(Some(&MouseEvent { x, y, modifiers }), dx, dy);
         }
@@ -573,8 +580,7 @@ impl Page {
     pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
         if down {
             self.note_gesture();
-            let menu = keys::is_context_menu(windows_key_code, modifiers);
-            self.0.menu_wanted.store(menu, Ordering::SeqCst);
+            self.note_input(keys::is_context_menu(windows_key_code, modifiers));
         }
         if down && keys::key_edits_text(windows_key_code, modifiers) {
             self.0.typed.store(true, Ordering::SeqCst);
@@ -1223,7 +1229,12 @@ wrap_load_handler! {
             // Every frame, iframes in other processes included: the shield's cosmetic CSS for
             // its own URL (`shield::cosmetic_script` says why in the page's main world).
             let Some(frame) = frame else { return };
-            if frame.is_main() == 1 {
+            let id = CefString::from(&frame.identifier()).to_string();
+            let main = frame.is_main() == 1;
+            if lock(&self.shared.menu).new_document(main, &id) {
+                self.shared.send(Event::ContextMenuReset);
+            }
+            if main {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
                 self.shared.send_msg(Msg::NewDocument);
@@ -1240,7 +1251,6 @@ wrap_load_handler! {
                 let count = lock(&self.shared.blocked).committed();
                 self.shared.send(Event::BlockedCount(count));
             } else {
-                let id = CefString::from(&frame.identifier()).to_string();
                 lock(&self.shared.blocked).frame_committed(&id);
             }
             let url = CefString::from(&frame.url()).to_string();

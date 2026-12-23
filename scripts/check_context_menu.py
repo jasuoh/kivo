@@ -50,6 +50,9 @@ const say = (what, value = '') => fetch('/say/' + what + '/' + encodeURIComponen
 onmousemove = e => say('at', e.clientX + ',' + e.clientY);
 onclick = () => say('click');
 onkeydown = e => say('key', e.key);
+onkeyup = e => say('keyup', e.key);
+onmousedown = () => say('down');
+onmouseup = () => say('up');
 const field = document.querySelector('textarea');
 field.oninput = () => say('field', field.value);
 own.oncontextmenu = e => { e.preventDefault(); say('own') };
@@ -102,14 +105,16 @@ class Pointer:
     """Clicks at places of the page; `origin` is where the page is on the screen."""
     origin = (0, 0)
 
-    def find_page(self) -> None:
+    def find_page(self, at: int = 700) -> None:
+        before = len(said("at"))
+
         def seen():
-            xdotool("mousemove", "700", "601", "mousemove", "700", "600")
+            xdotool("mousemove", str(at), "601", "mousemove", str(at), "600")
             time.sleep(0.5)
-            return said("at")
+            return len(said("at")) > before
         wait("the page never saw the pointer", seen, 60)
         x, y = said("at")[-1].split("%2C")
-        self.origin = (700 - int(x), 600 - int(y))
+        self.origin = (at - int(x), 600 - int(y))
 
     def click(self, at, button: int = 1, repeat: int = 1) -> None:
         x, y = (o + a for o, a in zip(self.origin, at))
@@ -188,19 +193,23 @@ def run(url: str, shots: Path | None) -> None:
     choose(FIELD, 1)
     check("and Cut", clipboard() == "from outside" and said("field")[-1] == "")
 
-    keys, clicks = len(said("key")), len(said("click"))
+    keys, ups = len(said("key")), len(said("keyup"))
     POINTER.click(EMPTY, 3)
     xdotool("key", "a", "Down", "Escape")
     time.sleep(0.5)
-    check("the page gets no key of the menu", len(said("key")) == keys)
+    check("the page gets no key of the menu, down or up",
+          len(said("key")) == keys and len(said("keyup")) == ups)
+    clicks, downs, ups = (len(said(what)) for what in ["click", "down", "up"])
     POINTER.click(EMPTY, 3)
     POINTER.click(FIELD)
-    check("nor the click that closes it", len(said("click")) == clicks)
+    # The right click itself is the page's.
+    check("nor the click that closes it", [len(said(what)) for what in ["click", "down", "up"]]
+          == [clicks, downs + 1, ups + 1])
     POINTER.click(EMPTY)
     xdotool("key", "b")
     time.sleep(0.5)
     check("afterwards it gets both again",
-          len(said("click")) > clicks and said("key")[-1:] == ["b"])
+          len(said("click")) > clicks and said("key")[-1:] == said("keyup")[-1:] == ["b"])
 
     POINTER.click(EMPTY, 3)
     xdotool("click", "5")
@@ -247,6 +256,20 @@ def run(url: str, shots: Path | None) -> None:
          or len(said("ready")) > ready + 1)
     check("Back goes back", True)
 
+    # The second space shows two tabs side by side, the left one active.
+    xdotool("key", "ctrl+2")
+    wait("the split did not open", lambda: {"/left", "/right"} <= set(Server.asked))
+    time.sleep(2)
+    right = Pointer()
+    right.find_page(1100)
+    lefts, rights = Server.asked.count("/left"), Server.asked.count("/right")
+    right.click((100, 500), 3)
+    xdotool("key", "Down", "Return")
+    wait("the right half did not reload", lambda: Server.asked.count("/right") > rights)
+    check("the menu works on its own half of a split", Server.asked.count("/left") == lefts)
+    xdotool("key", "ctrl+1")
+    time.sleep(1)
+
     # The last entry.
     POINTER.click(LINK, 3)
     xdotool("key", "Up", "Return")
@@ -274,11 +297,17 @@ def main() -> int:
     try:
         profile = tmp / "data" / "kivo"
         profile.mkdir(parents=True)
-        tab = {"id": "tab", "url": f"{url}/start", "title": "", "favicon": None, "loading": False}
-        space = {"id": "space", "name": "Home", "color": "#4f9d8a", "icon": "home", "pinned": [],
-                 "tabs": [tab], "activeTabId": "tab", "split": None}
+
+        def space(name: str, paths: list[str], split: dict | None) -> dict:
+            tabs = [{"id": p, "url": f"{url}/{p}", "title": "", "favicon": None, "loading": False}
+                    for p in paths]
+            return {"id": name, "name": name, "color": "#4f9d8a", "icon": "home", "pinned": [],
+                    "tabs": tabs, "activeTabId": paths[0], "split": split}
+
+        spaces = [space("Home", ["start"], None),
+                  space("Split", ["left", "right"], {"left": "left", "right": "right", "ratio": 0.5})]
         (profile / "session.json").write_text(json.dumps(
-            {"activeSpaceId": "space", "compact": False, "spaces": [space], "developerMode": True,
+            {"activeSpaceId": "Home", "compact": False, "spaces": spaces, "developerMode": True,
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
         with log.open("wb") as stderr:
             browser = subprocess.Popen(

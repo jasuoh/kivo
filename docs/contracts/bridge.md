@@ -243,12 +243,13 @@ the browser.** Therefore:
   a new tab behind the page, like a middle click. Searching for the selection is always a search, also if
   it looks like an address.
   - It opens only for the user's last input to the page (right click, menu key, Shift+F10) and only while
-    that page has the keyboard focus: a page that answers late gets no menu under the next click.
+    that page has the keyboard focus: a page that answers after any other click, key or wheel, or after
+    losing the focus, gets no menu.
   - It never opens over a dialog, sign-in or question on screen, nor over the command bar, the settings or
     the Vim keys, and closes when one of them appears, when its page navigates or crashes, or when
     its tab is no longer shown. The input delay of the protected content prompt starts again when it closes.
-  - The page keeps the focus but gets no key while the menu is open, nor the click or the wheel that
-    closes it. Cut, copy, paste and select all act on the frame it was opened in, and only while that
+  - The page keeps the focus but gets no key or text while the menu is open, nor the click or the wheel
+    that closes it. A page only sees keys and buttons come up that it saw go down. Cut, copy, paste and select all act on the frame it was opened in, and only while that
     still has the same document: another page never gets the clipboard.
 - **Drag and drop.** Data dragged out of a page onto the chrome is untrusted (URLs follow the
   page-URL rule, text is never executed). Chrome-internal data (tab ids) is never dropped into

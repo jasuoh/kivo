@@ -228,6 +228,9 @@ impl Browser {
             &chrome,
             window,
             |this, _, reply: &PageMenuReply, window, cx| {
+                if let Some(page) = this.pages.get(&reply.tab_id) {
+                    page.view.update(cx, |view, _| view.set_menu_open(false));
+                }
                 let menu = this.menu.take().filter(|(tab, _)| *tab == reply.tab_id);
                 if let (Some((tab_id, menu)), Some(action)) = (menu, reply.action) {
                     this.on_menu_action(&tab_id, &menu, action, window, cx);
@@ -1004,8 +1007,8 @@ impl Browser {
         self.sync(window, cx);
     }
 
-    /// Shows the context menu for the page of `tab_id`. Late answers count for nothing: the page
-    /// must still have the keyboard focus, since the menu takes the keys.
+    /// Shows the context menu for the page of `tab_id`. Late answers count for nothing: the user must
+    /// not have gone on, and the page must still have the keyboard focus, since the menu takes the keys.
     fn open_menu(
         &mut self,
         tab_id: &str,
@@ -1016,7 +1019,7 @@ impl Browser {
         let Some(page) = self.pages.get(tab_id) else {
             return;
         };
-        if !page.view.focus_handle(cx).is_focused(window) {
+        if !menu.is_wanted() || !page.view.focus_handle(cx).is_focused(window) {
             return;
         }
         let at = page.view.read(cx).window_position(menu.x, menu.y);
@@ -1025,6 +1028,7 @@ impl Browser {
             chrome.open_page_menu(tab_id, at, items, cx)
         });
         if opened {
+            page.view.update(cx, |view, _| view.set_menu_open(true));
             self.menu = Some((tab_id.to_owned(), menu.clone()));
         }
     }

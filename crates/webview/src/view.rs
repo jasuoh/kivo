@@ -43,14 +43,17 @@ pub struct WebView {
     cursor: CursorStyle,
     /// UTF-16 length of the IME composition in progress.
     composing: Option<usize>,
-    /// A button went down on the page: moves and the release follow it outside the view.
-    captured: bool,
+    /// The buttons that went down on the page: moves and the release follow it outside the view.
+    /// It gets no other release.
+    pressed: Vec<MouseButton>,
     hovered: bool,
     bounds: Bounds<Pixels>,
     /// Vim mode, while it is on.
     vim: Option<Vim>,
-    /// Keys that went down without the page seeing it: nor does it see them come up.
-    vim_keys: HashSet<String>,
+    /// Keys (as CEF knows them) that the page saw go down: it sees only these come up.
+    keys_down: HashSet<i32>,
+    /// The page's context menu is open: no text reaches the page.
+    menu_open: bool,
     vim_quiet: Task<()>,
     _pump: Task<()>,
     _focus: [Subscription; 2],
@@ -101,7 +104,10 @@ impl WebView {
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = [
             cx.on_focus(&focus, window, |this, _, _| this.page.set_focus(true)),
-            cx.on_blur(&focus, window, |this, _, _| this.page.set_focus(false)),
+            cx.on_blur(&focus, window, |this, _, _| {
+                this.keys_down.clear();
+                this.page.set_focus(false)
+            }),
         ];
         Self {
             page,
@@ -109,11 +115,12 @@ impl WebView {
             image: None,
             cursor: CursorStyle::Arrow,
             composing: None,
-            captured: false,
+            pressed: Vec::new(),
             hovered: false,
             bounds: Bounds::default(),
             vim: None,
-            vim_keys: HashSet::new(),
+            keys_down: HashSet::new(),
+            menu_open: false,
             vim_quiet: Task::ready(()),
             _pump: pump,
             _focus: subscriptions,
@@ -142,10 +149,7 @@ impl WebView {
                     self.vim(cx, Vim::loaded);
                 }
             }
-            Msg::NewDocument => {
-                cx.emit(Event::ContextMenuReset);
-                self.vim(cx, |vim| vim.new_document(Instant::now()));
-            }
+            Msg::NewDocument => self.vim(cx, |vim| vim.new_document(Instant::now())),
             Msg::NoAnswer => self.page.answered(),
             Msg::Answer { id, answer } => {
                 self.page.answered();
@@ -157,13 +161,18 @@ impl WebView {
         }
     }
 
+    /// Tells the page's context menu open or closed. While it is open the chrome takes the keys; text
+    /// of an input method comes without one and is dropped here.
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
+    }
+
     /// Turns Vim mode on or off for this page. The page starts in normal mode.
     pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.vim.is_some() == on {
             return;
         }
         self.vim = on.then(Vim::default);
-        self.vim_keys.clear();
         if !on {
             self.page.stop_asking();
         }
@@ -292,6 +301,8 @@ impl WebView {
             cx.stop_propagation();
             return;
         }
+        // Also a key that Vim mode keeps from the page.
+        self.page.note_input(false);
         // A key of an input method's composition is part of a text.
         if self.composing.is_none()
             && let Some(vim) = &mut self.vim
@@ -299,7 +310,6 @@ impl WebView {
             let steps = vim.key(k.clone(), Instant::now());
             let as_usual = matches!(steps.as_slice(), [Step::ToPage(_)]);
             if !as_usual {
-                self.vim_keys.insert(k.key.clone());
                 self.vim_steps(steps, cx);
                 // Its text is not typed either.
                 cx.stop_propagation();
@@ -308,7 +318,7 @@ impl WebView {
             // Restarts the wait for the end of typing.
             self.vim_steps(Vec::new(), cx);
         }
-        self.vim_keys.remove(&k.key);
+        self.keys_down.extend(keys::windows_key_code(&k.key));
         self.page_key_down(k);
         // Printable text arrives through the input handler (`replace_text_in_range`), which GPUI
         // calls only while the key event keeps propagating; everything else stops here so the
@@ -323,8 +333,9 @@ impl WebView {
         if keys::is_reserved(k) {
             return;
         }
-        let unseen = self.vim_keys.remove(&k.key);
-        if !unseen && let Some(code) = keys::windows_key_code(&k.key) {
+        if let Some(code) = keys::windows_key_code(&k.key)
+            && self.keys_down.remove(&code)
+        {
             self.page
                 .key(code, false, keys::cef_modifiers(&k.modifiers));
         }
@@ -417,6 +428,9 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.menu_open {
+            return;
+        }
         self.vim(cx, |vim| vim.text(Instant::now()));
         if self.composing.take().is_some() {
             self.page.ime_commit(text);
@@ -433,6 +447,9 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.menu_open {
+            return;
+        }
         self.vim(cx, |vim| vim.text(Instant::now()));
         let len = text.encode_utf16().count();
         if len == 0 {
@@ -560,12 +577,13 @@ impl Element for PageElement {
             }
             let over = hb.is_hovered(window);
             entity.update(cx, |this, _| {
-                if !(over || this.captured || this.hovered) {
+                let captured = !this.pressed.is_empty();
+                if !(over || captured || this.hovered) {
                     return;
                 }
                 let (x, y) = this.local(e.position);
                 let flags = WebView::mouse_flags(&e.modifiers, e.pressed_button);
-                let leave = !over && !this.captured;
+                let leave = !over && !captured;
                 this.page.mouse_move(x, y, flags, leave);
                 this.hovered = over;
             });
@@ -587,7 +605,9 @@ impl Element for PageElement {
                 // that is not focused yet refuses what the click asks for (e.g. fullscreen).
                 this.page.set_focus(true);
                 let (x, y) = this.local(e.position);
-                this.captured = true;
+                if !this.pressed.contains(&e.button) {
+                    this.pressed.push(e.button);
+                }
                 let flags = WebView::mouse_flags(&e.modifiers, Some(e.button));
                 this.page
                     .mouse_click(x, y, button, false, e.click_count as i32, flags);
@@ -596,20 +616,18 @@ impl Element for PageElement {
         });
 
         let entity = self.view.clone();
-        let hb = hitbox.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
-            let over = hb.is_hovered(window);
             let Some(button) = cef_button(e.button) else {
                 return;
             };
             entity.update(cx, |this, cx| {
-                if !(over || this.captured) {
+                let Some(i) = this.pressed.iter().position(|b| *b == e.button) else {
                     return;
-                }
-                this.captured = false;
+                };
+                this.pressed.remove(i);
                 let (x, y) = this.local(e.position);
                 let flags = keys::cef_modifiers(&e.modifiers);
                 this.page
