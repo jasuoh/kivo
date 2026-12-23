@@ -196,7 +196,7 @@ class Browser:
         return [t["id"] for t in space["tabs"]] == [page] and space["activeTabId"] == page
 
     def title(self) -> str:
-        return self.space()["tabs"][0]["title"]
+        return next((tab["title"] for tab in self.space()["tabs"]), "")
 
     def click_until(self, what: str, done) -> None:
         """Clicks the page until it had an effect: the first clicks can come before it paints."""
@@ -329,7 +329,7 @@ def download(browser: Browser, site: Site) -> None:
         browser.click_until("a click started no download", lambda: site.files > before)
         browser.wait(f"download {site.files} got lost",
                      lambda: complete_files(browser) == site.files)
-    check("20 more downloads complete", not list(browser.home.glob("Downloads/*.part")))
+    check("20 more downloads complete", site.cut == 0)
 
 
 def start_kept_download(browser: Browser, site: Site) -> None:
@@ -355,6 +355,7 @@ def navigated(browser: Browser, site: Site) -> None:
     start_kept_download(browser, site)
     site.command = "navigate"
     browser.wait("the opener did not navigate the page", lambda: site.count("/plain"))
+    site.command = ""  # navigating again and again would keep the new page from starting
     kept_page_ended(browser, site, "/beat/plain")
 
 
@@ -369,7 +370,7 @@ def crash(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
     check("no notice before the crash", not notice_shown())
     renderers = browser.renderers()
-    check(f"found the page processes: {len(renderers)}", bool(renderers))
+    check(f"found page processes, spare ones included: {len(renderers)}", bool(renderers))
     for pid in renderers:
         os.kill(pid, signal.SIGKILL)
     browser.wait("no notice after the crash", notice_shown, 10)
@@ -429,6 +430,10 @@ def answer_dialog(browser: Browser, file: Path | None) -> None:
 def upload(browser: Browser, site: Site) -> None:
     file = browser.home / "hello.txt"
     file.write_text("HELLO")
+    # Chosen for a page that is gone. Not `file`: choosing the same file twice is no change, so
+    # the page would not report the second one.
+    stale = browser.home / "stale.txt"
+    stale.write_text("STALE")
 
     def got(page: str) -> int:
         return site.hits.count(f"/got?{page}=hello.txt=HELLO")
@@ -446,7 +451,8 @@ def upload(browser: Browser, site: Site) -> None:
     open_dialog(browser)
     site.command = "navigate"
     browser.wait("the page did not navigate", lambda: site.count("/ready?after"))
-    answer_dialog(browser, file)
+    site.command = ""
+    answer_dialog(browser, stale)
     # The next choice arrives after anything the answer to the old page did.
     open_dialog(browser)
     answer_dialog(browser, file)
@@ -457,7 +463,7 @@ def upload(browser: Browser, site: Site) -> None:
     open_dialog(browser)
     browser.key("ctrl+w")
     browser.wait("the tab did not close", lambda: browser.only_tab("/upload?second"))
-    answer_dialog(browser, file)
+    answer_dialog(browser, stale)
     browser.wait("the other tab never opened", lambda: site.count("/ready?second"))
     open_dialog(browser)
     answer_dialog(browser, file)
@@ -501,8 +507,9 @@ def run(run_check, args) -> bool:
         browser = Browser(args, tmp, site, CHECKS[run_check], storage)
         run_check(browser, site)
         return True
-    except (CheckError, OSError, subprocess.CalledProcessError) as error:
-        print(f"FAIL  {error}")
+    except (CheckError, OSError, LookupError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"FAIL  {error!r}" if isinstance(error, (LookupError, ValueError))
+              else f"FAIL  {error}")
         if browser:
             print(browser.log.read_text(errors="replace")[-3000:])
         return False
@@ -526,16 +533,16 @@ def main() -> int:
         print("FAIL  xdotool is not installed")
         return 1
 
-    failed = []
+    failed, skipped = [], []
     for name in args.only or names:
         print(f"== {name}", flush=True)
         if name == "upload" and (missing := portal_missing()):
             print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
-            if args.need_portal:
-                failed.append(name)
+            (failed if args.need_portal else skipped).append(name)
         elif not run(names[name], args):
             failed.append(name)
-    print(f"FAILED: {', '.join(failed)}" if failed else "OK")
+    note = f" (skipped: {', '.join(skipped)})" if skipped else ""
+    print((f"FAILED: {', '.join(failed)}" if failed else "OK") + note)
     return 1 if failed else 0
 
 

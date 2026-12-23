@@ -236,7 +236,7 @@ workflows run and put the results into the PR:
 |---|---|
 | Rust code | lint and test commands of `AGENTS.md`, section 2 |
 | Anything that can cause a request, a new switch or preference, startup | `cargo build -p kivo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
-| Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p kivo`, then `scripts/check_browser.py` (how: top of the file) |
+| Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p kivo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
 | `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
 | Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |
 | Dependencies | `cargo audit` |
