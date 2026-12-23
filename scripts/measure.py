@@ -3,7 +3,7 @@
 
 Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build:
 
-    xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/kivo/kivo
+    xvfb-run -a -s "-screen 0 1280x800x24 -noreset" python3 scripts/measure.py target/package/kivo/kivo
 
 For each tab count (default 1 and 20) the script starts the browser twice, each time with a
 fresh, temporary profile past the first-run screen: "cold" compiles the shield's filter lists

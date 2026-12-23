@@ -69,7 +69,7 @@ no telemetry.
 
 Kivo does not contact anyone on its own. [`scripts/check_network.py`](scripts/check_network.py) tests
 that: it starts a fresh profile, types into a local page, waits two minutes and fails if Chromium's
-network log names any outside host. The check is part of CI.
+network log names any outside host. You can run it against your own build.
 
 Three things can go online besides the pages you open, and only after you ask for them:
 
@@ -108,14 +108,16 @@ The plan for the beta and what follows is in [#120](https://github.com/jasuoh/br
 
 ## Light by design
 
-| | Measured (18 December 2026) | Budget |
+| | Measured (23 December 2026) | Budget |
 |---|---|---|
 | Package, `tar.xz` | 113 MB | 120 MB |
-| Memory, 20 tabs idle | 874–884 MB | 900 MB |
-| First painted page, warm start | 0.40–0.47 s | 1 s |
+| Memory, 20 tabs idle | 889–900 MB | 900 MB |
+| First painted page | 0.65–0.88 s | 1 s |
+| First painted page, very first start of a profile | 0.84–1.21 s | 1 s |
 
+The very first start compiles the filter lists and can miss its budget.
 Tabs hidden for 10 minutes are discarded and reload when you return; with 20 tabs that saved
-about 30 % memory in a run without filter lists.
+about 30 % memory in a run without filter lists on 18 December.
 Numbers and method: [`docs/size.md`](docs/size.md).
 
 ## Build from source
@@ -128,8 +130,8 @@ export CEF_PATH=$HOME/.cache/cef   # Chromium (about 1 GB) is downloaded here on
 cargo run -p kivo
 ```
 
-With only `make` and Docker or Podman, no root: `make run` opens the browser and `make test` runs all
-checks. [`docs/docker.md`](docs/docker.md) has the details, also for 42 school machines.
+With only `make` and Docker or Podman, no root: `make run` opens the browser and `make test` runs
+formatting, lint and tests. [`docs/docker.md`](docs/docker.md) has the details, also for 42 school machines.
 
 ## How it is built
 
