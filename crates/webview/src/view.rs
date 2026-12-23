@@ -59,9 +59,16 @@ impl Drop for WebView {
 
 impl WebView {
     /// Creates a CEF browser for `url` (`http:`, `https:` or `about:blank`; anything else loads
-    /// `about:blank`). It takes the view's size on the first paint.
-    pub fn new(url: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let page = Page::create(url, 800, 600, window.scale_factor());
+    /// `about:blank`) that keeps cookies and site data in `storage` (`None`: the shared one,
+    /// else a space's own; a UUID, it names a folder). It takes the view's size on the first
+    /// paint.
+    pub fn new(
+        url: &str,
+        storage: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let page = Page::create(url, storage, 800, 600, window.scale_factor());
         Self::from_page(page, window, cx)
     }
 

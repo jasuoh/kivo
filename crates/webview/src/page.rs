@@ -19,8 +19,8 @@ use crate::keys;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
-use browser_model::downloads::GestureGate;
-use browser_shield::Decision;
+use kivo_model::downloads::GestureGate;
+use kivo_shield::Decision;
 
 /// What a webview reports to its owner. Everything here is untrusted page data, already
 /// cleaned: text is plain and capped, URLs passed the page-URL rule.
@@ -252,13 +252,32 @@ impl Page {
     }
 
     /// Creates a windowless browser of `width`x`height` logical pixels loading `url`. A URL
-    /// that is not `http:`, `https:` or `about:blank` loads `about:blank` instead.
-    pub fn create(url: &str, width: i32, height: i32, scale: f32) -> Page {
+    /// that is not `http:`, `https:` or `about:blank` loads `about:blank` instead. `storage` is
+    /// where it keeps cookies and site data (`crate::storage`); if that cannot be opened there
+    /// is no browser and [`Event::Closed`] follows.
+    pub fn create(url: &str, storage: Option<&str>, width: i32, height: i32, scale: f32) -> Page {
         let shared = Self::new_shared(width, height, scale);
         let url = if policy::top_level_allowed(url) {
             url
         } else {
             "about:blank"
+        };
+        let (page, url) = (Page(shared.clone()), url.to_owned());
+        crate::storage::with_context(
+            storage,
+            Box::new(move |context| Self::create_browser(shared, &url, context)),
+        );
+        page
+    }
+
+    fn create_browser(shared: Arc<Shared>, url: &str, context: Result<Option<RequestContext>, ()>) {
+        // Its tab may have gone while the storage was opening.
+        if shared.close_requested.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(mut context) = context else {
+            shared.send(Event::Closed);
+            return;
         };
         let window_info = WindowInfo {
             windowless_rendering_enabled: 1,
@@ -272,12 +291,11 @@ impl Page {
             Some(&CefString::from(url)),
             Some(&browser_settings()),
             None,
-            None,
+            context.as_mut(),
         );
         if ok != 1 {
             eprintln!("webview: CEF refused to create a browser");
         }
-        Page(shared)
     }
 
     /// CEF's browser id, once the browser exists.
@@ -584,6 +602,9 @@ impl Popup {
 fn browser_settings() -> BrowserSettings {
     BrowserSettings {
         windowless_frame_rate: 60,
+        // Opaque white, as in Chrome. The default 0 means a transparent page off-screen: black
+        // text of a page without a background would sit on our dark card.
+        background_color: 0xffff_ffff,
         ..Default::default()
     }
 }
@@ -830,6 +851,21 @@ wrap_render_handler! {
 
 // ---------------------------------------------------------------- life span and popups
 
+/// The URL of the page behind `frame`, which opens a popup: an `about:blank` or `about:srcdoc`
+/// frame has the origin of the frame that holds it, so its nearest ancestor with a URL of its
+/// own. `about:blank` when there is none (the tab is itself such a popup).
+fn opener_url(frame: &Frame) -> String {
+    let url = |f: &Frame| CefString::from(&f.url()).to_string();
+    let parents = std::iter::successors(frame.parent(), |f| f.parent());
+    first_real_url(std::iter::once(url(frame)).chain(parents.map(|f| url(&f))))
+}
+
+/// The first of `urls` that is not empty or `about:`, else `about:blank`.
+fn first_real_url(mut urls: impl Iterator<Item = String>) -> String {
+    urls.find(|url| !url.is_empty() && !url.starts_with("about:"))
+        .unwrap_or_else(|| "about:blank".to_owned())
+}
+
 wrap_life_span_handler! {
     struct PageLifeSpanHandler {
         shared: Arc<Shared>,
@@ -862,9 +898,7 @@ wrap_life_span_handler! {
             // it never gets a native window.
             let (width, height, scale) = *lock(&self.shared.size);
             let popup = Page::new_shared(width, height, scale);
-            let opener_url = frame
-                .map(|f| CefString::from(&f.url()).to_string())
-                .unwrap_or_default();
+            let opener_url = frame.map(|f| opener_url(f)).unwrap_or_default();
             *lock(&popup.opener) = Some((self.shared.tx.clone(), url, opener_url));
             popup.opened_by_page.store(true, Ordering::SeqCst);
             window_info.windowless_rendering_enabled = 1;
@@ -1633,6 +1667,27 @@ mod tests {
 
         // A commit without a request of its own (about:blank, history): nothing blocked yet.
         assert_eq!(blocked.committed(), 0);
+    }
+
+    #[test]
+    fn pages_without_a_background_are_white() {
+        assert_eq!(browser_settings().background_color, 0xffff_ffff);
+    }
+
+    #[test]
+    fn a_blank_frame_opens_popups_as_its_nearest_real_ancestor() {
+        let first = |urls: &[&str]| first_real_url(urls.iter().map(|u| u.to_string()));
+        assert_eq!(first(&["https://a.example/x"]), "https://a.example/x");
+        // Not the top page: the ad frame wrote the blank frame.
+        assert_eq!(
+            first(&["about:blank", "https://ad.example/", "https://top.example/"]),
+            "https://ad.example/"
+        );
+        assert_eq!(
+            first(&["about:srcdoc", "https://top.example/"]),
+            "https://top.example/"
+        );
+        assert_eq!(first(&["", "about:blank"]), "about:blank");
     }
 
     #[test]

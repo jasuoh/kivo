@@ -1,4 +1,4 @@
-use browser_model::{Command, Effect, Icon, ModelError, Split, State, resolve_input};
+use kivo_model::{Command, Effect, Icon, ModelError, Split, State, resolve_input};
 
 fn new_tab(state: &mut State, input: &str) -> String {
     match state
@@ -18,6 +18,7 @@ fn new_space(state: &mut State, name: &str) -> String {
             name: name.into(),
             color: "#112233".into(),
             icon: Icon::Work,
+            isolated: false,
         })
         .unwrap();
     state.active_space_id.clone()
@@ -34,15 +35,15 @@ fn move_tab(state: &mut State, tab: &str, space: &str, index: usize, pinned: boo
         .unwrap();
 }
 
-fn space<'a>(state: &'a State, id: &str) -> &'a browser_model::Space {
+fn space<'a>(state: &'a State, id: &str) -> &'a kivo_model::Space {
     state.spaces.iter().find(|s| s.id == id).unwrap()
 }
 
-fn active(state: &State) -> &browser_model::Space {
+fn active(state: &State) -> &kivo_model::Space {
     space(state, &state.active_space_id)
 }
 
-fn ids(tabs: &[browser_model::Tab]) -> Vec<&str> {
+fn ids(tabs: &[kivo_model::Tab]) -> Vec<&str> {
     tabs.iter().map(|t| t.id.as_str()).collect()
 }
 
@@ -355,7 +356,8 @@ fn invalid_color_is_an_error() {
             state.apply(Command::NewSpace {
                 name: "W".into(),
                 color: color.into(),
-                icon: Icon::Work
+                icon: Icon::Work,
+                isolated: false,
             }),
             Err(ModelError::InvalidColor(color.into()))
         );
@@ -778,16 +780,16 @@ fn page_supplied_urls_are_never_searched_or_stored_unchecked() {
 #[test]
 fn loadable_url_serializes_page_addresses() {
     assert_eq!(
-        browser_model::loadable_url("https://Bücher.example/a b"),
+        kivo_model::loadable_url("https://Bücher.example/a b"),
         None,
         "whitespace is refused"
     );
     assert_eq!(
-        browser_model::loadable_url("https://Bücher.example/a"),
+        kivo_model::loadable_url("https://Bücher.example/a"),
         Some("https://xn--bcher-kva.example/a".into())
     );
     assert_eq!(
-        browser_model::loadable_url("chrome-error://chromewebdata/"),
+        kivo_model::loadable_url("chrome-error://chromewebdata/"),
         None
     );
 }
@@ -871,4 +873,15 @@ fn history_is_on_by_default_and_switches_per_space() {
     assert!(!active(&state).history);
     new_space(&mut state, "Work");
     assert!(active(&state).history);
+}
+
+#[test]
+fn updating_the_filter_lists_changes_no_state() {
+    let mut state = State::default();
+    let before = state.clone();
+    assert_eq!(
+        state.apply(Command::UpdateFilterLists),
+        Ok(Effect::UpdateFilterLists)
+    );
+    assert_eq!(state, before);
 }

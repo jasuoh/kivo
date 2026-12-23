@@ -1,7 +1,7 @@
 //! The browser binary. Every Chromium process (browser, renderer, GPU, utility) runs this
 //! executable; `run_subprocess` returns early for the sub-processes.
 //!
-//! Start-up: CEF with the `crates/hardening` switches and preferences (`browser_webview`), the
+//! Start-up: CEF with the `crates/hardening` switches and preferences (`kivo_webview`), the
 //! shield's filter lists, the session and history from the profile, then one GPUI window with
 //! the chrome. Arguments that are not switches open as new tabs (typed input). A second launch
 //! on the same profile exits; the running instance opens its page URLs as tabs and comes
@@ -9,6 +9,7 @@
 
 mod browser;
 mod downloads;
+mod filter_update;
 mod filters;
 mod history;
 mod session;
@@ -17,40 +18,43 @@ mod tabs;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use browser_chrome::Assets;
-use browser_model::Command;
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
+use kivo_chrome::Assets;
+use kivo_model::Command;
 
 use crate::browser::Browser;
+use crate::filters::FilterLists;
 use crate::session::Session;
 
 fn main() -> ExitCode {
-    if let Some(code) = browser_webview::run_subprocess() {
+    if let Some(code) = kivo_webview::run_subprocess() {
         return ExitCode::from(code.clamp(0, 255) as u8);
     }
-    let Some(root) = browser_webview::root_cache_path(
-        std::env::var_os("XDG_DATA_HOME"),
-        std::env::var_os("HOME"),
-    ) else {
-        eprintln!("no profile directory: set XDG_DATA_HOME or HOME");
-        return ExitCode::FAILURE;
+    let root = match kivo_webview::profile_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
     };
     // Read before CEF starts: protected content (#89) changes CEF's switches.
     let (session, mut state) = Session::open(root.join("session.json"));
-    browser_webview::set_protected_content(state.protected_content);
+    kivo_webview::set_protected_content(state.protected_content);
     if !state.protected_content {
         remove_widevine_cdm(&root);
     }
-    if let Err(error) = browser_webview::initialize_with_profile(&root) {
+    if let Err(error) = kivo_webview::initialize_with_profile(&root) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
-    let exe = std::env::current_exe().ok();
-    browser_webview::set_shield(filters::load(
-        &filters::lists_dirs(exe.as_deref(), std::env::var_os("DATA_DIR"), &root),
-        &root.join("shield.dat"),
-    ));
+    let filter_lists = FilterLists::new(
+        std::env::current_exe().ok(),
+        std::env::var_os("DATA_DIR"),
+        root.clone(),
+    );
+    let loaded = filter_lists.load();
+    kivo_webview::set_shield(loaded.shield);
 
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
@@ -60,7 +64,7 @@ fn main() -> ExitCode {
     }
 
     application().with_assets(Assets).run(move |cx: &mut App| {
-        browser_chrome::init(cx);
+        kivo_chrome::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -69,12 +73,22 @@ fn main() -> ExitCode {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.open_window(options, move |window, cx| {
             window.set_window_title("Kivo");
-            cx.new(|cx| Browser::new(state, session, history, window, cx))
+            cx.new(|cx| {
+                Browser::new(
+                    state,
+                    session,
+                    history,
+                    filter_lists,
+                    loaded.date,
+                    window,
+                    cx,
+                )
+            })
         })
         .detach();
         cx.activate(true);
     });
-    browser_webview::shutdown();
+    kivo_webview::shutdown();
     ExitCode::SUCCESS
 }
 
@@ -107,7 +121,7 @@ fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
 /// never another scheme, never a switch).
 pub(crate) fn relaunch_urls(args: impl IntoIterator<Item = String>) -> Vec<String> {
     args.into_iter()
-        .filter_map(|a| browser_model::loadable_url(&a))
+        .filter_map(|a| kivo_model::loadable_url(&a))
         .collect()
 }
 

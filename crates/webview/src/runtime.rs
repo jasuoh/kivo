@@ -9,12 +9,11 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use browser_hardening::{PrefScope, PrefValue};
 use cef::{
     App, BrowserProcessHandler, CefString, CefStringList, CefStringUtf16, CommandLine, ImplApp,
     ImplBrowser, ImplBrowserHost, ImplBrowserProcessHandler, ImplCommandLine, ImplListValue,
@@ -22,10 +21,11 @@ use cef::{
     WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
     wrap_browser_process_handler,
 };
+use kivo_hardening::{PrefScope, PrefValue};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-use crate::profile;
+use crate::{profile, storage};
 
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
@@ -36,7 +36,7 @@ static PROTECTED_CONTENT: AtomicBool = AtomicBool::new(false);
 
 /// Whether the profile allows protected content (Widevine, #89). Call before [`initialize`]:
 /// with it the component updater runs so it can download the Widevine CDM
-/// (`browser_hardening::switches_for`); changing it later takes effect at the next start.
+/// (`kivo_hardening::switches_for`); changing it later takes effect at the next start.
 pub fn set_protected_content(allowed: bool) {
     PROTECTED_CONTENT.store(allowed, Ordering::SeqCst);
 }
@@ -71,7 +71,7 @@ pub(crate) static OPEN_BROWSERS: Mutex<Option<HashMap<i32, cef::Browser>>> = Mut
 pub enum InitError {
     /// No absolute `XDG_DATA_HOME` or `HOME` to put the profile under.
     NoProfileDir,
-    /// The profile directory could not be created or made private.
+    /// The profile directory could not be created, made private or moved from its old name.
     Profile(std::io::Error),
     /// `cef::initialize` failed (another instance on the same profile, missing resources, ...).
     Cef,
@@ -81,7 +81,7 @@ impl fmt::Display for InitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoProfileDir => write!(f, "no profile directory: set XDG_DATA_HOME or HOME"),
-            Self::Profile(e) => write!(f, "cannot create the profile directory: {e}"),
+            Self::Profile(e) => write!(f, "cannot open the profile directory: {e}"),
             Self::Cef => write!(f, "CEF failed to initialize"),
         }
     }
@@ -109,19 +109,28 @@ pub fn run_subprocess() -> Option<i32> {
 
 /// Starts CEF in the browser process with off-screen rendering and its own UI thread
 /// (`multi_threaded_message_loop`, Linux and Windows; macOS needs an external message pump,
-/// decision 0002). The profile lives in `$XDG_DATA_HOME/browser-dev` (mode 0700). The sandbox
+/// decision 0002). The profile lives in `$XDG_DATA_HOME/kivo` (mode 0700). The sandbox
 /// stays on; containers running as root pass `--no-sandbox` on the command line (decision 0001).
 pub fn initialize() -> Result<(), InitError> {
+    initialize_with_profile(&profile_root()?)
+}
+
+/// The profile directory of this user, from `XDG_DATA_HOME` or `HOME`. A profile from before the
+/// product was called Kivo is moved there first.
+pub fn profile_root() -> Result<PathBuf, InitError> {
     let root =
         profile::root_cache_path(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
             .ok_or(InitError::NoProfileDir)?;
-    initialize_with_profile(&root)
+    profile::migrate(&root).map_err(InitError::Profile)?;
+    Ok(root)
 }
 
 /// [`initialize`] with an explicit profile root (created with mode 0700).
 pub fn initialize_with_profile(root: &Path) -> Result<(), InitError> {
     let cache = root.join("profile");
     profile::create_private_dir(root).map_err(InitError::Profile)?;
+    storage::open(root);
+    // The shared storage may just have been deleted.
     profile::create_private_dir(&cache).map_err(InitError::Profile)?;
     *OPEN_BROWSERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(HashMap::new());
     let settings = Settings {
@@ -149,6 +158,7 @@ pub fn shutdown() {
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
     // No download may outlive the browser as a partial file.
     crate::download::cancel_all_downloads();
+    crate::fetch::cancel_all_fetches();
     let open: Vec<cef::Browser> = OPEN_BROWSERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -170,7 +180,12 @@ pub fn shutdown() {
     {
         std::thread::sleep(Duration::from_millis(20));
     }
+    let root = storage::close();
     cef::shutdown();
+    // Chromium has let go of the folders now.
+    if let Some(root) = root {
+        storage::remove_marked(&root);
+    }
 }
 
 fn new_app() -> App {
@@ -224,7 +239,7 @@ fn apply_switches(command_line: &mut CommandLine) {
             command_line.remove_switch(Some(&name));
         }
     }
-    for switch in browser_hardening::switches_for(PROTECTED_CONTENT.load(Ordering::SeqCst)) {
+    for switch in kivo_hardening::switches_for(PROTECTED_CONTENT.load(Ordering::SeqCst)) {
         let name = CefString::from(switch.name);
         match switch.value {
             Some(value) => {
@@ -346,13 +361,27 @@ fn pref_outcome(
 }
 
 /// Sets the hardening preferences on the global request context (profile prefs) and the global
-/// preference manager (local state), then reads each one back. Runs on the CEF UI thread once
-/// the context exists, before the first browser is created.
+/// preference manager (local state). Runs on the CEF UI thread once the context exists, before
+/// the first browser is created.
 fn apply_prefs(profile: Option<cef::RequestContext>) {
+    set_prefs(profile.as_ref(), kivo_hardening::prefs());
+}
+
+/// Sets the hardening preferences of a space's own request context (#10); the local state ones
+/// hold for the whole browser already. Returns whether the context has every one of them.
+pub(crate) fn apply_space_prefs(context: &cef::RequestContext) -> bool {
+    let profile = kivo_hardening::prefs()
+        .into_iter()
+        .filter(|p| matches!(p.scope, PrefScope::Profile));
+    set_prefs(Some(context), profile.collect())
+}
+
+/// Sets each preference and reads it back; returns whether all of them hold.
+fn set_prefs(profile: Option<&cef::RequestContext>, prefs: Vec<kivo_hardening::Pref>) -> bool {
     let global = cef::preference_manager_get_global();
-    let profile = profile.as_ref().map(cef::PreferenceManager::from);
-    let mut applied = 0;
-    for pref in browser_hardening::prefs() {
+    let profile = profile.map(cef::PreferenceManager::from);
+    let (mut applied, total) = (0, prefs.len());
+    for pref in prefs {
         let manager = match pref.scope {
             PrefScope::Profile => profile.as_ref(),
             PrefScope::Global => global.as_ref(),
@@ -389,10 +418,8 @@ fn apply_prefs(profile: Option<cef::RequestContext>) {
             Err(line) => eprintln!("{line}"),
         }
     }
-    eprintln!(
-        "webview: {applied}/{} hardening preferences applied and read back",
-        browser_hardening::prefs().len()
-    );
+    eprintln!("webview: {applied}/{total} hardening preferences applied and read back");
+    applied == total
 }
 
 wrap_app! {

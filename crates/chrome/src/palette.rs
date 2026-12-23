@@ -1,10 +1,10 @@
 //! Command bar logic without UI: which suggestions a query produces and which
-//! `browser_model::Command` each one sends.
+//! `kivo_model::Command` each one sends.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use browser_model::{
-    Command, DEFAULT_SEARCH_URL, HistoryMatch, HistoryRange, Icon, Split, State, resolve_input,
+use kivo_model::{
+    Command, DEFAULT_SEARCH_URL, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input,
 };
 
 /// Why the command bar was opened.
@@ -68,13 +68,15 @@ const SPACE_ICONS: [Icon; 8] = [
     Icon::Globe,
 ];
 
-/// The command for "New space": the next name, colour (from the theme's cycle) and icon.
-pub fn new_space_command(state: &State, palette: &[String]) -> Command {
+/// The command for "New space": the next name, colour (from the theme's cycle) and icon, with
+/// its own logins (`isolated`) or the shared ones.
+pub fn new_space_command(state: &State, palette: &[String], isolated: bool) -> Command {
     let n = state.spaces.len();
     Command::NewSpace {
         name: format!("Space {}", n + 1),
         color: palette[n % palette.len()].clone(),
         icon: SPACE_ICONS[n % SPACE_ICONS.len()],
+        isolated,
     }
 }
 
@@ -86,12 +88,19 @@ pub fn new_space_command(state: &State, palette: &[String]) -> Command {
 /// space's other tabs when the query starts with "split". An empty query lists the active
 /// space's tabs and all actions. Bookmark and history rows only ever open their URL: page
 /// titles are labels, never commands (Trust).
+///
+/// `filter_lists` is the detail of "Update filter lists" ([`crate::Chrome::set_filter_lists`]).
+///
+/// Tabs are listed and matched by what the sidebar shows for them ([`tab_label`],
+/// [`shown_url`]; `openers` as there), and no row shows a URL's user info.
 #[allow(clippy::too_many_arguments)]
 pub fn suggestions(
     query: &str,
     mode: BarMode,
     state: &State,
+    openers: &HashMap<String, String>,
     history: &[HistoryMatch],
+    filter_lists: &str,
     palette: &[String],
     title_max_chars: usize,
     limit: usize,
@@ -111,7 +120,10 @@ pub fn suggestions(
                 ),
             )
         } else {
-            (SuggestionKind::Open, plain(&url, title_max_chars))
+            (
+                SuggestionKind::Open,
+                plain(&without_userinfo(&url), title_max_chars),
+            )
         };
         let command = match mode {
             BarMode::Navigate => Command::Navigate {
@@ -141,20 +153,21 @@ pub fn suggestions(
     };
     let mut shown: HashSet<&str> = HashSet::new();
     for tab in spaces.iter().flat_map(|s| s.pinned.iter().chain(&s.tabs)) {
+        let (label, address) = (tab_label(tab, openers), shown_url(tab, openers));
         let matches = needle.is_empty()
-            || tab.title.to_lowercase().contains(&needle)
-            || tab.url.to_lowercase().contains(&needle);
+            || label.to_lowercase().contains(&needle)
+            || address.to_lowercase().contains(&needle);
         if matches {
             shown.insert(&tab.url);
-            let title = plain(&tab.title, title_max_chars);
+            let title = plain(&label, title_max_chars);
             out.push(Suggestion {
                 kind: SuggestionKind::Tab,
                 label: if title.is_empty() {
-                    plain(&tab.url, title_max_chars)
+                    plain(&address, title_max_chars)
                 } else {
                     title
                 },
-                detail: plain(&tab.url, title_max_chars),
+                detail: plain(&address, title_max_chars),
                 command: Command::ActivateTab {
                     tab_id: tab.id.clone(),
                 },
@@ -190,15 +203,21 @@ pub fn suggestions(
                 continue;
             }
             *n.0 += 1;
-            let title = plain(title, title_max_chars);
+            let address = plain(&without_userinfo(url), title_max_chars);
+            // An untitled page is recorded with its URL as the title.
+            let title = if title == url {
+                String::new()
+            } else {
+                plain(title, title_max_chars)
+            };
             out.push(Suggestion {
                 kind,
                 label: if title.is_empty() {
-                    plain(url, title_max_chars)
+                    address.clone()
                 } else {
                     title
                 },
-                detail: plain(url, title_max_chars),
+                detail: address,
                 command: open(url),
             });
         }
@@ -218,7 +237,18 @@ pub fn suggestions(
     let split = active.and_then(|s| s.split.as_ref()).is_some();
     let clear = |range| Command::ClearHistory { range };
     let actions = [
-        ("New space", "", new_space_command(state, palette), true),
+        (
+            "New space",
+            "Its own logins",
+            new_space_command(state, palette, true),
+            true,
+        ),
+        (
+            "New space with shared logins",
+            "",
+            new_space_command(state, palette, false),
+            typed,
+        ),
         (
             "Toggle compact mode",
             "Ctrl+S",
@@ -276,6 +306,28 @@ pub fn suggestions(
             clear(HistoryRange::All),
             typed,
         ),
+        (
+            "Clear cookies and site data of this space",
+            "",
+            Command::ClearSiteData {
+                space_id: state.active_space_id.clone(),
+            },
+            typed,
+        ),
+        (
+            "Delete this space",
+            "",
+            Command::DeleteSpace {
+                space_id: state.active_space_id.clone(),
+            },
+            typed && state.spaces.len() > 1,
+        ),
+        (
+            "Update filter lists",
+            filter_lists,
+            Command::UpdateFilterLists,
+            typed,
+        ),
         // The protected content setting (#89); takes effect at the next start.
         if state.protected_content {
             (
@@ -309,18 +361,12 @@ pub fn suggestions(
         && let Some(rest) = split_query(&needle)
     {
         for tab in space.pinned.iter().chain(&space.tabs) {
+            let label = tab_label(tab, openers);
             let matches = tab.id != current
-                && (tab.title.to_lowercase().contains(rest)
-                    || tab.url.to_lowercase().contains(rest));
+                && (label.to_lowercase().contains(rest)
+                    || shown_url(tab, openers).to_lowercase().contains(rest));
             if matches {
-                let title = plain(
-                    if tab.title.is_empty() {
-                        &tab.url
-                    } else {
-                        &tab.title
-                    },
-                    title_max_chars,
-                );
+                let title = plain(&label, title_max_chars);
                 out.push(Suggestion {
                     kind: SuggestionKind::Action,
                     label: format!("Split with {title}"),
@@ -357,6 +403,39 @@ fn split_query(needle: &str) -> Option<&str> {
     Some(rest.strip_prefix("with").unwrap_or(rest).trim())
 }
 
+/// `url` without its user info (`https://bank@evil.example/` shows as
+/// `https://evil.example/`), so it cannot pose as another site; unparsable text unchanged.
+pub(crate) fn without_userinfo(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.into()
+        }
+        _ => url.to_owned(),
+    }
+}
+
+/// The address a tab shows: the opener's origin for a popup on `about:blank` (`openers`: tab
+/// id to origin), otherwise the tab's URL without user info.
+pub(crate) fn shown_url(tab: &Tab, openers: &HashMap<String, String>) -> String {
+    match openers.get(&tab.id) {
+        Some(origin) if tab.url == "about:blank" => origin.clone(),
+        _ => without_userinfo(&tab.url),
+    }
+}
+
+/// A tab's label: its title, or its shown address while it has no title of its own. A
+/// popup on `about:blank` always shows its opener's origin: the opener writes its title too.
+pub(crate) fn tab_label(tab: &Tab, openers: &HashMap<String, String>) -> String {
+    let popup = tab.url == "about:blank" && openers.contains_key(&tab.id);
+    if popup || tab.title.is_empty() || tab.title == tab.url {
+        shown_url(tab, openers)
+    } else {
+        tab.title.clone()
+    }
+}
+
 /// Page-supplied text made safe to show: control and bidi-override characters removed,
 /// whitespace collapsed, and at most `max_chars` characters (with an ellipsis when cut).
 pub fn plain(text: &str, max_chars: usize) -> String {
@@ -387,10 +466,64 @@ fn is_bidi_control(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::{Bookmark, Split, Tab};
+    use kivo_model::Bookmark;
 
     fn palette() -> Vec<String> {
         vec!["#4f9d8a".into(), "#d0894b".into()]
+    }
+
+    /// [`super::suggestions`] without `about:blank` popups.
+    fn suggestions(
+        query: &str,
+        mode: BarMode,
+        state: &State,
+        history: &[HistoryMatch],
+        palette: &[String],
+        title_max_chars: usize,
+        limit: usize,
+    ) -> Vec<Suggestion> {
+        let none = HashMap::new();
+        super::suggestions(
+            query,
+            mode,
+            state,
+            &none,
+            history,
+            "",
+            palette,
+            title_max_chars,
+            limit,
+        )
+    }
+
+    #[test]
+    fn the_filter_lists_are_updated_from_the_command_bar() {
+        let rows = |query| {
+            super::suggestions(
+                query,
+                BarMode::Navigate,
+                &State::default(),
+                &HashMap::new(),
+                &[],
+                "Last updated 2026-12-20",
+                &palette(),
+                200,
+                8,
+            )
+        };
+        for query in ["update", "filter lists"] {
+            let s = rows(query);
+            let row = s.iter().find(|s| s.label == "Update filter lists");
+            let row = row.unwrap_or_else(|| panic!("{query}: {s:?}"));
+            assert_eq!(row.detail, "Last updated 2026-12-20");
+            assert_eq!(row.command, Command::UpdateFilterLists);
+        }
+        assert!(
+            commands(&rows(""))
+                .iter()
+                .all(|c| *c != Command::UpdateFilterLists),
+            "the empty bar stays short"
+        );
     }
 
     fn state_with_tabs() -> State {
@@ -639,20 +772,24 @@ mod tests {
     fn new_space_cycles_names_colours_and_icons() {
         let mut state = State::default();
         assert_eq!(
-            new_space_command(&state, &palette()),
+            new_space_command(&state, &palette(), true),
             Command::NewSpace {
                 name: "Space 2".into(),
                 color: "#d0894b".into(),
-                icon: Icon::Work
+                icon: Icon::Work,
+                isolated: true,
             }
         );
-        state.apply(new_space_command(&state, &palette())).unwrap();
+        state
+            .apply(new_space_command(&state, &palette(), true))
+            .unwrap();
         assert_eq!(
-            new_space_command(&state, &palette()),
+            new_space_command(&state, &palette(), true),
             Command::NewSpace {
                 name: "Space 3".into(),
                 color: "#4f9d8a".into(),
-                icon: Icon::Code
+                icon: Icon::Code,
+                isolated: true,
             }
         );
     }
@@ -797,6 +934,92 @@ mod tests {
             .find(|s| s.kind == SuggestionKind::Bookmark)
             .unwrap();
         assert_eq!(mark.label, "Open DevTools", "plain text, bidi removed");
+    }
+
+    #[test]
+    fn no_row_shows_user_info() {
+        const SPOOF: &str = "https://bank.example:pw@evil.example/";
+        let mut state = state_with_tabs();
+        for tab in &mut state.spaces[0].tabs {
+            tab.url = SPOOF.into();
+            tab.title = SPOOF.into();
+        }
+        let found = history(&[("https://bank.example:pw@evil.example/h", "")]);
+        bookmark(&mut state, "https://bank.example:pw@evil.example/b", "");
+        for query in ["", "evil", "split", SPOOF] {
+            let s = suggestions(
+                query,
+                BarMode::Navigate,
+                &state,
+                &found,
+                &palette(),
+                200,
+                20,
+            );
+            assert!(s.iter().any(|s| s.label.contains("evil.example")), "{s:?}");
+            for row in s {
+                assert!(!row.label.contains("bank.example"), "{query}: {row:?}");
+                assert!(!row.detail.contains("bank.example"), "{query}: {row:?}");
+            }
+        }
+        // The command still opens the stored URL.
+        let s = suggestions(
+            "evil",
+            BarMode::Navigate,
+            &state,
+            &found,
+            &palette(),
+            200,
+            20,
+        );
+        let mark = s.iter().find(|s| s.kind == SuggestionKind::Bookmark);
+        assert_eq!(
+            mark.unwrap().command,
+            Command::Navigate {
+                input: "https://bank.example:pw@evil.example/b".into()
+            }
+        );
+    }
+
+    #[test]
+    fn an_about_blank_popup_is_listed_by_its_openers_origin() {
+        let mut state = state_with_tabs();
+        let popup = &mut state.spaces[0].tabs[0];
+        popup.url = "about:blank".into();
+        popup.title = "Sign in to your bank".into();
+        let openers = HashMap::from([(popup.id.clone(), "https://opener.example".to_owned())]);
+        let rows = |query: &str| {
+            super::suggestions(
+                query,
+                BarMode::Navigate,
+                &state,
+                &openers,
+                &[],
+                "",
+                &palette(),
+                200,
+                20,
+            )
+        };
+        let tab = rows("opener")
+            .into_iter()
+            .find(|s| s.kind == SuggestionKind::Tab);
+        let tab = tab.expect("found by its opener");
+        assert_eq!(tab.label, "https://opener.example");
+        assert_eq!(tab.detail, "https://opener.example");
+        for query in ["", "split", "sign in"] {
+            assert!(
+                rows(query)
+                    .iter()
+                    .all(|s| !s.label.contains("your bank") && !s.detail.contains("your bank")),
+                "{query}"
+            );
+        }
+        assert!(
+            rows("split")
+                .iter()
+                .any(|s| s.label == "Split with https://opener.example")
+        );
     }
 
     #[test]

@@ -1,11 +1,11 @@
-//! The local history (`browser_model::History`, decision 0006): opened from the profile and fed
+//! The local history (`kivo_model::History`, decision 0006): opened from the profile and fed
 //! from the webview events. Nothing leaves the machine.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use browser_model::{Command, Effect, History, State};
-use browser_webview::Event;
+use kivo_model::{Command, Effect, History, State};
+use kivo_webview::Event;
 
 /// Seconds since the Unix epoch (0 if the clock is before it).
 pub fn now() -> u64 {
@@ -59,7 +59,7 @@ pub fn on_effect(history: &mut History, command: &Command, effect: &Effect, now:
 mod tests {
     use super::*;
     use crate::tabs::apply_tab_event;
-    use browser_model::{Command, HistoryRange};
+    use kivo_model::{Command, HistoryRange};
 
     fn page(state: &mut State, history: &mut History, tab: &str, event: Event) {
         if apply_tab_event(state, tab, &event) {
@@ -119,7 +119,8 @@ mod tests {
             .apply(Command::NewSpace {
                 name: "Work".into(),
                 color: "#112233".into(),
-                icon: browser_model::Icon::Work,
+                icon: kivo_model::Icon::Work,
+                isolated: false,
             })
             .unwrap();
         let second = state.active_space_id.clone();

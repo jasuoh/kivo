@@ -18,7 +18,7 @@ the URLs compiled into `libcef.so`:
 | Host | Cause | Turned off by |
 |---|---|---|
 | `dl.google.com` | component updater CRX payload downloads (update check: `update.googleapis.com/service/update2/json`) | `--disable-component-update` |
-| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `browser-app` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
+| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `kivo` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
 | `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`components/omnibox/browser/aim_eligibility_service.cc`, likely: the path is compiled into `libcef.so`, the source file was not checked; #49) | `AimServerRequestOnStartupEnabled` |
@@ -78,6 +78,8 @@ where extension code comes from: `--load-extension`, `--disable-extensions-excep
 | `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
 | `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
 | `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
+| `TranslateRankerEnforcement` | Downloads the translate ranker model from `www.gstatic.com` in a space's own request context, although `translate.enabled` is off; seen in a network log (#10). | the name was read from `libcef.so` and checked with a network log; the source file was not checked |
+| `TranslateRankerQuery` | As `TranslateRankerEnforcement`: either of the two downloads the model (#10). | as above |
 
 **Component extensions (#95).** A fresh CEF 158 profile lists two component extensions
 (location 5) in `Default/Preferences` → `extensions.settings`, also without `--load-extension`:
@@ -148,6 +150,25 @@ Zero background requests costs security updates that Chromium normally fetches i
   (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
   Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
 
+## Filter list updates, on request
+
+The browser never downloads filter lists on its own: not at the first start, not on a timer, not
+after an update (decision [0003](decisions/0003-ship-filter-lists.md)). Only "Update filter lists"
+in the command bar does (#82). It then asks one host, `raw.githubusercontent.com` (GitHub), for the
+five lists of [`data/README.md`](../data/README.md) and the files they include, 16 requests in
+December 2026.
+
+- **What GitHub sees:** the IP address, the time, the browser's user agent and which lists are
+  asked for. No cookies are sent or stored, no referrer, nothing about pages, spaces or history.
+- **How:** `https` only, redirects are not followed, nothing is cached (`crates/webview/src/fetch.rs`).
+  The limits are in [`contracts/bridge.md`](contracts/bridge.md) (Trust).
+- **Which lists count:** the updated ones, in the profile's `updated-filters/`, until a package
+  ships lists with a later download date. The date is recorded in a `DATE` file next to the lists;
+  file times are not used. Deleting `updated-filters/` goes back to the shipped lists.
+- **Check:** `scripts/check_filter_update.py` runs a debug build against a server on 127.0.0.1
+  (only debug builds accept one, through `KIVO_FILTERS_URL`): no list request before the command,
+  after it or after a restart, only loopback hosts in the network log, and no cookies.
+
 ## Protected content (Widevine), opt-in
 
 Off by default: no CDM, no component updater, no request (`scripts/check_network.py` passes
@@ -166,11 +187,11 @@ itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a 
 `function () { [native code] }` without the method's name, and a reference taken before is not
 `===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
 request and sends the site nothing. From the next start after Allow, child processes get
-`--browser-protected-content-allowed` and renderers install nothing; renderers already running
+`--kivo-protected-content-allowed` and renderers install nothing; renderers already running
 keep the wrapper until then.
 
 **With protected content on, the only change is that `--disable-component-update` is not
-passed** (`browser_hardening::switches_for`). Chromium's component updater then runs for every
+passed** (`kivo_hardening::switches_for`). Chromium's component updater then runs for every
 component CEF 158 registers, not only Widevine. The owner accepted this for now (decision
 0005); limiting it to Widevine and the CRLSet is #103. Measured with `--log-net-log` and
 `--net-log-capture-mode=Everything` on 2026-12-18 (#89), CEF 158.0.7, Linux x86-64:
@@ -213,7 +234,7 @@ CEF still loads them with the updater off was not checked.
   OAuth credentials from the command line, bypassing the environment-variable cleanup. `app`
   removes them in `apply_switches` (`OAUTH_SWITCHES`, #105); names checked against CEF 158 `libcef.so`.
 - Whether CEF 158 is really silent is checked by `scripts/check_network.py` (#76), not here.
-  It starts `browser-app` under Xvfb with a fresh profile and a local page, types into a text
+  Run it under `xvfb-run`: it starts `kivo` with a fresh profile and a local page, types into a text
   field, idles (120 s by default) and fails on any connection to a non-local host in the
   network log. This crate only proves that each entry is present and documented.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
@@ -221,15 +242,17 @@ CEF still loads them with the updater off was not checked.
 
 ## Local data: what is stored where
 
-Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/browser-dev`,
-else `~/.local/share/browser-dev`, mode 0700). Nothing is synced or uploaded.
+Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/kivo`,
+else `~/.local/share/kivo`, mode 0700). Nothing is synced or uploaded.
+A profile from before the name Kivo (`browser-dev` next to it) is moved there once, at the first start.
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space) and each space's history switch | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
+| `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
-| CEF's own files | cookies, cache, local storage and other site data of Chromium | by CEF | — |
+| CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
 
 History is recorded per space for committed main-frame `http(s)` navigations only (never
@@ -238,7 +261,26 @@ command bar ("Turn history off for this space"): nothing more is recorded for it
 history of the last hour", "… of the last day" and "Clear all history of this space" delete
 those visits from memory and the file. Deleting a space deletes its history.
 
-What clearing does not cover:
+"Clear cookies and site data of this space" and "Delete this space" delete the space's Chromium
+folder. Chromium has it open while the browser runs, so its cookies are deleted at once, the
+rest (local storage, cache) when the browser quits, or at the next start after a crash. Until then
+the folder stays on disk, unused, with a `.delete` file next to it; if the space had no page open
+since the start, its cookies stay in it until then too. This is ordinary deletion, not
+a secure erase. Spaces with shared logins share one folder: it is cleared for all of them.
+Spaces keep logins apart; they do not hide you from sites, which can still recognise the
+same browser and IP address.
+
+What clearing site data does not cover:
+
+- **Chromium's list of folders.** `Local State` in the profile keeps an entry for every folder it
+  ever opened, also for deleted ones: the folder's random id and default profile settings, no site
+  names, cookies or logins.
+- **Folders the session no longer names.** A corrupt `session.json` is reset to the default state
+  (the old file is kept as `session.json.bak`); the `space-<id>/` folders it named then stay, with
+  their logins, so that a session restored from the backup finds them again. The same holds for a
+  space created in a run whose session could not be saved. Kivo never deletes them on its own.
+
+What clearing history does not cover:
 
 - **Only our history file.** "Clear history" deletes visits from `history.jsonl`; it does not
   touch Chromium's back/forward lists of open tabs, its cache, cookies or other site data.

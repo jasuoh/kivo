@@ -3,16 +3,83 @@
 
 use std::{ffi::OsString, io, path::Path, path::PathBuf};
 
-/// Directory name of the development profile under the XDG data home.
-pub const PROFILE_DIR: &str = "browser-dev";
+/// Directory name of the profile under the XDG data home.
+const PROFILE_DIR: &str = "kivo";
 
-/// `$XDG_DATA_HOME/browser-dev`, falling back to `$HOME/.local/share/browser-dev`
+/// Its name before the product was called Kivo (decision 0010).
+const OLD_PROFILE_DIR: &str = "browser-dev";
+
+/// `$XDG_DATA_HOME/kivo`, falling back to `$HOME/.local/share/kivo`
 /// (XDG Base Directory spec: relative values are ignored).
 pub fn root_cache_path(xdg_data_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     let absolute = |p: Option<OsString>| p.map(PathBuf::from).filter(|p| p.is_absolute());
     absolute(xdg_data_home)
         .or_else(|| absolute(home).map(|h| h.join(".local/share")))
         .map(|base| base.join(PROFILE_DIR))
+}
+
+/// Moves a profile from its old name to `root`, once: nothing happens when `root` holds a profile
+/// or there is no old one. An error leaves the old profile as it is; the caller must not start
+/// on a new, empty one then.
+pub fn migrate(root: &Path) -> io::Result<()> {
+    let old = root.with_file_name(OLD_PROFILE_DIR);
+    // Any other folder at `root`, say with filter lists only, must not hide the old profile.
+    if has_profile(root) || old.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    if in_use(&old, "browser-app") {
+        return Err(io::Error::other(format!(
+            "an older version is still running on {}: close it first",
+            old.display()
+        )));
+    }
+    match std::fs::rename(&old, root) {
+        // Another launch moved it in the meantime.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // Nothing to lose in the old folder.
+        Err(_) if !has_profile(&old) => return Ok(()),
+        // An empty folder at `root` is replaced; one with files in it is not.
+        Err(e) => {
+            return Err(io::Error::other(format!(
+                "cannot move the old profile {} to {} ({e}): move what is there away first",
+                old.display(),
+                root.display()
+            )));
+        }
+        Ok(()) => {}
+    }
+    eprintln!(
+        "kivo: moved the profile from {} to {}",
+        old.display(),
+        root.display()
+    );
+    // Chromium finds a downloaded Widevine CDM by the absolute path in this file. Best effort:
+    // without it the component updater writes a new one.
+    let hint = root.join("WidevineCdm/latest-component-updated-widevine-cdm");
+    if let Ok(text) = std::fs::read_to_string(&hint) {
+        let (from, to) = (old.to_string_lossy(), root.to_string_lossy());
+        let _ = std::fs::write(&hint, text.replace(&*from, &to));
+    }
+    Ok(())
+}
+
+/// Whether `dir` holds what every start creates (`initialize_with_profile`) or the app saves.
+fn has_profile(dir: &Path) -> bool {
+    ["profile", "session.json"]
+        .iter()
+        .any(|name| dir.join(name).exists())
+}
+
+/// Whether a running program named `binary` holds Chromium's lock on `profile`: a link to
+/// `<host>-<process id>`, which a crash leaves behind.
+pub fn in_use(profile: &Path, binary: &str) -> bool {
+    std::fs::read_link(profile.join("SingletonLock"))
+        .ok()
+        .and_then(|lock| Some(lock.to_str()?.rsplit_once('-')?.1.to_owned()))
+        .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
+        // Starts with: a replaced binary reads "browser-app (deleted)".
+        .and_then(|exe| Some(exe.file_name()?.to_str()?.starts_with(binary)))
+        .unwrap_or(false)
 }
 
 /// Creates `dir` (and missing parents) and makes it mode 0700, also if it already existed with
@@ -35,13 +102,13 @@ mod tests {
     fn uses_xdg_data_home() {
         assert_eq!(
             root_cache_path(Some("/data".into()), Some("/home/u".into())),
-            Some(PathBuf::from("/data/browser-dev"))
+            Some(PathBuf::from("/data/kivo"))
         );
     }
 
     #[test]
     fn falls_back_to_home_for_unset_empty_or_relative_xdg() {
-        let expected = Some(PathBuf::from("/home/u/.local/share/browser-dev"));
+        let expected = Some(PathBuf::from("/home/u/.local/share/kivo"));
         assert_eq!(root_cache_path(None, Some("/home/u".into())), expected);
         assert_eq!(
             root_cache_path(Some("".into()), Some("/home/u".into())),
@@ -59,12 +126,113 @@ mod tests {
         assert_eq!(root_cache_path(None, Some("rel".into())), None);
     }
 
+    /// An empty folder for one test, and the old and new profile paths in it.
+    fn migration(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("kivo-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let (old, new) = (base.join("browser-dev"), base.join("kivo"));
+        (base, old, new)
+    }
+
+    #[test]
+    fn an_old_profile_moves_to_the_new_name_once() {
+        let (base, old, new) = migration("move");
+        // No profile yet: nothing is created.
+        migrate(&new).unwrap();
+        assert!(!new.exists());
+
+        let cdm = old.join("WidevineCdm");
+        std::fs::create_dir_all(&cdm).unwrap();
+        std::fs::create_dir_all(old.join("Default")).unwrap();
+        std::fs::write(old.join("session.json"), "mine").unwrap();
+        std::fs::write(old.join("Default/Cookies"), "login").unwrap();
+        // Chromium's hint names the CDM by its absolute path.
+        let hint = |root: &Path| format!(r#"{{"Path":"{}/WidevineCdm/4.10"}}"#, root.display());
+        let hint_file = "latest-component-updated-widevine-cdm";
+        std::fs::write(cdm.join(hint_file), hint(&old)).unwrap();
+        migrate(&new).unwrap();
+        let read = |path: &str| std::fs::read_to_string(new.join(path)).unwrap();
+        assert!(!old.exists());
+        assert_eq!(read("session.json"), "mine");
+        assert_eq!(read("Default/Cookies"), "login");
+        assert_eq!(read(&format!("WidevineCdm/{hint_file}")), hint(&new));
+
+        // An old version started again later: both stay, the new profile is never replaced.
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("session.json"), "later").unwrap();
+        migrate(&new).unwrap();
+        assert_eq!(read("session.json"), "mine");
+        assert!(old.join("session.json").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_without_a_profile_does_not_stop_the_start() {
+        let (base, old, new) = migration("nothing-old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(new.join("filters")).unwrap();
+        migrate(&new).unwrap();
+        assert!(old.exists() && new.join("filters").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folder_without_a_profile_does_not_hide_the_old_one() {
+        let (base, old, new) = migration("no-profile");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("session.json"), "mine").unwrap();
+        // Only filter lists the user put there: neither folder is touched, and no start on an
+        // empty profile.
+        std::fs::create_dir_all(new.join("filters")).unwrap();
+        let refused = migrate(&new).unwrap_err().to_string();
+        assert!(refused.contains("browser-dev"), "{refused}");
+        assert!(old.join("session.json").exists() && new.join("filters").exists());
+
+        // An empty folder is replaced.
+        std::fs::remove_dir(new.join("filters")).unwrap();
+        migrate(&new).unwrap();
+        assert!(!old.exists() && new.join("session.json").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_profile_in_use_by_the_old_version_is_not_moved() {
+        use std::os::unix::fs::symlink;
+        let (base, old, new) = migration("in-use");
+        std::fs::create_dir_all(&old).unwrap();
+        // A running program with the old binary's name holds Chromium's lock.
+        let exe = base.join("browser-app");
+        std::fs::copy("/bin/sleep", &exe).unwrap();
+        let mut running = std::process::Command::new(&exe).arg("60").spawn().unwrap();
+        let lock = old.join("SingletonLock");
+        symlink(format!("my-host-{}", running.id()), &lock).unwrap();
+        let refused = migrate(&new);
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert!(refused.unwrap_err().to_string().contains("still running"));
+        assert!(old.exists() && !new.exists());
+
+        // A lock left by a crash, or whose process id now belongs to another program, is stale.
+        migrate(&new).unwrap();
+        assert!(new.exists());
+        std::fs::rename(&new, &old).unwrap();
+        std::fs::remove_file(&lock).unwrap();
+        symlink(format!("my-host-{}", std::process::id()), &lock).unwrap();
+        migrate(&new).unwrap();
+        assert!(!old.exists() && new.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn profile_dir_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("webview-profile-{}", std::process::id()));
-        let dir = base.join("browser-dev/profile");
+        let dir = base.join("kivo/profile");
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
 
         create_private_dir(&dir).unwrap();

@@ -1,4 +1,4 @@
-use browser_model::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};
+use kivo_model::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};
 use serde_json::{Value, json};
 
 fn tab(id: &str, url: &str, title: &str, loading: bool) -> Tab {
@@ -26,12 +26,14 @@ fn contract_example() -> State {
             split: None,
             bookmarks: Vec::new(),
             history: true,
+            storage: None,
         }],
         shield: ShieldState {
             enabled: true,
             blocked_on_active_tab: 12,
         },
         protected_content: false,
+        shared_storage: None,
     }
 }
 
@@ -172,7 +174,8 @@ fn new_space() {
         Command::NewSpace {
             name: "Work".into(),
             color: "#112233".into(),
-            icon: Icon::Work
+            icon: Icon::Work,
+            isolated: true,
         }
     );
 }

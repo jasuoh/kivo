@@ -1,8 +1,8 @@
 //! What assistive technology sees of the chrome's text fields (GPUI's AccessKit tree).
 
-use browser_chrome::{Chrome, DialogKind, DialogRequest, Theme};
-use browser_model::{Command, State};
 use gpui::{TestAppContext, VisualTestContext};
+use kivo_chrome::{Chrome, DialogKind, DialogRequest, Theme};
+use kivo_model::{Command, State};
 
 fn state_with_a_tab() -> State {
     let mut state = State::default();
@@ -28,7 +28,7 @@ fn focused_text_field(cx: &mut VisualTestContext) -> serde_json::Value {
 
 #[gpui::test]
 fn the_command_bar_field_is_named_with_its_shortcut(cx: &mut TestAppContext) {
-    cx.update(browser_chrome::init);
+    cx.update(kivo_chrome::init);
     let (_chrome, cx) = cx.add_window_view(|window, cx| {
         Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
     });
@@ -52,7 +52,7 @@ fn prompt(message: &str) -> DialogRequest {
 }
 
 fn show_prompt(cx: &mut TestAppContext, message: &str) -> serde_json::Value {
-    cx.update(browser_chrome::init);
+    cx.update(kivo_chrome::init);
     let (chrome, cx) = cx.add_window_view(|window, cx| {
         Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
     });

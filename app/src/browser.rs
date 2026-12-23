@@ -8,23 +8,24 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use browser_chrome::{
-    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
-};
-use browser_model::downloads::Downloads;
-use browser_model::{Command, Effect, History, ProtectedContentPrompts, State};
-use browser_webview::{DownloadEvent, Event, JsDialog, WebView};
 use gpui::{
     AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
     prelude::*,
 };
+use kivo_chrome::{
+    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
+};
+use kivo_model::downloads::Downloads;
+use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
+use kivo_webview::{DownloadEvent, Event, JsDialog, WebView};
 
+use crate::filters::FilterLists;
 use crate::session::Session;
 use crate::tabs::{
-    Keep, close_page_opened_tab, dialog_request, discard_threshold, discarded_tabs,
-    fullscreen_on_screen, navigation_pending, page_may_close, record_page_event, reopen_url,
-    retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open, track_hidden,
-    visible_tabs,
+    Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
+    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, record_page_event,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open,
+    tabs_with_new_storage, track_hidden, visible_tabs,
 };
 
 /// How long the session waits for more changes before it is written.
@@ -48,7 +49,7 @@ pub struct Browser {
     pages: HashMap<String, Page>,
     /// When each hidden page was hidden.
     hidden_since: HashMap<String, Instant>,
-    /// The `BROWSER_DISCARD_AFTER_SECS` setting; zero turns discarding off.
+    /// The `KIVO_DISCARD_AFTER_SECS` setting; zero turns discarding off.
     discard_after: Duration,
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
@@ -76,6 +77,11 @@ pub struct Browser {
     save_generation: u64,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
+    filter_lists: FilterLists,
+    /// The day the filter lists in use were downloaded, if known.
+    filters_date: Option<String>,
+    /// "Update filter lists" is running: a second one is refused (#82).
+    updating_filters: bool,
     _subscriptions: [Subscription; 6],
 }
 
@@ -86,6 +92,8 @@ impl Browser {
         state: State,
         session: Session,
         history: History,
+        filter_lists: FilterLists,
+        filters_date: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -143,7 +151,7 @@ impl Browser {
             cx.subscribe(
                 &chrome,
                 |this, _, action: &DownloadAction, _| match *action {
-                    DownloadAction::Cancel(id) => browser_webview::cancel_download(id),
+                    DownloadAction::Cancel(id) => kivo_webview::cancel_download(id),
                     DownloadAction::Open(id) => this
                         .downloads
                         .get(id)
@@ -162,14 +170,14 @@ impl Browser {
             this.save_now();
             async {}
         });
-        browser_webview::set_shield_enabled(state.shield.enabled);
+        kivo_webview::set_shield_enabled(state.shield.enabled);
         let mut this = Self {
             shield_enabled: state.shield.enabled,
             state,
             chrome,
             pages: HashMap::new(),
             hidden_since: HashMap::new(),
-            discard_after: discard_threshold(std::env::var_os("BROWSER_DISCARD_AFTER_SECS")),
+            discard_after: discard_threshold(std::env::var_os("KIVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
             committed: HashMap::new(),
@@ -182,6 +190,9 @@ impl Browser {
             history,
             save_generation: 0,
             downloads: Downloads::default(),
+            filter_lists,
+            filters_date,
+            updating_filters: false,
             _subscriptions: [
                 commands,
                 exit_fullscreen,
@@ -192,6 +203,7 @@ impl Browser {
             ],
         };
         this.sync(window, cx);
+        this.show_filter_lists(cx);
         this.start_discard_timer(window, cx);
         this.listen_for_relaunches(window, cx);
         this.listen_for_downloads(window, cx);
@@ -205,8 +217,8 @@ impl Browser {
             std::env::var_os("HOME"),
             std::env::var_os("XDG_CONFIG_HOME"),
         );
-        let Some(mut events) = dir.and_then(browser_webview::enable_downloads) else {
-            eprintln!("browser: downloads off (no HOME, or enabled twice)");
+        let Some(mut events) = dir.and_then(kivo_webview::enable_downloads) else {
+            eprintln!("kivo: downloads off (no HOME, or enabled twice)");
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -240,7 +252,7 @@ impl Browser {
     /// A later launch on the same profile (#107): its page URLs ([`crate::relaunch_urls`]) open
     /// as tabs in the active space, and the window comes forward even without one.
     fn listen_for_relaunches(&self, window: &Window, cx: &mut Context<Self>) {
-        let mut relaunches = browser_webview::relaunches();
+        let mut relaunches = kivo_webview::relaunches();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(args) = relaunches.next().await {
                 let urls = crate::relaunch_urls(args);
@@ -335,6 +347,7 @@ impl Browser {
             });
             return;
         }
+        let before = changes_storage(&command).then(|| self.state.clone());
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -380,6 +393,10 @@ impl Browser {
                 self.focus_tab(&tab_id, window, cx);
             }
             Effect::ClearHistory { .. } => {}
+            Effect::UpdateFilterLists => {
+                self.update_filter_lists(cx);
+                return;
+            }
             Effect::Closed { tab_ids } => {
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
@@ -392,17 +409,107 @@ impl Browser {
             Effect::Reload { tab_id } => self.with_page(&tab_id, cx, |p| p.reload()),
             Effect::OpenDevTools { tab_id } => self.with_page(&tab_id, cx, |p| p.open_dev_tools()),
         }
+        let reopened = before.map(|before| self.storage_changed(&before, cx));
         self.sync(window, cx);
+        // The page that had the focus is gone: its successor takes it.
+        if let Some(active) = self.active_tab_id()
+            && reopened.is_some_and(|tabs| tabs.contains(&active))
+        {
+            self.focus_tab(&active, window, cx);
+        }
     }
 
-    fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&browser_webview::Page)) {
+    /// Downloads the filter lists and blocks with them from the next request on, without a
+    /// restart. Runs only for the user's command (decision 0003), one at a time. If it fails, the
+    /// lists in use stay.
+    fn update_filter_lists(&mut self, cx: &mut Context<Self>) {
+        if self.updating_filters {
+            self.notify_user("The filter lists are already being updated.", cx);
+            return;
+        }
+        self.updating_filters = true;
+        self.show_filter_lists(cx);
+        self.notify_user("Updating the filter lists\u{2026}", cx);
+        let lists = self.filter_lists.clone();
+        // Compiling the lists takes a moment: not on the UI thread.
+        let update = cx
+            .background_executor()
+            .spawn(async move { crate::filter_update::update(&lists).await });
+        cx.spawn(async move |this, cx| {
+            let result = update.await;
+            this.update(cx, |this, cx| {
+                this.updating_filters = false;
+                match result {
+                    Ok(mut loaded) => {
+                        // The user may have turned the shield off.
+                        loaded.shield.set_enabled(this.shield_enabled);
+                        kivo_webview::set_shield(loaded.shield);
+                        this.filters_date = loaded.date;
+                        this.notify_user("Filter lists updated.", cx);
+                    }
+                    Err(error) => {
+                        eprintln!("shield: filter lists not updated: {error}");
+                        let notice = format!(
+                            "Filter lists not updated, the current ones stay in use ({error})."
+                        );
+                        this.notify_user(notice, cx);
+                    }
+                }
+                this.show_filter_lists(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Tells the command bar when the filter lists were last updated.
+    fn show_filter_lists(&self, cx: &mut Context<Self>) {
+        let status = match &self.filters_date {
+            _ if self.updating_filters => "Updating\u{2026}".to_owned(),
+            Some(date) => format!("Last updated {date}"),
+            None => String::new(),
+        };
+        self.chrome
+            .update(cx, |chrome, cx| chrome.set_filter_lists(status, cx));
+    }
+
+    fn notify_user(&self, notice: impl Into<String>, cx: &mut Context<Self>) {
+        self.chrome
+            .update(cx, |chrome, cx| chrome.show_error(notice, cx));
+    }
+
+    /// After a command that may have changed which storage tabs use (#10): closes the pages that
+    /// are in the wrong one (`sync` opens the visible ones again), then deletes the storages no
+    /// space uses any more. Returns the tabs of those pages.
+    fn storage_changed(&mut self, before: &State, cx: &mut Context<Self>) -> Vec<String> {
+        let tabs = tabs_with_new_storage(before, &self.state);
+        for id in &tabs {
+            self.pages.remove(id);
+            self.forget(id, cx);
+            if let Some(tab) = self.state.tab_mut(id) {
+                tab.loading = false;
+            }
+        }
+        for unused in before.storages().difference(&self.state.storages()) {
+            if let Err(error) = kivo_webview::delete_storage(unused.as_deref()) {
+                eprintln!("kivo: cannot delete site data: {error}");
+                let notice = "Some site data could not be deleted.";
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.show_error(notice, cx));
+            }
+        }
+        tabs
+    }
+
+    fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&kivo_webview::Page)) {
         if let Some(page) = self.pages.get(tab_id) {
             f(page.view.read(cx).page());
         }
     }
 
     fn open_page(&mut self, tab_id: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| WebView::new(url, window, cx));
+        let storage = self.state.storage_of_tab(tab_id);
+        let view = cx.new(|cx| WebView::new(url, storage, window, cx));
         self.adopt(tab_id, view, window, cx);
     }
 
@@ -447,7 +554,7 @@ impl Browser {
                             if url == "about:blank" {
                                 // Its opener can write it: show the opener's origin (Spoofing).
                                 self.chrome.update(cx, |chrome, cx| {
-                                    chrome.set_opener(&new_id, opener_url, cx)
+                                    chrome.set_opener(&new_id, tab_id, opener_url, cx)
                                 });
                             }
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));
@@ -658,7 +765,7 @@ impl Browser {
 
         if self.state.shield.enabled != self.shield_enabled {
             self.shield_enabled = self.state.shield.enabled;
-            browser_webview::set_shield_enabled(self.shield_enabled);
+            kivo_webview::set_shield_enabled(self.shield_enabled);
         }
         let active = visible.iter().find(|id| self.state_active(id)).cloned();
         self.state.shield.blocked_on_active_tab = active

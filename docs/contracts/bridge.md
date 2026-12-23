@@ -25,7 +25,7 @@ the browser.** Therefore:
   The exception (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
-  `browser.eme-widevine`. It carries no arguments and the app reads only its name. The app
+  `kivo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
@@ -44,7 +44,7 @@ the browser.** Therefore:
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
-  `chrome:`, `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`).
+  `chrome:`, `devtools:`, `view-source:`) becomes a search (`kivo_model::resolve_input`).
   The app cancels any *top-level* navigation to another scheme; subframes may use the schemes
   real pages need (`about:srcdoc`, `blob:`, `data:`, the built-in PDF viewer). DevTools open
   only through `OpenDevTools`, never by navigation; the remote-debugging switches are removed
@@ -62,6 +62,13 @@ the browser.** Therefore:
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
   stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+- **Filter lists are downloaded only for the user's command (#82, decision 0003).** Nothing but
+  `UpdateFilterLists` from the command bar starts it: no page, no timer, no start-up. The addresses
+  are fixed in the app (`app/src/filter_update.rs`); an `!#include` in a list can only name another
+  `.txt` file in the same folder. The requests are `https` only, follow no redirect, use no cache
+  and neither send nor store cookies. The files are untrusted: at most 20 MB each, 40 MB and 40
+  files together, 60 s per file, no new file after 5 minutes, and each must look like a filter
+  list. If one fails, the lists in use stay. A second update while one runs is refused.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
@@ -94,7 +101,9 @@ the browser.** Therefore:
     CEF reports when it asks (the page being left, never the model's `tab.url`, which already
     holds a typed target); another dialog without a frame URL shows "This page". Message and
     prompt default are plain text capped at 1000 characters; the `beforeunload` message is never
-    shown ("Leave site?" / "Reload site?" with Stay and Leave). A new dialog takes keyboard
+    shown ("Leave site?" / "Reload site?" with Stay and Leave). A `beforeunload` raised by a
+    cross-origin iframe is shown and counted as the top page's origin, like in Chrome (CEF names
+    no frame). A new dialog takes keyboard
     focus only if focus is already in its tab (its page or its previous dialog); otherwise it
     waits until the user activates its tab, clicks it, or focus comes back to its tab's page
     (the command bar closes). Dialogs are counted per tab and the origin of the main frame URL
@@ -132,7 +141,14 @@ the browser.** Therefore:
     otherwise only "Show in folder". The list is kept in memory only.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
-- **Discarded tabs.** A tab hidden for longer than the threshold (`BROWSER_DISCARD_AFTER_SECS`,
+- **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
+  request context: cookies, site data, cache and permissions are never shared with another space.
+  Popups and links opened in a new tab stay in their opener's space and storage. The profile
+  hardening preferences are set and read back in every context before its first page; if one does
+  not hold, the space's pages do not open. The chrome asks before `MoveTab` into other logins,
+  `ClearSiteData` and `DeleteSpace`; pages cannot trigger, cover or answer that question, and it
+  takes every key while it is open (Escape still leaves fullscreen).
+- **Discarded tabs.** A tab hidden for longer than the threshold (`KIVO_DISCARD_AFTER_SECS`,
   default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
   its browser closed without `beforeunload`, so its renderer memory is released. The model keeps
   the tab unchanged (URL, title, favicon, pinned, space, position) and the chrome dims it. Tabs
@@ -166,7 +182,9 @@ the browser.** Therefore:
   and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
   origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
-  the opener wrote, until the popup commits another URL.
+  the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`
+  frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
+  popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a
   blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does. Like the
@@ -175,13 +193,15 @@ the browser.** Therefore:
 
 ## State (model → chrome)
 
-`browser_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
-`shield` (`enabled`, `blocked_on_active_tab`) and `protected_content` (bool, saved only when
-true). Each `Space` has `id`, `name`, `color`
+`kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
+`shield` (`enabled`, `blocked_on_active_tab`), `protected_content` (bool, saved only when
+true) and `shared_storage`. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
-and `history` (bool, default `true`; whether the space records history). `bookmarks` and
-`history` are omitted from the JSON at their defaults. The app owns it; the chrome renders from a read-only
+`history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
+space's own logins and site data; `None`: it uses `shared_storage`, which is `None` for the
+engine's default storage). `bookmarks`, `history`, `storage` and `shared_storage` are omitted from
+the JSON at their defaults. A storage id that is damaged or used twice is replaced on load. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
 0.2–0.8. Split view is **visible** only while the space's `active_tab_id` is the split's
@@ -193,7 +213,7 @@ document.
 
 ## Commands (chrome → app)
 
-The chrome emits a `browser_model::Command` as a GPUI event that the app subscribes to; the
+The chrome emits a `kivo_model::Command` as a GPUI event that the app subscribes to; the
 app calls `State::apply(command)`. On
 `Err(ModelError)` the state is unchanged and the chrome shows the error's `Display` text as a
 toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chrome re-renders.
@@ -205,8 +225,9 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `NewTab` | `input?` | open a tab in the active space and make it active |
 | `ActivateTab` / `CloseTab` | `tab_id` | |
 | `MoveTab` | `tab_id`, `to_space_id`, `index`, `pinned` | reorder, pin/unpin, move between spaces; `index` counts within the target list (`pinned` or `tabs`) and is clamped |
-| `NewSpace` | `name`, `color` (`#rrggbb`), `icon` | create and activate |
-| `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error |
+| `NewSpace` | `name`, `color` (`#rrggbb`), `icon`, `isolated` | create and activate; `isolated` gives it its own logins, fixed from then on |
+| `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error; its storage is deleted when no other space uses it |
+| `ClearSiteData` | `space_id` | the space (and every space sharing its logins) gets a new, empty storage; the old one is deleted |
 | `UpdateSpace` | `space_id`, `name?`, `color?`, `icon?` | |
 | `SetCompact` | `compact` | |
 | `Split` | `Some(split)` or `None` to leave split view | also changes `ratio` |
@@ -217,16 +238,22 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `SetHistory` | `enabled` | history on or off for the active space |
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
+| `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 ## Effects (app → webviews)
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
 those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab_id`),
-`ContentBounds`, `SendState` (only re-render) and `ClearHistory { space_id, range }` (the app
+`ContentBounds`, `SendState` (only re-render), `UpdateFilterLists` (the app owns the lists; no
+state changes, and it tells the chrome when they were last updated with `set_filter_lists`) and `ClearHistory { space_id, range }` (the app
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
 draws the webview of each visible tab in its content card (split view: one per half, sized by
 `ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
+
+After `MoveTab`, `ClearSiteData` and `DeleteSpace` the app compares the storages before and after:
+it closes the pages of tabs that now use another one (visible tabs open again at once, others when
+shown) and deletes the storages no space uses any more.
 
 ## Events (webview → app)
 

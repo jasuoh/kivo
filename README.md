@@ -35,7 +35,8 @@ no telemetry.
 </p>
 
 - **One bar for everything.** Ctrl+L opens addresses, search, tabs and commands in one place.
-- **Spaces and split view.** Each space keeps its own colour and tabs; two tabs sit side by side.
+- **Spaces and split view.** Each space keeps its own colour, tabs and, unless you choose otherwise,
+  its own logins; two tabs sit side by side.
   Ctrl+S hides the sidebar, it slides back from the left edge.
 - **The real DevTools.** F12 opens the complete Chromium DevTools: Elements, Network, Performance,
   Memory. A page can never open them itself.
@@ -54,8 +55,8 @@ updater download Widevine and contact Google's update servers; until then nothin
 
 A fresh profile, a page with typing and two minutes idle: the browser connects
 to local hosts only. No network-time ping, no spellcheck dictionary, no Gemini component, nothing
-to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats that check (by
-hand, not yet in CI), and every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
+to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats that check
+in CI on every pull request, and every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
 
 Pages never control the browser. They cannot reach the interface, take its shortcuts, open
 windows without a click, start DevTools, download without a click or launch programs, and they close only the tabs
@@ -79,8 +80,7 @@ Numbers and method: [`docs/size.md`](docs/size.md).
 - Linux only. There is no macOS or Windows build.
 - No sync between devices and no auto-update.
 
-Next: isolated spaces and a production guard for client work ([#10](https://github.com/jasuoh/browser/issues/10),
-[#13](https://github.com/jasuoh/browser/issues/13)), a Linux release, import and reader mode
+Next: a production guard for client work ([#13](https://github.com/jasuoh/browser/issues/13)), a Linux release, import and reader mode
 ([#17](https://github.com/jasuoh/browser/issues/17), [#101](https://github.com/jasuoh/browser/issues/101),
 [#102](https://github.com/jasuoh/browser/issues/102)).
 
@@ -91,7 +91,7 @@ On Linux with Rust:
 ```bash
 python3 scripts/fetch_filters.py   # once: the filter lists, into data/raw/
 export CEF_PATH=$HOME/.cache/cef   # Chromium (about 1 GB) is downloaded here once
-cargo run -p browser-app
+cargo run -p kivo
 ```
 
 With only `make` and Docker or Podman, no root ([`docs/docker.md`](docs/docker.md)):
@@ -101,7 +101,7 @@ make run    # the browser on your desktop; make test runs all checks
 ```
 
 On a 42 school machine use `make run-42`: cache and build go to `/goinfre/$USER`. The interface
-alone, without Chromium: `cargo run -p browser-chrome --example demo`.
+alone, without Chromium: `cargo run -p kivo-chrome --example demo`.
 
 ## How it is built
 

@@ -1,12 +1,12 @@
 //! Downloads on the app side (#100): where files go, and opening them only when it is safe.
-//! The rules live in `browser_model::downloads`; this module touches the file system.
+//! The rules live in `kivo_model::downloads`; this module touches the file system.
 
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use browser_model::downloads::{Download, can_open, download_dir};
+use kivo_model::downloads::{Download, can_open, download_dir};
 
 /// The download folder from `HOME` and `XDG_CONFIG_HOME` (`user-dirs.dirs`); `None` without
 /// an absolute `HOME`.
@@ -36,7 +36,7 @@ pub fn open(download: &Download) {
     if may_open(download) {
         launch(&download.path);
     } else {
-        eprintln!("browser: not opening {}", download.path.display());
+        eprintln!("kivo: not opening {}", download.path.display());
     }
 }
 
@@ -56,14 +56,14 @@ fn launch(path: &Path) {
     match spawned {
         // Reap it in the background so it leaves no zombie.
         Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(e) => eprintln!("browser: xdg-open failed: {e}"),
+        Err(e) => eprintln!("kivo: xdg-open failed: {e}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::downloads::DownloadState;
+    use kivo_model::downloads::DownloadState;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("browser-dl-test-{}", std::process::id()));

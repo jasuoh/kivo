@@ -1,5 +1,5 @@
 [package]
-name = "browser-app"
+name = "kivo"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ publish.workspace = true
 [dependencies]
 # Favicons become `data:` URLs; already in the tree (same version as gpui's dependencies).
 base64 = "0.22.1"
-browser-chrome = { version = "0.1.0", path = "../crates/chrome" }
-browser-model = { version = "0.1.0", path = "../crates/model" }
-browser-shield = { version = "0.1.0", path = "../crates/shield" }
-browser-webview = { version = "0.1.0", path = "../crates/webview" }
+kivo-chrome = { version = "0.1.0", path = "../crates/chrome" }
+kivo-model = { version = "0.1.0", path = "../crates/model" }
+kivo-shield = { version = "0.1.0", path = "../crates/shield" }
+kivo-webview = { version = "0.1.0", path = "../crates/webview" }
 # GPUI is pre-1.0 and breaks between releases: pin exactly (decision 0002).
 gpui = "=0.3.0"
 # Without a backend feature GPUI silently runs headless (decision 0002).

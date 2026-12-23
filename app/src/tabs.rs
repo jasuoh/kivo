@@ -5,9 +5,9 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use browser_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
-use browser_model::{Command, Effect, ModelError, State, loadable_url, origin};
-use browser_webview::{DialogKind, Event};
+use kivo_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
+use kivo_model::{Command, Effect, ModelError, State, loadable_url, origin};
+use kivo_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
 /// split while the split is visible (`docs/contracts/bridge.md`, State).
@@ -184,7 +184,7 @@ pub fn revived_tab(command: &Command, effect: &Effect) -> Option<String> {
 /// How long a tab stays hidden before its page is discarded when nothing is set.
 pub const DISCARD_AFTER_DEFAULT: Duration = Duration::from_secs(10 * 60);
 
-/// The discard threshold from the `BROWSER_DISCARD_AFTER_SECS` setting (whole seconds): unset
+/// The discard threshold from the `KIVO_DISCARD_AFTER_SECS` setting (whole seconds): unset
 /// or not a number keeps [`DISCARD_AFTER_DEFAULT`], `0` turns discarding off.
 pub fn discard_threshold(setting: Option<OsString>) -> Duration {
     setting
@@ -195,7 +195,7 @@ pub fn discard_threshold(setting: Option<OsString>) -> Duration {
 
 /// What keeps a hidden page loaded although its time is up: discarding it would stop or lose
 /// something the user cares about. `typed` and `audio` cover the page's current document only
-/// (the webview resets them when a new document commits); see [`browser_webview::Page`].
+/// (the webview resets them when a new document commits); see [`kivo_webview::Page`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keep {
     /// The page played sound.
@@ -368,10 +368,31 @@ pub fn restored(mut state: State) -> State {
     state
 }
 
+/// The tabs that use another storage than in `before` (moved to a space with other logins, or
+/// their site data was cleared): their pages must be opened again (#10).
+pub fn tabs_with_new_storage(before: &State, after: &State) -> Vec<String> {
+    after
+        .spaces
+        .iter()
+        .flat_map(|space| space.pinned.iter().chain(&space.tabs))
+        .filter(|tab| before.space_of(&tab.id).is_some())
+        .filter(|tab| before.storage_of_tab(&tab.id) != after.storage_of_tab(&tab.id))
+        .map(|tab| tab.id.clone())
+        .collect()
+}
+
+/// Whether applying `command` can change which storage a tab or a space uses.
+pub fn changes_storage(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::MoveTab { .. } | Command::ClearSiteData { .. } | Command::DeleteSpace { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::Split;
+    use kivo_model::Split;
 
     fn with_tabs(urls: &[&str]) -> (State, Vec<String>) {
         let mut state = State::default();
@@ -986,6 +1007,49 @@ mod tests {
     }
 
     #[test]
+    fn pages_reopen_only_when_their_storage_changed() {
+        let (mut state, ids) = with_tabs(&["a.example", "b.example"]);
+        let first = state.active_space_id.clone();
+        let mut spaces = [false, true].map(|isolated| {
+            state
+                .apply(Command::NewSpace {
+                    name: "New".into(),
+                    color: state.spaces[0].color.clone(),
+                    icon: state.spaces[0].icon,
+                    isolated,
+                })
+                .unwrap();
+            state.active_space_id.clone()
+        });
+        let [shared, isolated] = &mut spaces;
+        let mut run = |command: Command| {
+            assert!(changes_storage(&command));
+            let before = state.clone();
+            state.apply(command).unwrap();
+            let mut tabs = tabs_with_new_storage(&before, &state);
+            tabs.sort();
+            tabs
+        };
+        let move_to = |tab: &String, space: &String| Command::MoveTab {
+            tab_id: tab.clone(),
+            to_space_id: space.clone(),
+            index: 0,
+            pinned: false,
+        };
+        let clear = |space: &String| Command::ClearSiteData {
+            space_id: space.clone(),
+        };
+        let none: [String; 0] = [];
+        assert_eq!(run(move_to(&ids[0], shared)), none, "same logins");
+        assert_eq!(run(move_to(&ids[0], isolated)), [ids[0].clone()]);
+        assert_eq!(run(clear(isolated)), [ids[0].clone()]);
+        assert_eq!(run(clear(&first)), [ids[1].clone()]);
+        // Closed tabs are not reopened.
+        let space_id = isolated.clone();
+        assert_eq!(run(Command::DeleteSpace { space_id }), none);
+    }
+
+    #[test]
     fn an_opener_in_another_space_falls_back_to_the_neighbour() {
         let (mut state, ids) = with_tabs(&["a.example", "c.example"]);
         let (a, c) = (ids[0].clone(), ids[1].clone());
@@ -995,6 +1059,7 @@ mod tests {
                 name: "Other".into(),
                 color: state.spaces[0].color.clone(),
                 icon: state.spaces[0].icon,
+                isolated: false,
             })
             .unwrap();
         let other = state.spaces[1].id.clone();

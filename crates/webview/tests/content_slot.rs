@@ -8,13 +8,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use browser_chrome::{Chrome, Theme};
-use browser_model::{Command, Split, State};
 use gpui::{
     AnyView, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, Modifiers,
     MouseButton, Pixels, Render, TestAppContext, VisualTestContext, Window, div, point, prelude::*,
     px, size,
 };
+use kivo_chrome::{Chrome, Theme};
+use kivo_model::{Command, Split, State};
 
 #[derive(Default)]
 struct Seen {
@@ -63,7 +63,7 @@ struct Harness<'a> {
 /// A window with one tab per URL, each with a probe as its view; `split` puts the first two
 /// side by side.
 async fn open<'a>(cx: &'a mut TestAppContext, urls: &[&str], split: bool) -> Harness<'a> {
-    cx.update(browser_chrome::init);
+    cx.update(kivo_chrome::init);
     let mut state = State::default();
     for url in urls {
         state

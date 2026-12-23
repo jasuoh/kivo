@@ -49,6 +49,18 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Build the browser
+        run: cargo build -p kivo
+      - name: Network check (no host the user did not ask for)
+        # GPUI needs a Vulkan driver: Mesa's software one. Ubuntu 24.04 blocks the user namespaces
+        # of Chromium's sandbox by default; allow them, so the check runs with the sandbox on.
+        run: |
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers xdotool xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_network.py target/debug/kivo
+      - name: Filter list update (against a local server)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py target/debug/kivo
   package:
     # Release build packaged like a download; fails when it grows past the size budget (#66).
     runs-on: ubuntu-24.04
@@ -76,7 +88,7 @@ jobs:
             ~/.cargo/git
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Release build
-        run: cargo build --release -p browser-app
+        run: cargo build --release -p kivo
       - name: Package and check the size budget
         # CI never downloads: the committed sample list stands in for the real lists (about
         # 6.4 MB unpacked, 1.6 MB compressed; docs/size.md).

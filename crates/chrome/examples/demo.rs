@@ -1,4 +1,4 @@
-//! The chrome against an in-memory `State`, no CEF: `cargo run -p browser-chrome --example demo`.
+//! The chrome against an in-memory `State`, no CEF: `cargo run -p kivo-chrome --example demo`.
 //!
 //! `--reduce-motion` turns off animations; `--empty` starts without tabs; `--compact` starts in
 //! compact mode; `--split` starts with the active tab split with the next one.
@@ -6,10 +6,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use browser_chrome::{Assets, Chrome, Theme, in_memory};
-use browser_model::{Command, State};
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
+use kivo_chrome::{Assets, Chrome, Theme, in_memory};
+use kivo_model::{Command, State};
 
 fn demo_state() -> State {
     let mut state = State::default();
@@ -49,14 +49,16 @@ fn demo_state() -> State {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#5b8def".into(),
-            icon: browser_model::Icon::Work,
+            icon: kivo_model::Icon::Work,
+            isolated: false,
         })
         .unwrap();
     state
         .apply(Command::NewSpace {
             name: "Reading".into(),
             color: "#c46b8f".into(),
-            icon: browser_model::Icon::Book,
+            icon: kivo_model::Icon::Book,
+            isolated: false,
         })
         .unwrap();
     let first = state.spaces[0].id.clone();
@@ -78,7 +80,7 @@ fn main() {
     if args.iter().any(|a| a == "--split") {
         let space = &initial.spaces[0];
         if let (Some(left), Some(right)) = (space.tabs.first(), space.tabs.get(1)) {
-            let split = browser_model::Split {
+            let split = kivo_model::Split {
                 left: left.id.clone(),
                 right: right.id.clone(),
                 ratio: 0.5,
@@ -90,7 +92,7 @@ fn main() {
     }
 
     application().with_assets(Assets).run(move |cx: &mut App| {
-        browser_chrome::init(cx);
+        kivo_chrome::init(cx);
         cx.set_reduce_motion(reduce_motion);
         let state = Rc::new(RefCell::new(initial.clone()));
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);

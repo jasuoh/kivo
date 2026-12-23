@@ -1,11 +1,11 @@
 //! Benchmark-style check against the full downloaded lists. Ignored by default because the
 //! lists are not committed; run `python3 scripts/fetch_filters.py` first, then
-//! `cargo test -p browser-shield -- --ignored --nocapture` (add `--release` for real numbers).
+//! `cargo test -p kivo-shield -- --ignored --nocapture` (add `--release` for real numbers).
 
 use std::path::PathBuf;
 use std::time::Instant;
 
-use browser_shield::{Decision, Shield};
+use kivo_shield::{Decision, Shield};
 
 const CHECKS: usize = 10_000;
 

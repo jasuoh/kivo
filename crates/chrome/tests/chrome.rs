@@ -4,17 +4,17 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use browser_chrome::{
-    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
-};
-use browser_model::Split;
-use browser_model::downloads::{Download, DownloadState};
-use browser_model::{Command, State};
 use gpui::{
     AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, MouseExitEvent,
     Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
+use kivo_chrome::{
+    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
+    PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
+};
+use kivo_model::Split;
+use kivo_model::downloads::{Download, DownloadState};
+use kivo_model::{Command, State};
 
 struct Harness<'a> {
     chrome: Entity<Chrome>,
@@ -24,7 +24,7 @@ struct Harness<'a> {
 }
 
 async fn open(initial: State, cx: &mut TestAppContext) -> Harness<'_> {
-    cx.update(browser_chrome::init);
+    cx.update(kivo_chrome::init);
     let state = Rc::new(RefCell::new(initial.clone()));
     let sent = Rc::new(RefCell::new(Vec::new()));
     // Subscribe inside the build closure, before the first frame, as the app does.
@@ -158,7 +158,8 @@ async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
             Command::NewSpace {
                 name: "Space 2".into(),
                 color: Theme::default().color.space_palette[1].clone(),
-                icon: browser_model::Icon::Work,
+                icon: kivo_model::Icon::Work,
+                isolated: true,
             },
             Command::ActivateSpace {
                 space_id: first.clone()
@@ -628,7 +629,8 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#5b8def".into(),
-            icon: browser_model::Icon::Work,
+            icon: kivo_model::Icon::Work,
+            isolated: false,
         })
         .unwrap();
     // One tab in "Work", two in the first space, which is active.
@@ -659,6 +661,100 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
     let state = h.state.borrow();
     assert_eq!(state.spaces[1].tabs[1].id, ids[0]);
     assert_eq!(state.spaces[0].tabs.len(), 1);
+}
+
+/// Two spaces with separate logins, the first active with one tab, and the question whether
+/// to move that tab open. Returns the command it is about.
+async fn ask_to_move(cx: &mut TestAppContext) -> (Harness<'_>, Command) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let (first, tab) = (
+        state.active_space_id.clone(),
+        state.spaces[0].tabs[0].id.clone(),
+    );
+    state
+        .apply(Command::NewSpace {
+            name: "Work".into(),
+            color: "#5b8def".into(),
+            icon: kivo_model::Icon::Work,
+            isolated: true,
+        })
+        .unwrap();
+    let work = state.active_space_id.clone();
+    state
+        .apply(Command::ActivateSpace { space_id: first })
+        .unwrap();
+    let mut h = open(state, cx).await;
+    let from = h.bounds("tab-row-0").center();
+    let to = h.bounds("space-1").center();
+    h.drag(from, to);
+    (h, move_tab(&tab, &work, 0, false))
+}
+
+#[gpui::test]
+async fn moving_a_tab_to_other_logins_asks_first(cx: &mut TestAppContext) {
+    let (mut h, command) = ask_to_move(cx).await;
+    assert_eq!(h.user_commands(), [], "asked, not moved");
+    assert!(h.cx.debug_bounds("confirm").is_some());
+    // The question is modal: no shortcut gets past it.
+    h.cx.simulate_keystrokes("ctrl-w ctrl-2 ctrl-t");
+    assert_eq!(h.user_commands(), []);
+    assert!(!h.bar_open());
+    click(&mut h, "confirm-accept".into());
+    assert_eq!(h.user_commands(), [command]);
+    assert!(h.cx.debug_bounds("confirm").is_none());
+}
+
+#[gpui::test]
+async fn the_question_starts_on_cancel(cx: &mut TestAppContext) {
+    for keys in ["enter", "escape", "space", "tab tab enter"] {
+        let (h, _) = ask_to_move(cx).await;
+        h.cx.simulate_keystrokes(keys);
+        h.cx.run_until_parked();
+        assert_eq!(h.user_commands(), [], "{keys}");
+        assert!(h.cx.debug_bounds("confirm").is_none(), "{keys}");
+    }
+    let (h, command) = ask_to_move(cx).await;
+    h.cx.simulate_keystrokes("tab enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), [command]);
+}
+
+#[gpui::test]
+async fn nothing_takes_the_focus_from_the_question(cx: &mut TestAppContext) {
+    let (h, _) = ask_to_move(cx).await;
+    h.cx.simulate_keystrokes("tab");
+    // A page's popup opens meanwhile: the app focuses it and hands over a new state.
+    let popup = h.cx.update(|_, cx| cx.focus_handle());
+    h.cx.update(|window, cx| {
+        window.focus(&popup, cx);
+        window.refresh();
+    });
+    h.cx.run_until_parked();
+    assert!(!h.cx.update(|window, _| popup.is_focused(window)));
+    // Back on Cancel, whatever was chosen before.
+    h.cx.simulate_keystrokes("enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), []);
+    assert!(h.cx.debug_bounds("confirm").is_none());
+    // The popup is the newest page: it gets the focus back.
+    assert!(h.cx.update(|window, _| popup.is_focused(window)));
+}
+
+#[gpui::test]
+async fn deleting_a_space_from_the_command_bar_asks_first(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.cx.simulate_input("new space");
+    h.cx.simulate_keystrokes("down enter ctrl-l");
+    h.cx.simulate_input("delete this space");
+    h.cx.simulate_keystrokes("down enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.state.borrow().spaces.len(), 2, "asked first");
+    h.cx.simulate_keystrokes("tab enter");
+    h.cx.run_until_parked();
+    let state = h.state.borrow();
+    assert_eq!(state.spaces.len(), 1);
+    assert_eq!(state.active_space_id, state.spaces[0].id);
 }
 
 #[gpui::test]
@@ -978,6 +1074,29 @@ async fn in_split_view_a_dialog_covers_only_its_half(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn leaving_a_split_tab_from_the_bar_does_not_focus_its_dialog(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let state = {
+        let mut state = h.state.borrow().clone();
+        state.apply(split(&ids[1], &ids[0], 0.5)).unwrap();
+        state
+    };
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    // b (left, active) asks while the command bar has the focus, then Ctrl+Tab goes to a.
+    h.cx.simulate_keystrokes("ctrl-l");
+    show_with(&mut h, &ids[1], dialog(DialogKind::Confirm, "?"), false);
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(h.user_commands().last(), Some(&activate(&ids[0])));
+    assert!(
+        !dialog_focused(&mut h, &ids[1]),
+        "Enter would answer b's dialog while a is active"
+    );
+}
+
+#[gpui::test]
 async fn long_origins_and_messages_wrap_inside_the_dialog(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let id = tab_ids(&h)[0].clone();
@@ -1089,7 +1208,7 @@ async fn command_bar_finds_history_and_opens_it(cx: &mut TestAppContext) {
     let mut initial = state_with_tabs(&["example.com"]);
     let tab = initial.spaces[0].tabs[0].id.clone();
     initial.tab_mut(&tab).unwrap().url = "https://docs.rs/".into();
-    let mut history = browser_model::History::default();
+    let mut history = kivo_model::History::default();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

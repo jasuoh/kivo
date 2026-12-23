@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use browser_hardening::{
+use kivo_hardening::{
     GOOGLE_API_KEY_ENV_VARS, Pref, PrefScope, PrefValue, disabled_features, prefs, switches,
     switches_for,
 };
@@ -96,6 +96,8 @@ fn required_features_are_disabled() {
         "NetworkTimeServiceQuerying",
         "AimServerRequestOnStartupEnabled",
         "ApiGlicPrivate",
+        "TranslateRankerEnforcement",
+        "TranslateRankerQuery",
     ] {
         assert!(names.contains(&name), "feature {name} not disabled");
     }

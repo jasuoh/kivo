@@ -6,8 +6,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use browser_model::downloads::{Download, DownloadState, can_open, status_text};
-use browser_model::{Command, History, Icon, Space, Split, State, Tab};
 use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
     DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
@@ -15,15 +13,21 @@ use gpui::{
     SharedString, Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, img,
     percentage, point, prelude::*, px, relative, svg,
 };
+use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
+use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
 
-use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin};
+use crate::confirm::{self, Question};
+use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
 use crate::favicon;
-use crate::palette::{BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions};
+use crate::palette::{
+    self, BarMode, Suggestion, SuggestionKind, new_space_command, plain, suggestions,
+    without_userinfo,
+};
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 
 /// The browser chrome. Render it as the window's root view, feed it every new
-/// `browser_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
+/// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
 /// emits (`cx.subscribe(&chrome, |chrome, command: &Command, cx| ...)`). Subscribe inside the
 /// window's build closure: the first frame already reports `ContentBounds`.
 pub struct Chrome {
@@ -58,6 +62,8 @@ pub struct Chrome {
     dialog_ui: HashMap<String, DialogUi>,
     /// A tab whose dialog takes keyboard focus at the next frame if the tab is on screen.
     focus_dialog: Option<String>,
+    /// The command waiting for the user's answer ([`confirm::question`]).
+    confirm: Option<Confirm>,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
     /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
@@ -66,6 +72,8 @@ pub struct Chrome {
     /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
     /// writes it.
     history: Rc<RefCell<History>>,
+    /// What the command bar says about the filter lists ([`Chrome::set_filter_lists`]).
+    filter_lists: String,
     /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
     protected_prompts: HashMap<String, String>,
     /// This run's downloads, newest first ([`Chrome::set_downloads`]).
@@ -80,6 +88,28 @@ pub struct Chrome {
     /// ignored early click would otherwise leave Allow focused for a later Space or Enter.
     protected_focused: Option<Instant>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A question of the chrome itself, modal to the whole window.
+struct Confirm {
+    command: Command,
+    question: Question,
+    accept: FocusHandle,
+    cancel: FocusHandle,
+    /// What had the focus before the question took it ([`Confirm::hold_focus`]).
+    return_focus: Option<FocusHandle>,
+}
+
+impl Confirm {
+    /// Every frame: puts the focus on Cancel unless a button has it, also when a page's popup
+    /// took it meanwhile. The answer gives it back.
+    fn hold_focus(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if self.accept.is_focused(window) || self.cancel.is_focused(window) {
+            return;
+        }
+        self.return_focus = window.focused(cx);
+        window.focus(&self.cancel, cx);
+    }
 }
 
 /// The controls of an open dialog.
@@ -307,9 +337,11 @@ impl Chrome {
             dialogs: Dialogs::default(),
             dialog_ui: HashMap::new(),
             focus_dialog: None,
+            confirm: None,
             favicons,
             openers: HashMap::new(),
             history: Rc::default(),
+            filter_lists: String::new(),
             protected_prompts: HashMap::new(),
             downloads: Vec::new(),
             protected_allow,
@@ -330,6 +362,18 @@ impl Chrome {
     /// writing to it; the chrome only reads it while the bar is open.
     pub fn set_history(&mut self, history: Rc<RefCell<History>>) {
         self.history = history;
+    }
+
+    /// What the command bar shows next to "Update filter lists": when they were last updated, or
+    /// that an update is running.
+    pub fn set_filter_lists(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
+        self.filter_lists = status.into();
+        // The rows stay the same, only the detail changes: so does the selection.
+        let selected = self.bar.as_ref().map_or(0, |bar| bar.selected);
+        self.refresh_suggestions(cx);
+        if let Some(bar) = &mut self.bar {
+            bar.selected = selected.min(bar.suggestions.len().saturating_sub(1));
+        }
     }
 
     /// The pages to draw, by tab id. The active tab's view fills the content card; in split
@@ -387,30 +431,31 @@ impl Chrome {
     /// reports for the opener's frame): while the tab stays on `about:blank`, the chrome shows
     /// that page's origin instead of `about:blank`, because the opener can write the popup's
     /// content (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits
-    /// another URL or closes.
-    pub fn set_opener(&mut self, tab_id: &str, opener_url: &str, cx: &mut Context<Self>) {
-        self.openers.insert(tab_id.to_owned(), origin(opener_url));
+    /// another URL or closes. An opener that is itself such a popup (`opener_tab`, on
+    /// `about:blank`) passes on the origin it shows.
+    pub fn set_opener(
+        &mut self,
+        tab_id: &str,
+        opener_tab: &str,
+        opener_url: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = match self.openers.get(opener_tab) {
+            Some(inherited) if opener_url == "about:blank" => inherited.clone(),
+            _ => origin(opener_url),
+        };
+        self.openers.insert(tab_id.to_owned(), origin);
         cx.notify();
     }
 
-    /// The address a tab shows: the opener's origin for a popup on `about:blank`, otherwise
-    /// the tab's URL without user info.
+    /// The address a tab shows ([`palette::shown_url`]).
     fn shown_url(&self, tab: &Tab) -> String {
-        match self.openers.get(&tab.id) {
-            Some(origin) if tab.url == "about:blank" => origin.clone(),
-            _ => without_userinfo(&tab.url),
-        }
+        palette::shown_url(tab, &self.openers)
     }
 
-    /// A tab's label: its title, or its shown address while it has no title of its own. A
-    /// popup on `about:blank` always shows its opener's origin: the opener writes its title too.
+    /// A tab's label ([`palette::tab_label`]).
     fn tab_label(&self, tab: &Tab) -> String {
-        let popup = tab.url == "about:blank" && self.openers.contains_key(&tab.id);
-        if popup || tab.title.is_empty() || tab.title == tab.url {
-            self.shown_url(tab)
-        } else {
-            tab.title.clone()
-        }
+        palette::tab_label(tab, &self.openers)
     }
 
     /// Shows a new state (after every applied command or webview event).
@@ -443,9 +488,10 @@ impl Chrome {
         self.state = state;
         if let Some(tab) = active_tab(&self.state)
             && was_active.as_deref() != Some(tab.id.as_str())
-            && self.dialog_ui.contains_key(&tab.id)
         {
-            self.focus_dialog = Some(tab.id.clone());
+            // Also drops a pending focus for the tab left behind: in split view its dialog is
+            // still on screen and would get the keys meant for the new tab.
+            self.focus_dialog = self.dialog_ui.contains_key(&tab.id).then(|| tab.id.clone());
         }
         let tab_ids: std::collections::HashSet<String> = self
             .state
@@ -479,7 +525,7 @@ impl Chrome {
         cx.notify();
     }
 
-    /// Shows an error (the `Display` text of a `browser_model::ModelError`) as a toast.
+    /// Shows an error (the `Display` text of a `kivo_model::ModelError`) as a toast.
     pub fn show_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.toast_generation += 1;
         let generation = self.toast_generation;
@@ -526,7 +572,7 @@ impl Chrome {
             .map(|d| {
                 // The field is named by the page's (plain, capped) question, else the title.
                 let label = if d.message.is_empty() {
-                    format!("{} says", d.origin)
+                    says(&d.origin)
                 } else {
                     d.message.clone()
                 };
@@ -789,7 +835,7 @@ impl Chrome {
         };
         let text = match mode {
             BarMode::Navigate => active_tab(&self.state)
-                .map(|t| t.url.clone())
+                .map(|t| without_userinfo(&t.url))
                 .filter(|u| u != "about:blank")
                 .unwrap_or_default(),
             BarMode::NewTab => String::new(),
@@ -848,7 +894,9 @@ impl Chrome {
             &query,
             bar.mode,
             &self.state,
+            &self.openers,
             &history,
+            &self.filter_lists,
             &self.theme.color.space_palette,
             self.theme.size.title_max_chars,
             self.theme.size.command_bar_rows,
@@ -865,12 +913,55 @@ impl Chrome {
             .map(|s| s.command.clone());
         self.close_command_bar(window, cx);
         if let Some(command) = command {
-            cx.emit(command);
+            self.send(command, cx);
         }
     }
 
+    /// Hands a command to the app, after the user's yes if it loses something
+    /// ([`confirm::question`]).
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
-        cx.emit(command);
+        let Some(question) = confirm::question(&self.state, &command) else {
+            cx.emit(command);
+            return;
+        };
+        self.confirm = Some(Confirm {
+            command,
+            question,
+            accept: cx.focus_handle().tab_stop(true),
+            cancel: cx.focus_handle().tab_stop(true),
+            return_focus: None,
+        });
+        cx.notify();
+    }
+
+    fn answer_confirm(&mut self, accept: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(confirm) = self.confirm.take() else {
+            return;
+        };
+        window.focus(confirm.return_focus.as_ref().unwrap_or(&self.focus), cx);
+        if accept {
+            cx.emit(confirm.command);
+        }
+        cx.notify();
+    }
+
+    /// Every key while the question is open: it is modal, also for the shortcuts.
+    fn on_confirm_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(confirm) = &self.confirm else { return };
+        let on_accept = confirm.accept.is_focused(window);
+        match key {
+            "escape" => self.answer_confirm(false, window, cx),
+            "enter" | "space" => self.answer_confirm(on_accept, window, cx),
+            "tab" => {
+                let next = if on_accept {
+                    &confirm.cancel
+                } else {
+                    &confirm.accept
+                };
+                window.focus(next, cx);
+            }
+            _ => {}
+        }
     }
 
     fn current_ground(&self) -> Hsla {
@@ -905,8 +996,13 @@ impl Chrome {
         // Trust: Escape always leaves fullscreen, also while the chrome has keyboard focus (the
         // webview only sees keys while it is focused). An open command bar closes too.
         if key == "escape" && self.fullscreen {
+            self.answer_confirm(false, window, cx);
             self.close_command_bar(window, cx);
             cx.emit(ExitFullscreen);
+            return true;
+        }
+        if self.confirm.is_some() {
+            self.on_confirm_key(key, window, cx);
             return true;
         }
         // Ctrl+Tab / Ctrl+PgDn: next tab; Ctrl+Shift+Tab / Ctrl+PgUp: previous (Ctrl on every
@@ -1103,19 +1199,6 @@ fn icon_path(icon: Icon) -> &'static str {
         Icon::Book => "icons/book.svg",
         Icon::Music => "icons/music.svg",
         Icon::Globe => "icons/globe.svg",
-    }
-}
-
-/// `url` without its user info (`https://bank@evil.example/` shows as
-/// `https://evil.example/`), so it cannot pose as another site; unparsable text unchanged.
-fn without_userinfo(url: &str) -> String {
-    match url::Url::parse(url) {
-        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-            parsed.into()
-        }
-        _ => url.to_owned(),
     }
 }
 
@@ -1656,7 +1739,7 @@ impl Chrome {
         let new_space = self
             .icon_button("new-space", "icons/plus.svg", "New space", cx)
             .on_click(cx.listener(|this, _, _, cx| {
-                let command = new_space_command(&this.state, &this.theme.color.space_palette);
+                let command = new_space_command(&this.state, &this.theme.color.space_palette, true);
                 this.send(command, cx)
             }));
         switcher = switcher.child(new_space);
@@ -2260,6 +2343,102 @@ impl Chrome {
         )
     }
 
+    /// The open question over the whole window; the page and the sidebar get no pointer input.
+    fn confirm_view(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let confirm = self.confirm.as_ref()?;
+        let t = &self.theme;
+        let look = self.look();
+        let button =
+            |key: &'static str, label: &'static str, handle: &FocusHandle, accept: bool| {
+                div()
+                    .id(key)
+                    .debug_selector(move || key.into())
+                    .track_focus(handle)
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .h(px(t.size.row_height))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(t.radius.small))
+                    .text_size(px(t.font.row))
+                    .text_color(if accept { look.ink } else { look.ink_2 })
+                    .when(accept, |d| d.bg(look.active))
+                    .hover(move |s| s.bg(look.hover).text_color(look.ink))
+                    .active(move |s| s.bg(look.active))
+                    .border(px(look.ring_width))
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |s| s.border_color(look.ring))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.answer_confirm(accept, window, cx)
+                    }))
+                    .child(label)
+            };
+        let panel = div()
+            .id("confirm")
+            .debug_selector(|| "confirm".into())
+            .role(Role::AlertDialog)
+            .aria_label(confirm.question.title.clone())
+            .w(px(t.size.command_bar_width * 0.75))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(px(t.radius.overlay))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(look.line)
+            .shadow(vec![BoxShadow {
+                color: t.color.shadow.into(),
+                offset: point(px(0.), px(12.)),
+                blur_radius: px(32.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(
+                div()
+                    .text_size(px(t.font.input))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.ink)
+                    .child(confirm.question.title.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(t.font.row))
+                    .text_color(look.ink_2)
+                    .child(confirm.question.message.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(button("confirm-cancel", "Cancel", &confirm.cancel, false))
+                    .child(button(
+                        "confirm-accept",
+                        confirm.question.accept,
+                        &confirm.accept,
+                        true,
+                    )),
+            );
+        Some(
+            div()
+                .id("confirm-scrim")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(t.color.shadow)
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(16.))
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+
     fn fullscreen_notice_view(&self) -> impl IntoElement {
         let t = &self.theme;
         let look = self.look();
@@ -2490,11 +2669,7 @@ impl Chrome {
                 Some(dialog.origin.clone()),
                 "Changes you made may not be saved.".to_owned(),
             ),
-            _ => (
-                format!("{} says", dialog.origin),
-                None,
-                dialog.message.clone(),
-            ),
+            _ => (says(&dialog.origin), None, dialog.message.clone()),
         };
         let (accept_label, cancel_label) = match dialog.kind {
             DialogKind::Alert => ("OK", None),
@@ -2792,7 +2967,13 @@ impl Render for Chrome {
             self.tab_drag = false;
         }
         let overlay = self.sidebar_overlay(window, cx);
-        if let Some(tab_id) = self.focus_dialog.take()
+        if let Some(confirm) = &mut self.confirm {
+            confirm.hold_focus(window, cx);
+        }
+        let confirm = self.confirm_view(cx);
+        // A page's dialog waits until the question is answered.
+        if self.confirm.is_none()
+            && let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
             && let Some(ui) = self.dialog_ui.get(&tab_id)
         {
@@ -2829,7 +3010,8 @@ impl Render for Chrome {
             .on_mouse_exit(cx.listener(|this, _, _, cx| this.on_pointer_exit(cx)))
             .when(!self.state.compact, |d| d.child(self.sidebar(cx)))
             .child(self.card(cx))
-            .children(overlay);
+            .children(overlay)
+            .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
             el.bg(Hsla::from(mix(from.into(), to.into(), delta)))
         })
@@ -2900,6 +3082,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_finished_filter_update_keeps_the_selected_row(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (chrome, cx) = cx.add_window_view(|window, cx| {
+            Chrome::new(State::default(), Theme::default(), window, cx)
+        });
+        cx.simulate_keystrokes("ctrl-l");
+        cx.simulate_input("update filter");
+        cx.simulate_keystrokes("down");
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_filter_lists("Last updated 2026-12-23", cx)
+        });
+        chrome.read_with(cx, |chrome, _| {
+            let bar = chrome.bar.as_ref().expect("bar open");
+            assert_eq!(bar.suggestions[1].detail, "Last updated 2026-12-23");
+            assert_eq!(bar.selected, 1);
+        });
+    }
+
+    #[gpui::test]
     fn favicons_are_decoded_once_and_dropped_with_their_tab(cx: &mut TestAppContext) {
         cx.update(crate::init);
         let mut state = one_tab("https://example.org/");
@@ -2953,6 +3154,7 @@ mod tests {
         chrome.update(cx, |chrome, cx| {
             chrome.set_opener(
                 &popup,
+                &opener,
                 "https://user:pw@login.opener.example:8443/a?b#c",
                 cx,
             )
@@ -2967,6 +3169,16 @@ mod tests {
         chrome.read_with(cx, |chrome, _| {
             let tab = find_tab(&chrome.state, &popup).unwrap();
             assert_eq!(favicon::tile_letter(&chrome.shown_url(tab)), "L");
+        });
+        // A popup this popup opens shows the same origin, not "about:blank".
+        let nested = state.open_page_tab(&popup, "about:blank", true).unwrap();
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_state(state.clone(), cx);
+            chrome.set_opener(&nested, &popup, "about:blank", cx);
+        });
+        chrome.read_with(cx, |chrome, _| {
+            let tab = find_tab(&chrome.state, &nested).unwrap();
+            assert_eq!(chrome.shown_url(tab), origin);
         });
         // ... and drops it once the popup commits another URL, for good.
         let tab = state.tab_mut(&popup).unwrap();
@@ -2988,6 +3200,7 @@ mod tests {
                 name: "Work".into(),
                 color: "#5b8def".into(),
                 icon: Icon::Work,
+                isolated: false,
             })
             .unwrap();
         let (chrome, cx) = cx.add_window_view({

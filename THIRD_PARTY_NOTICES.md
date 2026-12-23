@@ -59,8 +59,8 @@ Re-apply these changes when you update a skill.
 ## Plugins (not vendored)
 
 Installed by each person through Claude Code, not redistributed here: `superpowers`
-(obra/superpowers, MIT) and `frontend-design` (anthropics/claude-plugins-official, Apache-2.0),
-both enabled in `.claude/settings.json`; optional `codex` (openai/codex-plugin-cc, Apache-2.0),
+(obra/superpowers, MIT), `frontend-design` (anthropics/claude-plugins-official, Apache-2.0) and
+`mattpocock-skills` (mattpocock/skills, MIT), all enabled in `.claude/settings.json`; optional `codex` (openai/codex-plugin-cc, Apache-2.0),
 whose marketplace is pinned there but which each Codex user installs themselves.
 
 ## Reference material (read, not copied)

@@ -3,13 +3,13 @@
 
 Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build:
 
-    xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/browser/browser-app
+    xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/kivo/kivo
 
 For each tab count (default 1 and 20) the script starts the browser twice, each time with a
 fresh, temporary profile: "cold" compiles the shield's filter lists into the profile's
 `shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
 later start. `DATA_DIR` is dropped from the environment, so the lists are the ones the binary
-finds by itself (the package's `browser/filters/`); the table says whether any were loaded.
+finds by itself (the package's `kivo/filters/`); the table says whether any were loaded.
 Each start opens that many pages, each from its own local HTTP server on 127.0.0.N (a separate
 site per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
 load only when shown, so the script then shows every tab once (Ctrl+Tab, needs `xdotool`) and
@@ -21,11 +21,11 @@ returns to the first. It reports:
   PSS splits them; PSS is the honest total.
 
 With --discard-after N, every tab count gets a third, warm start with the browser's discard
-threshold set to N seconds (`BROWSER_DISCARD_AFTER_SECS`): after the tabs were shown it waits
+threshold set to N seconds (`KIVO_DISCARD_AFTER_SECS`): after the tabs were shown it waits
 until every hidden tab has been discarded (N seconds plus one check period) and then measures.
 
 Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
-Needs Pillow (`PIL.ImageGrab`) for the screen polling.
+Needs Pillow >= 12.1 (`PIL.ImageGrab`, `Image.get_flattened_data`) for the screen polling.
 """
 
 import argparse
@@ -87,6 +87,21 @@ def memory_kib(pids: list[int]) -> tuple[int, int]:
     return rss, pss
 
 
+def stop(browser: subprocess.Popen) -> None:
+    """Ends the browser and every process of its group, also when the main process is gone."""
+    if browser.poll() is None:
+        browser.terminate()
+        try:
+            browser.wait(10)
+        except subprocess.TimeoutExpired:
+            pass
+    try:
+        os.killpg(browser.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # nothing left
+    browser.wait()
+
+
 def page_painted() -> bool:
     image = ImageGrab.grab(xdisplay=None).convert("RGB").resize((160, 100))
     hits = sum(1 for pixel in image.get_flattened_data() if pixel == PAGE_RGB)
@@ -100,12 +115,12 @@ def measure(
     timeout: float,
     extra: list[str],
     shield: Path,
+    warm: bool,
     discard: int | None = None,
 ) -> dict:
-    """One start. `shield` holds a cached `shield.dat` (and its stamp) for a warm start, or is
-    empty for a cold one, which leaves the compiled lists there. `discard`: the discard
+    """One start. A cold one leaves its compiled lists (`shield.dat` and its stamp, if any lists
+    were found) in `shield`, a `warm` one starts with them. `discard`: the discard
     threshold in seconds; the memory is read once every hidden tab is discarded."""
-    warm = any(shield.iterdir())
     with tempfile.TemporaryDirectory(prefix="browser-measure-") as tmp:
         for n in range(1, tabs + 1):
             Path(tmp, f"tab-{n}.html").write_text(PAGE.format(n=n))
@@ -125,9 +140,9 @@ def measure(
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
         # Without --discard-after, the browser's default (600 s) never triggers in a run.
-        env.pop("BROWSER_DISCARD_AFTER_SECS", None)
+        env.pop("KIVO_DISCARD_AFTER_SECS", None)
         if discard is not None:
-            env["BROWSER_DISCARD_AFTER_SECS"] = str(discard)
+            env["KIVO_DISCARD_AFTER_SECS"] = str(discard)
         log = Path(tmp, "stderr.log")
         start = time.monotonic()
         with log.open("w") as stderr:  # the browser keeps its own copy of the descriptor
@@ -157,12 +172,7 @@ def measure(
             pids = descendants(browser.pid)
             rss, pss = memory_kib(pids)
         finally:
-            os.killpg(browser.pid, signal.SIGTERM)
-            try:
-                browser.wait(10)
-            except subprocess.TimeoutExpired:
-                os.killpg(browser.pid, signal.SIGKILL)
-                browser.wait()
+            stop(browser)
             for server in servers:
                 server.shutdown()
         lists = "no filter lists" not in log.read_text()
@@ -188,7 +198,7 @@ def main() -> None:
         at = args.index("--")
         args, extra = args[:at], args[at + 1 :]
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("binary", help="browser-app executable")
+    parser.add_argument("binary", help="kivo executable")
     parser.add_argument("--tabs", type=int, nargs="+", default=[1, 20])
     parser.add_argument("--settle", type=float, default=10.0, help="idle seconds before memory")
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a paint")
@@ -211,10 +221,17 @@ def main() -> None:
     )
     print("|---|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
-        with tempfile.TemporaryDirectory(prefix="browser-shield-") as shield:
-            for discard in runs:  # cold, warm, then warm with discarding
+        with tempfile.TemporaryDirectory(prefix="kivo-shield-") as shield:
+            for n, discard in enumerate(runs):  # cold, warm, then warm with discarding
                 r = measure(
-                    opts.binary, tabs, opts.settle, opts.timeout, extra, Path(shield), discard
+                    opts.binary,
+                    tabs,
+                    opts.settle,
+                    opts.timeout,
+                    extra,
+                    Path(shield),
+                    n > 0,
+                    discard,
                 )
                 paint = "none" if r["first_paint"] is None else f"{r['first_paint']:.2f} s"
                 lists = "loaded" if r["lists"] else "none (blocks nothing)"

@@ -1,4 +1,4 @@
-//! One web page in a plain GPUI window: `cargo run -p browser-webview --example single [URL]`.
+//! One web page in a plain GPUI window: `cargo run -p kivo-webview --example single [URL]`.
 //!
 //! Without a URL it serves `spikes/rust-ui/testpage/` on 127.0.0.1 and shows it (never an
 //! external site). F12 opens DevTools. Containers running as root: append `-- --no-sandbox`.
@@ -7,13 +7,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 
-use browser_webview::{Event, WebView};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, Focusable as _, IntoElement, KeyDownEvent,
     ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, div, prelude::*,
     px, rgb, size,
 };
 use gpui_platform::application;
+use kivo_webview::{Event, WebView};
 
 /// Serves the files of `spikes/rust-ui/testpage/` on an ephemeral port of 127.0.0.1.
 fn serve_test_page() -> String {
@@ -86,14 +86,14 @@ impl Render for Single {
 }
 
 fn main() {
-    if let Some(code) = browser_webview::run_subprocess() {
+    if let Some(code) = kivo_webview::run_subprocess() {
         std::process::exit(code);
     }
     let url = std::env::args()
         .skip(1)
         .find(|a| !a.starts_with("--"))
         .unwrap_or_else(serve_test_page);
-    if let Err(error) = browser_webview::initialize() {
+    if let Err(error) = kivo_webview::initialize() {
         eprintln!("{error}");
         std::process::exit(1);
     }
@@ -105,7 +105,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            let webview = cx.new(|cx| WebView::new(&url, window, cx));
+            let webview = cx.new(|cx| WebView::new(&url, None, window, cx));
             cx.subscribe(&webview, |_, event: &Event, _| {
                 eprintln!("event: {event:?}");
                 // One page only: popups are closed, never left running unseen.
@@ -121,5 +121,5 @@ fn main() {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
-    browser_webview::shutdown();
+    kivo_webview::shutdown();
 }
