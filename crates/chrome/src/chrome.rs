@@ -1195,10 +1195,15 @@ impl Chrome {
         }
     }
 
+    /// Whether the desktop shows through the sidebar: the compact overlay has a solid ground.
+    fn sidebar_on_glass(&self) -> bool {
+        self.state.glass && !self.state.compact
+    }
+
     /// The look of what sits on the window ground (the sidebar): lighter inks on glass.
     fn ground_look(&self) -> Look {
         let mut look = self.look();
-        if self.state.glass {
+        if self.sidebar_on_glass() {
             look.ink_2 = self.theme.color.glass_ink_2.into();
             look.ink_3 = self.theme.color.glass_ink_3.into();
         }
@@ -1216,7 +1221,7 @@ impl Chrome {
 
     /// A space's icon on the window ground; on glass the lighter focus colour stays visible.
     fn space_icon(&self, color: &str) -> Hsla {
-        if self.state.glass {
+        if self.sidebar_on_glass() {
             self.theme.focus(color)
         } else {
             self.theme.space(color)
@@ -2872,7 +2877,8 @@ impl Render for Chrome {
         }
         if self.glass_shown != Some(self.state.glass) {
             self.glass_shown = Some(self.state.glass);
-            // Blurred where the desktop supports it (Wayland protocols), else see-through.
+            // GPUI blurs only on its Wayland backend; on X11, the one we build, the desktop
+            // shows through sharp.
             window.set_background_appearance(if self.state.glass {
                 WindowBackgroundAppearance::Blurred
             } else {
@@ -2990,13 +2996,24 @@ mod tests {
             // Opaque surfaces keep their inks, and the compact overlay its solid ground.
             assert_eq!(chrome.look().ink_3, c.ink_3.into());
             assert_eq!(chrome.current_ground().a, 1.0);
+            assert_eq!(chrome.glass_shown, Some(true));
+            let color = active_space(&chrome.state).color.clone();
+            assert_eq!(chrome.space_icon(&color), chrome.theme.focus(&color));
 
             let mut state = chrome.state.clone();
+            state.compact = true;
+            chrome.set_state(state.clone(), cx);
+            assert_eq!(chrome.ground_look().ink_3, c.ink_3.into());
+
+            state.compact = false;
             state.glass = false;
             chrome.set_state(state, cx);
             assert_eq!(chrome.ground_opacity(), 1.0);
             assert_eq!(chrome.ground_look().ink_3, c.ink_3.into());
+            assert_eq!(chrome.space_icon(&color), chrome.theme.space(&color));
         });
+        cx.run_until_parked();
+        chrome.read_with(cx, |chrome, _| assert_eq!(chrome.glass_shown, Some(false)));
     }
 
     fn one_tab(url: &str) -> State {
