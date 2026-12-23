@@ -82,7 +82,7 @@ setInterval(() => history.replaceState(null, '', '/open/rewrites?' + ++n), 300)<
             return self.answer(200, page(name, f"""<script>
 onkeydown = () => fetch('/seen/keys-behind');
 setTimeout(() => location = '{Server.other}/taken/{name}', 1000);
-setTimeout(() => location = '/hang/{name}', 5000)</script>"""))
+setTimeout(() => location = '/hang/{name}', 6000)</script>"""))
         if self.path.startswith("/open/opens"):
             # Closes its popup while the user types there, with a sign-in of its own waiting.
             name = self.path.removeprefix("/open/")
@@ -92,8 +92,8 @@ onkeydown = () => fetch('/seen/keys-behind');
 onclick = () => {{
   let w = open('{Server.other}/popup/{name}');
   setTimeout(() => fetch('/own/{name}'), 1500);
-  setTimeout(() => {{ {leave} }}, 3000);
-  setTimeout(() => w.close(), 4000);
+  setTimeout(() => {{ {leave} }}, 4000);
+  setTimeout(() => w.close(), 5000);
   setInterval(() => w.closed && fetch('/seen/closed-{name}'), 200);
 }}</script>"""))
         if self.path == "/open/covers":
@@ -169,6 +169,9 @@ def sign_in(path: str, times: int, password: str) -> None:
 
 
 def type_for(seconds: float, *more: str) -> None:
+    """Types into a prompt that has just been asked for, and goes on whatever happens to it."""
+    # Until it is on screen the page rightly has the keys.
+    time.sleep(1.5)
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         xdotool("key", "q", *more)
