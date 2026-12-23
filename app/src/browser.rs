@@ -25,8 +25,9 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
     discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
-    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, show_committed_url,
+    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
+    visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -474,13 +475,8 @@ impl Browser {
             });
             return;
         }
-        // Reopening it (Ctrl+Shift+T) loads what its page committed, not a typed target that never
-        // did (a download).
-        if let Command::CloseTab { tab_id } = &command
-            && let Some(url) = reopen_url(&self.state, &self.committed, tab_id)
-            && let Some(tab) = self.state.tab_mut(tab_id)
-        {
-            tab.url = url;
+        if let Command::CloseTab { tab_id } = &command {
+            show_committed_url(&mut self.state, &self.committed, tab_id);
         }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
