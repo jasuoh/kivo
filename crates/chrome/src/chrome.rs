@@ -1946,7 +1946,7 @@ impl Chrome {
         const TITLE: &str = "Kivo needs an update";
         const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let dismiss = self
             .icon_button("build-outdated-dismiss", "icons/close.svg", "Dismiss", cx)
             .debug_selector(|| "build-outdated-dismiss".into())
@@ -3174,13 +3174,13 @@ impl Render for Chrome {
         }
         if self.glass_shown != Some(self.state.glass) {
             self.glass_shown = Some(self.state.glass);
-            // GPUI blurs only on its Wayland backend; on X11, the one we build, the desktop
-            // shows through sharp.
             window.set_background_appearance(if self.state.glass {
                 WindowBackgroundAppearance::Blurred
             } else {
                 WindowBackgroundAppearance::Opaque
             });
+            #[cfg(target_os = "linux")]
+            crate::blur::set(window, self.state.glass);
         }
         let overlay = self.sidebar_overlay(window, cx);
         if let Some(confirm) = &mut self.confirm {
