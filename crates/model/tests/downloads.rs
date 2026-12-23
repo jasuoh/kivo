@@ -90,18 +90,16 @@ fn only_finished_harmless_files_may_be_opened() {
 fn one_gesture_allows_one_download() {
     let t0 = Instant::now();
     let mut gate = GestureGate::default();
-    assert!(!gate.allow_download(t0), "no gesture yet");
+    assert!(!gate.allow(t0), "no gesture yet");
     gate.note_gesture(t0);
-    assert!(gate.allow_download(t0 + Duration::from_millis(10)));
+    assert!(gate.allow(t0 + Duration::from_millis(10)));
     assert!(
-        !gate.allow_download(t0 + Duration::from_millis(20)),
+        !gate.allow(t0 + Duration::from_millis(20)),
         "a second download needs a new gesture"
     );
     gate.note_gesture(t0 + Duration::from_secs(1));
     assert!(
-        !gate.allow_download(
-            t0 + Duration::from_secs(1) + GESTURE_WINDOW + Duration::from_millis(1)
-        ),
+        !gate.allow(t0 + Duration::from_secs(1) + GESTURE_WINDOW + Duration::from_millis(1)),
         "gesture expired"
     );
 }
@@ -112,14 +110,11 @@ fn a_popup_shares_the_gesture_that_opened_it() {
     let mut opener = GestureGate::default();
     opener.note_gesture(t0);
     let mut popup = opener.clone();
-    assert!(popup.allow_download(t0));
-    assert!(!opener.allow_download(t0), "one download for both");
+    assert!(popup.allow(t0));
+    assert!(!opener.allow(t0), "one download for both");
     popup.note_gesture(t0);
-    assert!(
-        !opener.allow_download(t0),
-        "a click in the popup is its own"
-    );
-    assert!(popup.allow_download(t0));
+    assert!(!opener.allow(t0), "a click in the popup is its own");
+    assert!(popup.allow(t0));
 }
 
 #[test]

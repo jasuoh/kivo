@@ -92,6 +92,22 @@ pub fn dialog_request(
     }
 }
 
+/// The confirm button of the system's file dialog, the only text of ours that dialog shows. It
+/// names the page the user is on: CEF does not say which frame asked, so not "Upload to", which
+/// would be wrong for a frame of another site. A long host keeps its end, which says whose it is.
+/// The dialog takes `_` as a shortcut mark and hides it: doubled, it shows one.
+pub fn upload_label(page_url: &str) -> String {
+    const MAX: usize = 60;
+    let origin = origin(page_url);
+    if !origin.starts_with("http") {
+        return "Upload".to_owned();
+    }
+    let chars = origin.chars().count();
+    let end: String = origin.chars().skip(chars.saturating_sub(MAX)).collect();
+    let cut = if chars > MAX { "\u{2026}" } else { "" };
+    format!("Upload on {cut}{}", end.replace('_', "__"))
+}
+
 /// Drops the entries of tabs that are no longer in `state` (closed, or moved out by a
 /// restore). For pending dialogs, dropping one cancels it.
 pub fn retain_open_tabs<T>(map: &mut HashMap<String, T>, state: &State) {
@@ -460,6 +476,26 @@ mod tests {
         }
         let ids = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
         (state, ids)
+    }
+
+    #[test]
+    fn the_upload_button_names_the_site() {
+        assert_eq!(
+            upload_label("https://user@files.example/a?b"),
+            "Upload on https://files.example"
+        );
+        assert_eq!(
+            upload_label("https://my_shop.example/"),
+            "Upload on https://my__shop.example"
+        );
+        assert_eq!(upload_label("about:blank"), "Upload");
+        assert_eq!(upload_label(""), "Upload");
+        let long = upload_label(&format!("https://bank.{}evil.example/", "a.".repeat(60)));
+        assert!(long.starts_with("Upload on \u{2026}") && long.ends_with(".evil.example"));
+        assert_eq!(
+            long.chars().count(),
+            "Upload on \u{2026}".chars().count() + 60
+        );
     }
 
     #[test]

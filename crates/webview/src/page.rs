@@ -63,6 +63,8 @@ pub enum Event {
     Dialog(JsDialog),
     /// CEF dropped the page's pending dialog (navigation, reload): hide it unanswered.
     DialogReset,
+    /// The user clicked a file field: open the system's file dialog.
+    FileChooser(FileChooser),
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
@@ -205,7 +207,8 @@ pub(crate) struct Shared {
     load: AtomicU64,
     /// The page load that last reported a Widevine request: one report per load.
     eme_reported: AtomicU64,
-    /// The last user gesture (click, key press, typed navigation): allows one download.
+    /// The last user gesture (click, key press, typed navigation): allows one download or file
+    /// chooser.
     gesture: Arc<Mutex<GestureGate>>,
 }
 
@@ -455,7 +458,8 @@ impl Page {
         }
     }
 
-    /// The user acted on this page (click, key press, typed navigation): one download may follow.
+    /// The user acted on this page (click, key press, typed navigation): one download or file
+    /// chooser may follow.
     fn note_gesture(&self) {
         lock(&self.0.gesture).note_gesture(std::time::Instant::now());
     }
@@ -723,7 +727,7 @@ wrap_client! {
             Some(DenyPermissions::new())
         }
         fn dialog_handler(&self) -> Option<DialogHandler> {
-            Some(NoFileDialogs::new())
+            Some(PageFileChooser::new(self.shared.clone()))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(PageDownloads::new(self.shared.gesture.clone()))
@@ -1524,14 +1528,73 @@ wrap_permission_handler! {
     }
 }
 
+struct ChooserReply(Mutex<Option<FileDialogCallback>>);
+
+impl Drop for ChooserReply {
+    fn drop(&mut self) {
+        if let Some(callback) = lock(&self.0).take() {
+            callback.cancel();
+        }
+    }
+}
+
+/// A file field the user clicked: open the system's file dialog and answer with
+/// [`FileChooser::choose`]; dropping every clone unanswered chooses nothing.
+#[derive(Clone)]
+pub struct FileChooser {
+    /// The main frame's current URL as CEF reports it, to show its origin.
+    pub page_url: String,
+    pub multiple: bool,
+    shared: Arc<Shared>,
+    /// The page load that asked: a later document gets nothing.
+    load: u64,
+    reply: Arc<ChooserReply>,
+}
+
+impl std::fmt::Debug for FileChooser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileChooser")
+            .field("page_url", &self.page_url)
+            .field("multiple", &self.multiple)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FileChooser {
+    /// Hands the files the user chose to the page that asked, or cancels if it is gone. CEF takes
+    /// text only: if a path is not UTF-8 the page gets nothing and this returns `false`.
+    pub fn choose(&self, paths: &[std::path::PathBuf]) -> bool {
+        let texts: Option<Vec<&str>> = paths.iter().map(|p| p.to_str()).collect();
+        let Some(callback) = lock(&self.reply.0).take() else {
+            return true;
+        };
+        let same_page = self.shared.load.load(Ordering::SeqCst) == self.load;
+        match &texts {
+            Some(texts) if same_page && !texts.is_empty() => {
+                let mut files = CefStringList::new();
+                for path in texts {
+                    files.append(path);
+                }
+                // Like typed text: a discard would lose the choice.
+                self.shared.typed.store(true, Ordering::SeqCst);
+                callback.cont(Some(&mut files));
+            }
+            _ => callback.cancel(),
+        }
+        texts.is_some()
+    }
+}
+
 wrap_dialog_handler! {
-    struct NoFileDialogs;
+    struct PageFileChooser {
+        shared: Arc<Shared>,
+    }
 
     impl DialogHandler {
         fn on_file_dialog(
             &self,
-            _browser: Option<&mut Browser>,
-            _mode: FileDialogMode,
+            browser: Option<&mut Browser>,
+            mode: FileDialogMode,
             _title: Option<&CefString>,
             _default_file_path: Option<&CefString>,
             _accept_filters: Option<&mut CefStringList>,
@@ -1539,10 +1602,20 @@ wrap_dialog_handler! {
             _accept_descriptions: Option<&mut CefStringList>,
             callback: Option<&mut FileDialogCallback>,
         ) -> i32 {
-            // No chrome-owned file chooser yet (M1): cancel, never CEF's native dialog.
-            if let Some(callback) = callback {
+            // Always answered here, never with CEF's native dialog.
+            let Some(callback) = callback else { return 1 };
+            if !policy::file_dialog_allowed(mode) || !lock(&self.shared.gesture).allow(std::time::Instant::now()) {
+                eprintln!("webview: file dialog refused ({mode:?})");
                 callback.cancel();
+                return 1;
             }
+            self.shared.send(Event::FileChooser(FileChooser {
+                page_url: main_frame_url(browser),
+                multiple: mode == FileDialogMode::OPEN_MULTIPLE,
+                shared: self.shared.clone(),
+                load: self.shared.load.load(Ordering::SeqCst),
+                reply: Arc::new(ChooserReply(Mutex::new(Some(callback.clone())))),
+            }));
             1
         }
     }
