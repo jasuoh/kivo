@@ -474,6 +474,14 @@ impl Browser {
             });
             return;
         }
+        // Reopening it (Ctrl+Shift+T) loads what its page committed, not a typed target that never
+        // did (a download).
+        if let Command::CloseTab { tab_id } = &command
+            && let Some(url) = reopen_url(&self.state, &self.committed, tab_id)
+            && let Some(tab) = self.state.tab_mut(tab_id)
+        {
+            tab.url = url;
+        }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
         let mut active_closed = false;
@@ -714,7 +722,7 @@ impl Browser {
                             self.focus_tab(&new_id, window, cx);
                         }
                         None => {
-                            let _ = self.state.apply(Command::CloseTab { tab_id: new_id });
+                            let _ = self.state.close_tab(&new_id);
                         }
                     },
                     None => popup.close(),

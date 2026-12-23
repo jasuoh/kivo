@@ -1096,6 +1096,11 @@ impl Chrome {
             self.send(Command::OpenDevTools, cx);
             return true;
         }
+        if ctrl_shift && key == "t" {
+            self.close_command_bar(window, cx);
+            self.send(Command::ReopenTab, cx);
+            return true;
+        }
         match (cmd, key) {
             (true, "l") => self.open_command_bar(BarMode::Navigate, window, cx),
             (true, "t") => self.open_command_bar(BarMode::NewTab, window, cx),

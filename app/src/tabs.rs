@@ -307,9 +307,7 @@ pub fn close_page_opened_tab(
     let space = space_of(state, tab_id);
     let was_active =
         space.is_some_and(|si| state.spaces[si].active_tab_id.as_deref() == Some(tab_id));
-    let effect = state.apply(Command::CloseTab {
-        tab_id: tab_id.to_owned(),
-    })?;
+    let effect = state.close_tab(tab_id)?;
     if let (true, Some(si), Some(opener)) = (was_active, space, opener)
         && space_of(state, opener) == Some(si)
     {
@@ -993,6 +991,7 @@ mod tests {
         let p = state.open_page_tab(&a, "https://p.example/", true).unwrap();
         let effect = close_page_opened_tab(&mut state, &p, Some(&a)).unwrap();
         assert_eq!(effect, Effect::Closed { tab_ids: vec![p] });
+        assert!(state.closed.is_empty(), "only the user's own closes");
         assert_eq!(
             visible_tabs(&state),
             std::slice::from_ref(&a),

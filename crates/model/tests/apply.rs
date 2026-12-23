@@ -1,4 +1,4 @@
-use kivo_model::{Command, Effect, Icon, ModelError, SearchEngine, Split, State};
+use kivo_model::{Command, Effect, HistoryRange, Icon, ModelError, SearchEngine, Split, State};
 
 fn new_tab(state: &mut State, input: &str) -> String {
     match state
@@ -968,4 +968,165 @@ fn updating_the_filter_lists_changes_no_state() {
         Ok(Effect::UpdateFilterLists)
     );
     assert_eq!(state, before);
+}
+
+fn close(state: &mut State, tab: &str) {
+    let tab_id = tab.into();
+    state.apply(Command::CloseTab { tab_id }).unwrap();
+}
+
+#[test]
+fn reopen_brings_back_the_last_closed_tab_at_its_place() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    let c = new_tab(&mut state, "c.org");
+    state.tab_mut(&b).unwrap().title = "B".into();
+    close(&mut state, &b);
+    let effect = state.apply(Command::ReopenTab).unwrap();
+    let s = active(&state);
+    let new = &s.tabs[1];
+    assert_eq!(ids(&s.tabs), [a.as_str(), new.id.as_str(), c.as_str()]);
+    assert_eq!(
+        (new.url.as_str(), new.title.as_str()),
+        ("https://b.org/", "B")
+    );
+    assert_ne!(new.id, b);
+    assert_eq!(s.active_tab_id.as_ref(), Some(&new.id));
+    assert_eq!(
+        effect,
+        Effect::Load {
+            tab_id: new.id.clone(),
+            url: "https://b.org/".into()
+        }
+    );
+    // Only once.
+    assert_eq!(
+        state.apply(Command::ReopenTab),
+        Err(ModelError::NothingToReopen)
+    );
+}
+
+#[test]
+fn reopen_restores_a_pinned_tab_and_clamps_the_place() {
+    let mut state = State::default();
+    let sid = state.active_space_id.clone();
+    let p = new_tab(&mut state, "p.org");
+    move_tab(&mut state, &p, &sid, 0, true);
+    let a = new_tab(&mut state, "a.org");
+    let b = new_tab(&mut state, "b.org");
+    close(&mut state, &p);
+    close(&mut state, &b);
+    close(&mut state, &a);
+    // The newest first; b was second, the list is shorter or as long now.
+    state.apply(Command::ReopenTab).unwrap();
+    assert_eq!(active(&state).tabs[0].url, "https://a.org/");
+    let a = active(&state).tabs[0].id.clone();
+    close(&mut state, &a);
+    state.closed.pop();
+    state.apply(Command::ReopenTab).unwrap();
+    assert_eq!(active(&state).tabs[0].url, "https://b.org/");
+    state.apply(Command::ReopenTab).unwrap();
+    assert_eq!(active(&state).pinned[0].url, "https://p.org/");
+}
+
+#[test]
+fn reopen_uses_only_the_active_space() {
+    let mut state = State::default();
+    let first = state.active_space_id.clone();
+    let a = new_tab(&mut state, "a.org");
+    close(&mut state, &a);
+    new_space(&mut state, "Work");
+    assert_eq!(
+        state.apply(Command::ReopenTab),
+        Err(ModelError::NothingToReopen)
+    );
+    assert_eq!(
+        ModelError::NothingToReopen.to_string(),
+        "No closed tab to reopen."
+    );
+    let space_id = first;
+    state.apply(Command::ActivateSpace { space_id }).unwrap();
+    assert!(state.apply(Command::ReopenTab).is_ok());
+}
+
+#[test]
+fn the_list_keeps_25_tabs_and_only_http_urls() {
+    let mut state = State::default();
+    for i in 0..26 {
+        let t = new_tab(&mut state, &format!("https://t{i}.org/"));
+        close(&mut state, &t);
+    }
+    let t = new_tab(&mut state, "about:blank");
+    close(&mut state, &t);
+    assert_eq!(state.closed.len(), 25);
+    assert_eq!(state.closed[0].url, "https://t1.org/");
+    assert_eq!(state.closed[24].url, "https://t25.org/");
+}
+
+/// A page can open and close tabs: it must not push out what the user closed, and a download's
+/// tab must not start the download again.
+#[test]
+fn a_tab_closed_without_the_user_is_not_kept() {
+    let mut state = State::default();
+    let a = new_tab(&mut state, "a.org");
+    let effect = state.close_tab(&a);
+    assert_eq!(effect, Ok(Effect::Closed { tab_ids: vec![a] }));
+    assert!(state.closed.is_empty());
+}
+
+#[test]
+fn clearing_history_or_site_data_or_deleting_the_space_forgets_its_closed_tabs() {
+    // One closed tab in each of: a shared space, another shared one, one with its own logins.
+    let setup = || {
+        let mut state = State::default();
+        new_space(&mut state, "Shared");
+        let name = "Own".into();
+        let (color, icon) = ("#112233".into(), Icon::Work);
+        state
+            .apply(Command::NewSpace {
+                name,
+                color,
+                icon,
+                isolated: true,
+            })
+            .unwrap();
+        let spaces: Vec<String> = state.spaces.iter().map(|s| s.id.clone()).collect();
+        for space_id in spaces.iter().rev().cloned() {
+            state.apply(Command::ActivateSpace { space_id }).unwrap();
+            let t = new_tab(&mut state, "a.org");
+            close(&mut state, &t);
+        }
+        (state, spaces)
+    };
+    // Each time the first space is the active one.
+    let left = |command: &dyn Fn(&[String]) -> Command| {
+        let (mut state, spaces) = setup();
+        state.apply(command(&spaces)).unwrap();
+        spaces
+            .iter()
+            .map(|id| state.closed.iter().any(|c| c.space_id == *id))
+            .collect::<Vec<_>>()
+    };
+    for range in [
+        HistoryRange::LastHour,
+        HistoryRange::LastDay,
+        HistoryRange::All,
+    ] {
+        let clear = left(&|_| Command::ClearHistory { range });
+        assert_eq!(clear, [false, true, true], "{range:?}");
+    }
+    let space = |i: usize| move |s: &[String]| s[i].clone();
+    let site_data = |i| {
+        left(&move |s| Command::ClearSiteData {
+            space_id: space(i)(s),
+        })
+    };
+    assert_eq!(site_data(0), [false, false, true], "shared logins");
+    assert_eq!(site_data(2), [true, true, false], "its own logins");
+    let deleted = left(&|s| Command::DeleteSpace {
+        space_id: space(1)(s),
+    });
+    assert_eq!(deleted, [true, false, true]);
+    assert_eq!(left(&|_| Command::ClearBrowsingData), [false; 3]);
 }
