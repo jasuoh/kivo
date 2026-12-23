@@ -171,7 +171,7 @@ pub fn download_dir(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     if ok { path } else { fallback }
 }
 
-/// Allows one download per user gesture, within [`GESTURE_WINDOW`] of it. A clone, for the popup
+/// Allows one download or file chooser per user gesture, within [`GESTURE_WINDOW`] of it. A clone, for the popup
 /// the gesture opened, shares the gesture: one of the two pages can use it, later ones are its own.
 #[derive(Clone, Debug, Default)]
 pub struct GestureGate {
@@ -183,8 +183,8 @@ impl GestureGate {
         self.gesture = Some((now, Arc::default()));
     }
 
-    /// Whether a download may start now; uses up the gesture either way.
-    pub fn allow_download(&mut self, now: Instant) -> bool {
+    /// Whether a download may start or a file chooser may open now; uses up the gesture either way.
+    pub fn allow(&mut self, now: Instant) -> bool {
         self.gesture.take().is_some_and(|(at, used)| {
             now.saturating_duration_since(at) <= GESTURE_WINDOW
                 && !used.swap(true, Ordering::SeqCst)

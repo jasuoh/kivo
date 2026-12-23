@@ -17,8 +17,12 @@ use kivo_model::downloads::{
 /// What the download handler reports to the app.
 #[derive(Clone, Debug)]
 pub enum DownloadEvent {
-    /// A download was accepted and is saved to `download.path`.
-    Started(Download),
+    /// A download was accepted and is saved to `download.path`. `browser` is the CEF browser it
+    /// belongs to ([`crate::Page::id`]) and ends with.
+    Started {
+        download: Download,
+        browser: Option<i32>,
+    },
     Updated {
         id: u32,
         state: DownloadState,
@@ -257,7 +261,7 @@ wrap_download_handler! {
             if ENABLED.get().is_none() {
                 return 0;
             }
-            if lock(&self.gesture).allow_download(Instant::now()) {
+            if lock(&self.gesture).allow(Instant::now()) {
                 return 1;
             }
             let origin = page_origin(browser);
@@ -292,8 +296,9 @@ wrap_download_handler! {
                 targets.insert(item.id(), path.clone());
                 path
             };
-            if let Some(browser) = browser.as_ref() {
-                lock(&OWNERS).insert(item.id(), browser.identifier());
+            let owner = browser.as_ref().map(|b| b.identifier());
+            if let Some(owner) = owner {
+                lock(&OWNERS).insert(item.id(), owner);
             }
             // The file's own origin; the page's for opaque ones (`data:`).
             let url = CefString::from(&item.url()).to_string();
@@ -302,12 +307,15 @@ wrap_download_handler! {
                 origin = page_origin(browser);
             }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            send(DownloadEvent::Started(Download::new(
-                item.id(),
-                &name.unwrap_or_default(),
-                &origin,
-                path.clone(),
-            )));
+            send(DownloadEvent::Started {
+                download: Download::new(
+                    item.id(),
+                    &name.unwrap_or_default(),
+                    &origin,
+                    path.clone(),
+                ),
+                browser: owner,
+            });
             let part = part_path(&path);
             callback.cont(Some(&CefString::from(part.to_string_lossy().as_ref())), 0);
             1

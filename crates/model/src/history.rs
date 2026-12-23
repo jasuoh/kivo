@@ -3,7 +3,8 @@
 //!
 //! A visit is appended as one line when it is recorded; a title that arrives later appends the
 //! same visit again with the title (same space, URL and time: the later line wins on load).
-//! Clearing and pruning rewrite the file atomically. A line that does not parse (a crash during
+//! Clearing and pruning rewrite the file atomically, and so does the append that leaves too many
+//! such replaced lines behind. A line that does not parse (a crash during
 //! an append) is skipped on load and the file is rewritten without it.
 
 use std::collections::HashMap;
@@ -27,6 +28,10 @@ pub const MAX_HISTORY_AGE_SECS: u64 = 90 * 86_400;
 /// so a full history is not rewritten on every visit.
 const PRUNE_SLACK: usize = 1_000;
 
+/// How many lines a later one replaced may pile up in the file before it is rewritten: a page
+/// that changes its title all the time appends one each time.
+const MAX_REPLACED_LINES: usize = 1_000;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Visit {
     space: String,
@@ -49,12 +54,26 @@ pub struct HistoryMatch {
 pub struct History {
     visits: Vec<Visit>,
     path: Option<PathBuf>,
+    /// Lines in the file that a later line replaced.
+    replaced: usize,
+    /// The file still holds visits that were deleted here (a rewrite failed), or visits that
+    /// could not be read ([`History::unreadable`]).
+    stale: bool,
     /// The visit each tab's last commit recorded (space, URL, time): only that visit takes the
     /// tab's title, so a title from a page that is being left never lands on another URL.
     recorded: HashMap<String, (String, String, u64)>,
 }
 
 impl History {
+    /// Memory only, next to a file that could not be read: deleting visits reports an error,
+    /// because the file keeps them.
+    pub fn unreadable() -> History {
+        History {
+            stale: true,
+            ..History::default()
+        }
+    }
+
     /// Reads the history at `path`; a missing file is an empty history. Lines that do not parse
     /// or whose URL is not `http(s)` are skipped, visits older than [`MAX_HISTORY_AGE_SECS`] and
     /// beyond [`MAX_HISTORY_VISITS`] are dropped, and the file is rewritten if anything was.
@@ -90,6 +109,8 @@ impl History {
         let mut history = History {
             visits,
             path: Some(path.to_owned()),
+            replaced: 0,
+            stale: false,
             recorded: HashMap::new(),
         };
         history.prune(now, MAX_HISTORY_VISITS);
@@ -184,6 +205,10 @@ impl History {
         }
         visit.title = tab.title.clone();
         let visit = visit.clone();
+        if self.path.is_some() && self.replaced >= MAX_REPLACED_LINES {
+            return self.rewrite();
+        }
+        self.replaced += 1;
         self.append(&visit)
     }
 
@@ -192,7 +217,7 @@ impl History {
         let before = self.visits.len();
         self.visits
             .retain(|v| v.space != space_id || since.is_some_and(|since| v.at < since));
-        if self.visits.len() == before {
+        if self.visits.len() == before && !self.stale {
             return Ok(());
         }
         self.rewrite()
@@ -281,16 +306,23 @@ impl History {
         options.open(path)?.write_all(&line)
     }
 
-    fn rewrite(&self) -> io::Result<()> {
+    fn rewrite(&mut self) -> io::Result<()> {
         let Some(path) = &self.path else {
-            return Ok(());
+            return match self.stale {
+                true => Err(io::Error::other("the history file could not be read")),
+                false => Ok(()),
+            };
         };
+        self.stale = true;
         let mut text = Vec::new();
         for visit in &self.visits {
             text.extend(serde_json::to_vec(visit)?);
             text.push(b'\n');
         }
-        write_atomic(path, &text)
+        write_atomic(path, &text)?;
+        self.replaced = 0;
+        self.stale = false;
+        Ok(())
     }
 }
 

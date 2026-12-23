@@ -39,6 +39,7 @@ Passed to CEF's command line, without the leading `--`.
 | `--no-first-run` | | Skips first-run tasks (welcome page, search engine choice, imports). | `chrome/common/chrome_switches.h` |
 | `--no-pings` | | No hyperlink auditing (`<a ping>`) requests. | `chrome/common/chrome_switches.h` |
 | `--webrtc-ip-handling-policy` | `default_public_interface_only` | WebRTC uses only the default route's public interface: local IP addresses stay hidden, calls keep working. Chrome maps it to the pref of the same name (`chrome_command_line_pref_store.cc`). | `chrome/common/chrome_switches.h`, values in `third_party/blink/common/peerconnection/webrtc_ip_handling_policy.cc` |
+| `--disable-blink-features` | `FileSystemAccessLocal` | No `showOpenFilePicker`, `showSaveFilePicker` or `showDirectoryPicker`: they hand a page lasting access to files and folders, also to write. Sites use the plain file field instead. | `content/public/common/content_switches.h`, feature in `third_party/blink/renderer/platform/runtime_enabled_features.json5` |
 | `--disable-features` | the features below, comma-separated | Turns off the features below. | `base/base_switches.h` |
 
 `--force-webrtc-ip-handling-policy` (content) is not used: only content_shell and headless read it.
@@ -289,6 +290,8 @@ needed.
   Run it under `xvfb-run`: it starts `kivo` with a fresh profile and a local page, types into a text
   field, idles (120 s by default) and fails on any connection to a non-local host in the
   network log. This crate only proves that each entry is present and documented.
+- Requests of service workers have no page, so the shield checks them through the storage they
+  belong to (`crates/webview/src/storage.rs`) and does not count them on any tab.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
   page asks for spellchecking. Idle alone is not enough; the check script types.
 
@@ -306,6 +309,11 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
 | CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
+| `chrome_debug.log` | Chromium's own warnings and errors of this run, for bug reports | by CEF, started anew at each start | — |
+
+Kivo also prints warnings to its terminal, some with addresses (a blocked popup, a certificate
+error). Started from a desktop menu, the system may keep that output in its own log (the systemd
+journal), where neither "Clear history" nor "Clear data" reaches it.
 
 History is recorded per space for committed main-frame `http(s)` navigations only (never
 `about:`, `data:`, error pages or other schemes). A space's history can be turned off in the

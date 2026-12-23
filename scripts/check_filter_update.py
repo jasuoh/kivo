@@ -6,7 +6,8 @@ Run under Xvfb with a built *debug* binary (only those take a local server for t
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py \\
         target/debug/kivo -- --no-sandbox
 
-The page it opens keeps asking for `/ad-probe.js`, which only the served lists block. The script
+The page it opens and its service worker keep asking for `/ad-probe.js`, which only the served
+lists block. The script
 starts the browser with a fresh profile, runs the command from the command bar (needs `xdotool`)
 and checks: no list is requested before the command; a missing, redirected, cut-off, oversized or
 wrong file changes nothing; an update blocks the probe without a restart; it sends and stores no
@@ -33,7 +34,10 @@ from pathlib import Path
 from check_network import CheckError, remote_hosts, stop
 
 PAGE = b"""<!doctype html><title>probe page</title>
-<script>setInterval(() => fetch('/ad-probe.js').catch(() => {}), 200)</script>"""
+<script>setInterval(() => fetch('/ad-probe.js').catch(() => {}), 200);
+navigator.serviceWorker.register('/worker.js');
+navigator.serviceWorker.ready.then(r => setInterval(() => r.active.postMessage(0), 200));</script>"""
+WORKER = b"onmessage = () => fetch('/ad-probe.js?worker').catch(() => {})"
 LISTS = ["/easylist.txt", "/easyprivacy.txt", "/filters/filters.txt", "/filters/privacy.txt",
          "/filters/badware.txt"]
 GOOD = b"! Title: test list\n/ad-probe.js\n"
@@ -45,6 +49,7 @@ class Server(http.server.BaseHTTPRequestHandler):
     # How the last list is answered; the four before it are good.
     mode = "good"
     probes = 0
+    worker_probes = 0
     listed: list[str] = []
     cookies: list[str] = []
     page_cookies: list[str] = []
@@ -55,6 +60,11 @@ class Server(http.server.BaseHTTPRequestHandler):
             Server.probes += 1
             Server.page_cookies.append(cookie)
             self.answer(b"")
+        elif self.path == "/ad-probe.js?worker":
+            Server.worker_probes += 1
+            self.answer(b"")
+        elif self.path == "/worker.js":
+            self.answer(WORKER, "text/javascript")
         elif self.path in [*LISTS, "/elsewhere.txt"]:
             Server.listed.append(self.path)
             Server.cookies.append(cookie)
@@ -165,6 +175,7 @@ def pass_onboarding(session: Path) -> None:
 
 def first_run(args, browser: Browser, updated: Path) -> None:
     wait("the page never opened", lambda: Server.probes > 3, 60)
+    wait("the service worker never started", lambda: Server.worker_probes > 3, 60)
     pass_onboarding(updated.with_name("session.json"))
     check("no list is requested without the command", not Server.listed)
 
@@ -183,6 +194,9 @@ def first_run(args, browser: Browser, updated: Path) -> None:
     if shots:
         shoot(shots / "updated.png")
     check("an update blocks without a restart", not probed())
+    before = Server.worker_probes
+    time.sleep(1.5)
+    check("and blocks the requests of a service worker", Server.worker_probes == before)
     names = sorted(p.name for p in updated.iterdir())
     check(f"installed: {' '.join(names)}",
           names == ["COPYING", "CREDITS", "DATE", "easylist.txt", "easyprivacy.txt",
@@ -212,13 +226,13 @@ def first_run(args, browser: Browser, updated: Path) -> None:
 
 def second_run(browser: Browser, idle: float) -> None:
     Server.listed.clear()
-    before = Server.probes
+    before = Server.probes + Server.worker_probes
     time.sleep(idle)
     if browser.process.poll() is not None:
         raise CheckError("the browser exited after the restart")
     log = browser.log.read_text(errors="replace")
     check("after a restart the updated lists are used", "updated-filters" in log)
-    check("and block from the first request", Server.probes == before)
+    check("and block from the first request", Server.probes + Server.worker_probes == before)
     check(f"and {idle:.0f} s idle request no list", not Server.listed)
 
 

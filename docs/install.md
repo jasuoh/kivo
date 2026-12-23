@@ -17,6 +17,9 @@ sudo chmod 4755 /opt/kivo/chrome-sandbox              # see "The sandbox"
 
 Start it as your normal user, never with `sudo`.
 
+Uploading files needs `xdg-desktop-portal` with the backend of your desktop. GNOME, KDE Plasma and
+most other desktops install it by default.
+
 ## The sandbox
 
 Chromium keeps web pages in a sandbox. For it, Linux must either allow unprivileged user
@@ -43,6 +46,10 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - No video calls: camera, microphone, location and notifications are refused for every site.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
+- Sign-in boxes of the server (HTTP authentication), the context menu (right click), uploading a
+  whole folder and dropping files into a page do not work yet.
+- The file dialog for uploads shows all files, also when a site takes only some types. Files
+  whose names are not valid UTF-8 cannot be uploaded.
 - The interface is in English.
 - Closing a tab cancels the downloads it started.
 - Behind the sidebar the desktop shows through; only KDE Plasma blurs it. "Turn off window

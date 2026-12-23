@@ -4,7 +4,7 @@
 
 use std::sync::RwLock;
 
-use cef::ResourceType;
+use cef::*;
 use kivo_shield::{Decision, Shield};
 
 static SHIELD: RwLock<Option<Shield>> = RwLock::new(None);
@@ -34,6 +34,47 @@ pub(crate) fn check(url: &str, source_url: &str, kind: ResourceType) -> Decision
         source_url
     };
     shield.check(url, source, request_type(kind))
+}
+
+/// The handler for a request no page makes itself: a service worker's. Pages' own requests are
+/// checked in `page.rs`; the app's own downloads (`fetch.rs`) have no initiator and are left alone.
+pub(crate) fn worker_requests(
+    browser: Option<&mut Browser>,
+    initiator: Option<&CefString>,
+) -> Option<ResourceRequestHandler> {
+    let initiator = initiator.map(|i| i.to_string()).unwrap_or_default();
+    (browser.is_none() && !initiator.is_empty()).then(|| WorkerResources::new(initiator))
+}
+
+wrap_resource_request_handler! {
+    struct WorkerResources {
+        // Origin of the worker.
+        initiator: String,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            // On CEF's IO thread, like `PageResources`. No page to count the blocked request on.
+            let Some(request) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            let url = CefString::from(&request.url()).to_string();
+            match check(&url, &self.initiator, request.resource_type()) {
+                Decision::Allow => ReturnValue::CONTINUE,
+                Decision::Redirect(clean) => {
+                    request.set_url(Some(&CefString::from(clean.as_str())));
+                    ReturnValue::CONTINUE
+                }
+                Decision::Block => ReturnValue::CANCEL,
+            }
+        }
+    }
 }
 
 /// JavaScript that adds the shield's cosmetic CSS for `url` as a `<style>` element, or `None`

@@ -9,12 +9,14 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 
 use cef::{
-    CefString, ImplCookieManager, ImplRequestContext, ImplRequestContextHandler, RequestContext,
-    RequestContextHandler, RequestContextSettings, WrapRequestContextHandler, rc::Rc as _,
+    Browser, CefString, Frame, ImplCookieManager, ImplRequestContext, ImplRequestContextHandler,
+    Request, RequestContext, RequestContextHandler, RequestContextSettings, ResourceRequestHandler,
+    WrapRequestContextHandler, rc::Rc as _, request_context_cef_create_context_shared,
     request_context_create_context, request_context_get_global_context,
     wrap_request_context_handler,
 };
 
+use crate::shield::worker_requests;
 use crate::{profile, runtime};
 
 /// Chromium keeps the global context's data in `Default`; `profile` is the path we configure.
@@ -36,6 +38,8 @@ enum Context {
 struct Storages {
     root: PathBuf,
     contexts: HashMap<String, Context>,
+    /// Keeps [`SharedContextHandler`] alive ([`watch_shared_workers`]).
+    shared_workers: Option<RequestContext>,
 }
 
 static STORAGES: Mutex<Option<Storages>> = Mutex::new(None);
@@ -56,7 +60,24 @@ pub(crate) fn open(root: &Path) {
     *storages() = Some(Storages {
         root: root.to_owned(),
         contexts: HashMap::new(),
+        shared_workers: None,
     });
+}
+
+/// Puts the shield on the service workers of the global context, once it exists. CEF takes no
+/// handler for that context itself, but asks the handler of any context with the same storage
+/// about a request without a page: this one, which no page uses.
+pub(crate) fn watch_shared_workers() {
+    let shared = request_context_get_global_context().and_then(|mut global| {
+        let mut handler = SharedContextHandler::new();
+        request_context_cef_create_context_shared(Some(&mut global), Some(&mut handler))
+    });
+    if shared.is_none() {
+        eprintln!("webview: requests of service workers are not checked by the shield");
+    }
+    if let Some(all) = storages().as_mut() {
+        all.shared_workers = shared;
+    }
 }
 
 /// Before `cef::shutdown`: lets go of every context. Returns the profile for [`remove_marked`].
@@ -151,6 +172,38 @@ wrap_request_context_handler! {
                 eprintln!("webview: a space's storage is not usable: its pages stay closed");
             }
             ready(&self.id, context);
+        }
+
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: i32,
+            _is_download: i32,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            worker_requests(browser, request_initiator)
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct SharedContextHandler;
+
+    impl RequestContextHandler {
+        fn resource_request_handler(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: i32,
+            _is_download: i32,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            worker_requests(browser, request_initiator)
         }
     }
 }

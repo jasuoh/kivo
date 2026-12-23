@@ -51,6 +51,12 @@ pub fn navigation_allowed(main_frame: Option<bool>, url: &str) -> bool {
     }
 }
 
+/// Whether a page may open this kind of file dialog: files only, no folders and no writing to a
+/// file the page asks for.
+pub fn file_dialog_allowed(mode: cef::FileDialogMode) -> bool {
+    mode == cef::FileDialogMode::OPEN || mode == cef::FileDialogMode::OPEN_MULTIPLE
+}
+
 /// Whether a page may open a popup to `url`: only after a user gesture, and only to a URL that
 /// follows the page-URL rule.
 pub fn popup_allowed(user_gesture: bool, url: &str) -> bool {
@@ -188,6 +194,15 @@ mod tests {
         assert!(!navigation_allowed(None, "data:text/html,hi"));
         assert!(!navigation_allowed(None, "about:srcdoc"));
         assert!(navigation_allowed(None, "https://example.com/"));
+    }
+
+    #[test]
+    fn pages_may_only_ask_for_files() {
+        use cef::FileDialogMode as Mode;
+        assert!(file_dialog_allowed(Mode::OPEN));
+        assert!(file_dialog_allowed(Mode::OPEN_MULTIPLE));
+        assert!(!file_dialog_allowed(Mode::OPEN_FOLDER));
+        assert!(!file_dialog_allowed(Mode::SAVE));
     }
 
     #[test]
