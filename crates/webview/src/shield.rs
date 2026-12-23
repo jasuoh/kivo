@@ -4,8 +4,8 @@
 
 use std::sync::RwLock;
 
-use browser_shield::{Decision, Shield};
 use cef::ResourceType;
+use kivo_shield::{Decision, Shield};
 
 static SHIELD: RwLock<Option<Shield>> = RwLock::new(None);
 
@@ -83,11 +83,14 @@ pub(crate) fn collapsible(kind: ResourceType) -> bool {
 /// It hides the matching elements now and every later one whose load fails with that URL
 /// (the blocked request may fail before or after the script runs). Run in the frame that
 /// holds the element: the requesting frame, or the parent of a blocked `<iframe>`.
+/// Each call adds its own listener, with the URL in its closure: the URL may come from another
+/// origin (a blocked frame that navigated itself), so it must never sit where the page can read
+/// it, such as a set shared through the document.
 /// App-to-page only, in the page's main world like [`cosmetic_script`]; the page learns
 /// nothing it could not see from the failed load.
 pub(crate) fn collapse_script(url: &str) -> String {
     format!(
-        "(()=>{{const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
+        "(()=>{{'use strict';const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
          const f=e=>{{if(!(e instanceof Element)||!e.matches(q))return;\
          for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&v.split('#')[0]===u)\
          return e.style.setProperty('display','none','important');}};\
@@ -235,6 +238,13 @@ mod tests {
         assert!(script.contains("'display','none','important'"), "{script}");
         assert!(script.contains("addEventListener('error'"), "{script}");
         // A URL cannot break out of the string literal.
+        // The URL can be another origin's secret (a blocked frame that navigated itself): it
+        // stays in the closure, where the page cannot read it. Nothing is kept on the document,
+        // and strict mode hides the script's functions from `Function.caller`.
+        assert!(script.starts_with("(()=>{'use strict';"), "{script}");
+        for shared in ["Symbol", "defineProperty", "new Set", "window", "document["] {
+            assert!(!script.contains(shared), "{shared}: {script}");
+        }
         let evil = collapse_script("https://x.test/\";alert(1)//</script>");
         assert!(
             evil.contains(r#""https://x.test/\";alert(1)//\u003c/script>""#),

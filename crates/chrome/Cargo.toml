@@ -1,5 +1,5 @@
 [package]
-name = "browser-chrome"
+name = "kivo-chrome"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 # Favicons arrive as `data:` URLs; same version the app and gpui use (already in the tree).
 base64 = "0.22.1"
-browser-model = { version = "0.1.0", path = "../model" }
+kivo-model = { version = "0.1.0", path = "../model" }
 # GPUI is pre-1.0 and breaks between releases: pin exactly (decision 0002).
 gpui = "=0.3.0"
 # Favicons are decoded as PNG only, with size limits; same version gpui uses (already in the tree).
@@ -21,7 +21,7 @@ unicode-segmentation = "1.14"
 url = "2.5.9"
 
 [dev-dependencies]
-# Reads GPUI's a11y tree dump in tests; already in the tree (browser-model).
+# Reads GPUI's a11y tree dump in tests; already in the tree (kivo-model).
 serde_json = "1.0.157"
 gpui = { version = "=0.3.0", features = ["test-support"] }
 # Without a backend feature GPUI silently runs headless (decision 0002).

@@ -38,7 +38,7 @@ jobs:
             ~/.cargo/git
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Release build
-        run: cargo build --release -p browser-app
+        run: cargo build --release -p kivo
       - name: Fetch filter lists
         # The one place CI downloads: a release ships the real lists (data/README.md).
         env:

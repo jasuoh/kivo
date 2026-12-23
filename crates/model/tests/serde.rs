@@ -1,4 +1,4 @@
-use browser_model::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};
+use kivo_model::{AppMessage, Command, Icon, ShieldState, Space, Split, State, Tab};
 use serde_json::{Value, json};
 
 fn tab(id: &str, url: &str, title: &str, loading: bool) -> Tab {

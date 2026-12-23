@@ -28,7 +28,7 @@ make run        # the browser window on your desktop
 ```
 
 The first `make test` downloads CEF (about 340 MB, 1 GB unpacked) into the cache; later runs reuse
-it. Other targets: `make lint`, `make fmt`, `make build` (release build of `browser-app`),
+it. Other targets: `make lint`, `make fmt`, `make build` (release build of `kivo`),
 `make shell` (a shell in the container) and `make clean` (delete the cache, see below).
 Pass arguments to the browser with `ARGS`, e.g. `make run ARGS=https://example.org`.
 

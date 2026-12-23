@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cef::*;
 
 /// The process message a renderer sends when a page asked for Widevine.
-pub(crate) const MESSAGE: &str = "browser.eme-widevine";
+pub(crate) const MESSAGE: &str = "kivo.eme-widevine";
 
 /// Page loads get ids unique across every webview of the process, so a replaced webview never
 /// reuses the id of a load that already asked.
@@ -32,7 +32,7 @@ pub(crate) fn next_load_id() -> u64 {
 
 /// Renderer command-line switch: protected content is allowed, so no wrapper is installed
 /// (`runtime.rs` adds it to every child process when the profile allows it at start).
-pub(crate) const ALLOWED_SWITCH: &str = "browser-protected-content-allowed";
+pub(crate) const ALLOWED_SWITCH: &str = "kivo-protected-content-allowed";
 
 /// Whether a renderer message reports a Widevine request the chrome may prompt for: the one
 /// accepted name, sent by the browser's current main frame (not an iframe, not a main frame

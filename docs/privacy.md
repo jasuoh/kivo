@@ -18,7 +18,7 @@ the URLs compiled into `libcef.so`:
 | Host | Cause | Turned off by |
 |---|---|---|
 | `dl.google.com` | component updater CRX payload downloads (update check: `update.googleapis.com/service/update2/json`) | `--disable-component-update` |
-| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `browser-app` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
+| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `kivo` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
 | `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`components/omnibox/browser/aim_eligibility_service.cc`, likely: the path is compiled into `libcef.so`, the source file was not checked; #49) | `AimServerRequestOnStartupEnabled` |
@@ -166,11 +166,11 @@ itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a 
 `function () { [native code] }` without the method's name, and a reference taken before is not
 `===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
 request and sends the site nothing. From the next start after Allow, child processes get
-`--browser-protected-content-allowed` and renderers install nothing; renderers already running
+`--kivo-protected-content-allowed` and renderers install nothing; renderers already running
 keep the wrapper until then.
 
 **With protected content on, the only change is that `--disable-component-update` is not
-passed** (`browser_hardening::switches_for`). Chromium's component updater then runs for every
+passed** (`kivo_hardening::switches_for`). Chromium's component updater then runs for every
 component CEF 158 registers, not only Widevine. The owner accepted this for now (decision
 0005); limiting it to Widevine and the CRLSet is #103. Measured with `--log-net-log` and
 `--net-log-capture-mode=Everything` on 2026-12-18 (#89), CEF 158.0.7, Linux x86-64:
@@ -213,7 +213,7 @@ CEF still loads them with the updater off was not checked.
   OAuth credentials from the command line, bypassing the environment-variable cleanup. `app`
   removes them in `apply_switches` (`OAUTH_SWITCHES`, #105); names checked against CEF 158 `libcef.so`.
 - Whether CEF 158 is really silent is checked by `scripts/check_network.py` (#76), not here.
-  It starts `browser-app` under Xvfb with a fresh profile and a local page, types into a text
+  Run it under `xvfb-run`: it starts `kivo` with a fresh profile and a local page, types into a text
   field, idles (120 s by default) and fails on any connection to a non-local host in the
   network log. This crate only proves that each entry is present and documented.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
@@ -221,8 +221,9 @@ CEF still loads them with the updater off was not checked.
 
 ## Local data: what is stored where
 
-Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/browser-dev`,
-else `~/.local/share/browser-dev`, mode 0700). Nothing is synced or uploaded.
+Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/kivo`,
+else `~/.local/share/kivo`, mode 0700). Nothing is synced or uploaded.
+A profile from before the name Kivo (`browser-dev` next to it) is moved there once, at the first start.
 
 | File | What | Written | Limits |
 |---|---|---|---|
