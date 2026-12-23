@@ -44,10 +44,11 @@ scripts/package.sh
 The filter lists come from `FILTERS_DIR` (default `$DATA_DIR/filters`, else `data/raw/filters`);
 the script itself downloads nothing. They go to `kivo/filters/` with the GPLv3 text
 (`COPYING`) and a `CREDITS` file naming each list's source, licence and dates (fetched, upstream,
-and the modification of the uBlock Origin lists). A list without a credits entry in the script
-fails the package. `kivo/filters/` is the first directory the app searches and only the first
-directory with lists is used (`app/src/filters.rs`), so a package ignores lists in
-`$DATA_DIR/filters` or the profile's `filters/` until #82 changes the order. The lists add
+and the modification of the uBlock Origin lists), and a `DATE` file with the day they were
+downloaded. A list without a credits entry in the script
+fails the package. The app uses only one directory (`app/src/filters.rs`): the user's updated lists
+in the profile's `updated-filters/`, unless `kivo/filters/` has a later `DATE`, then
+`kivo/filters/`; a package ignores `$DATA_DIR/filters` and the profile's `filters/`. The lists add
 6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
 in the background.
 

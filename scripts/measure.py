@@ -6,8 +6,8 @@ Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/measure.py target/package/kivo/kivo
 
 For each tab count (default 1 and 20) the script starts the browser twice, each time with a
-fresh, temporary profile: "cold" compiles the shield's filter lists into the profile's
-`shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
+fresh, temporary profile past the first-run screen: "cold" compiles the shield's filter lists
+into the profile's `shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
 later start. `DATA_DIR` is dropped from the environment, so the lists are the ones the binary
 finds by itself (the package's `kivo/filters/`); the table says whether any were loaded.
 Each start opens that many pages, each from its own local HTTP server on 127.0.0.N (a separate
@@ -31,6 +31,7 @@ Needs Pillow >= 12.1 (`PIL.ImageGrab`, `Image.get_flattened_data`) for the scree
 import argparse
 import functools
 import http.server
+import json
 import os
 import shutil
 import signal
@@ -46,6 +47,14 @@ from PIL import ImageGrab
 # A colour no chrome element uses: when enough of the screen has it, a page has painted.
 PAGE_RGB = (255, 0, 255)
 PAGE = "<!doctype html><title>{n}</title><body style='margin:0;background:#ff00ff'>tab {n}</body>"
+# A profile past the first-run screen, which would cover the pages and take every key.
+SESSION = {
+    "activeSpaceId": "home",
+    "compact": False,
+    "spaces": [{"id": "home", "name": "Home", "color": "#4f9d8a", "icon": "home", "pinned": [],
+                "tabs": [], "activeTabId": None, "split": None}],
+    "shield": {"enabled": True, "blockedOnActiveTab": 0},
+}
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -137,6 +146,8 @@ def measure(
                 target = data / cached.relative_to(shield)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(cached, target)
+        (data / "kivo").mkdir(parents=True, exist_ok=True)
+        (data / "kivo" / "session.json").write_text(json.dumps(SESSION))
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
         # Without --discard-after, the browser's default (600 s) never triggers in a run.

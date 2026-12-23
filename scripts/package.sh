@@ -42,9 +42,9 @@ shopt -u nullglob
 rm -rf "$pkg" "$archive"
 mkdir -p "$pkg/locales"
 
-# The shield's lists, next to the binary: the first directory the app searches, so they shadow
-# lists in $DATA_DIR or the profile (app/src/filters.rs, #82). Only *.txt there is loaded, so the
-# licence and credits must not end in .txt. Sources: data/README.md.
+# The shield's lists, next to the binary: used until the user updates the lists, and again when a
+# newer package has later ones (app/src/filters.rs, #82). Only *.txt there is loaded, so the
+# licence, credits and date must not end in .txt. Sources: data/README.md.
 mkdir -p "$pkg/filters"
 cp "$root/data/licenses/GPL-3.0.txt" "$pkg/filters/COPYING"
 easylist="The EasyList authors, https://easylist.to/ - GPLv3 (GPLv3 option of the GPLv3 / CC BY-SA 3.0 dual licence, https://easylist.to/pages/licence.html); from https://github.com/easylist/easylist"
@@ -79,6 +79,9 @@ ubo="uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAsse
     echo "- $name ($dates): $credit"
   done
 } >"$pkg/filters/CREDITS"
+# The day the lists were downloaded (UTC, the oldest one's): what the app compares with the date of
+# the user's last update. File times would not survive unpacking.
+for list in "${lists[@]}"; do date -u -r "$list" +%F; done | sort | head -n 1 >"$pkg/filters/DATE"
 
 # What CEF loads at runtime; the headers, CMake files and wrapper sources next to it are build
 # input only. CREDITS.html carries Chromium's third-party licenses.

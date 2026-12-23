@@ -87,6 +87,8 @@ pub fn new_space_command(state: &State, palette: &[String], isolated: bool) -> C
 /// space's tabs and all actions. Bookmark and history rows only ever open their URL: page
 /// titles are labels, never commands (Trust).
 ///
+/// `filter_lists` is the detail of "Update filter lists" ([`crate::Chrome::set_filter_lists`]).
+///
 /// Tabs are listed and matched by what the sidebar shows for them ([`tab_label`],
 /// [`shown_url`]; `openers` as there), and no row shows a URL's user info.
 #[allow(clippy::too_many_arguments)]
@@ -96,6 +98,7 @@ pub fn suggestions(
     state: &State,
     openers: &HashMap<String, String>,
     history: &[HistoryMatch],
+    filter_lists: &str,
     palette: &[String],
     title_max_chars: usize,
     limit: usize,
@@ -323,6 +326,12 @@ pub fn suggestions(
             typed && state.spaces.len() > 1,
         ),
         ("Settings", "Ctrl+,", Command::OpenSettings, true),
+        (
+            "Update filter lists",
+            filter_lists,
+            Command::UpdateFilterLists,
+            typed,
+        ),
         // The protected content setting (#89); takes effect at the next start.
         if state.protected_content {
             (
@@ -484,10 +493,41 @@ mod tests {
             state,
             &none,
             history,
+            "",
             palette,
             title_max_chars,
             limit,
         )
+    }
+
+    #[test]
+    fn the_filter_lists_are_updated_from_the_command_bar() {
+        let rows = |query| {
+            super::suggestions(
+                query,
+                BarMode::Navigate,
+                &State::default(),
+                &HashMap::new(),
+                &[],
+                "Last updated 2026-12-20",
+                &palette(),
+                200,
+                8,
+            )
+        };
+        for query in ["update", "filter lists"] {
+            let s = rows(query);
+            let row = s.iter().find(|s| s.label == "Update filter lists");
+            let row = row.unwrap_or_else(|| panic!("{query}: {s:?}"));
+            assert_eq!(row.detail, "Last updated 2026-12-20");
+            assert_eq!(row.command, Command::UpdateFilterLists);
+        }
+        assert!(
+            commands(&rows(""))
+                .iter()
+                .all(|c| *c != Command::UpdateFilterLists),
+            "the empty bar stays short"
+        );
     }
 
     fn state_with_tabs() -> State {
@@ -987,6 +1027,7 @@ mod tests {
                 &state,
                 &openers,
                 &[],
+                "",
                 &palette(),
                 200,
                 20,

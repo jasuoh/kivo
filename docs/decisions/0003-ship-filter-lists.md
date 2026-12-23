@@ -31,3 +31,7 @@ The app uses only the first directory that has lists, and `filters/` next to the
 first (`app/src/filters.rs`), so in a package the shipped lists shadow any in `$DATA_DIR/filters`
 or the profile's `filters/`. #82 must put the profile's `filters/` ahead of the package directory,
 or updated lists never take effect.
+
+**Update (#82, 2026-12-23):** done. "Update filter lists" in the command bar writes to the profile's
+`updated-filters/`, not to `filters/`, where users may keep lists of their own. The updated lists
+win unless the package's have a later download date, recorded in a `DATE` file.

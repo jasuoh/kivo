@@ -949,3 +949,14 @@ fn clearing_all_data_gives_every_space_an_empty_storage() {
     assert!(state.storages().is_disjoint(&before));
     assert!(state.tab_mut(&tab).is_some(), "tabs stay");
 }
+
+#[test]
+fn updating_the_filter_lists_changes_no_state() {
+    let mut state = State::default();
+    let before = state.clone();
+    assert_eq!(
+        state.apply(Command::UpdateFilterLists),
+        Ok(Effect::UpdateFilterLists)
+    );
+    assert_eq!(state, before);
+}
