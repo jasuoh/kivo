@@ -1,7 +1,7 @@
 # 0008 – Releases are tag-built drafts with checksums; signing comes later
 
 - **Date:** 2026-12-19
-- **Status:** accepted (issue #17, first slice; #115 and #138). The workflow has not run on GitHub yet
+- **Status:** accepted (issue #17, first slice; #115 and #138). The draft step has not run on GitHub yet
 - **Deciders:** Jakob (written down with Claude Code)
 
 ## Context
@@ -20,6 +20,11 @@ draft. Only the job that creates the draft gets `contents: write`; the build job
 Addition 2026-12-23: the build is one script, `scripts/release.sh`, so a release does not depend on
 GitHub Actions. `make release` runs it in the pinned Ubuntu 24.04 image and a person creates the
 draft from the result ([`workflow.md`](../workflow.md#releasing)).
+
+Addition 2026-12-23: the workflow refuses a tag whose commit is not on `main`, so nobody
+releases unmerged work by mistake. It does not stop someone with write access on purpose: a tag runs
+the workflow file of its own commit. Pull requests that change the release build run the build job, never
+the draft job.
 
 ## Consequences
 
