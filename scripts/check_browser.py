@@ -64,10 +64,11 @@ PAGES = {
     "/link": f"""<title>link</title><a href=/file.bin target=_blank {FILL}>download</a>
         <script>const act = command => {{ if (command) document.title = command }}
         </script>""" + BEAT,
-    # `w` first shows an empty page of this site, so the script it gets keeps running in it.
+    # `w` first shows an empty page of this site, so the script it gets keeps running in it. Its
+    # base address is about:blank, so it needs the full one.
     "/opener": f"""<title>opener</title><div {FILL} onclick="
           w = window.open('/file.bin');
-          w.eval('setInterval(() => fetch(`/beat/kept`), 200)')">open</div>
+          w.eval('setInterval(() => fetch(`' + location.origin + '/beat/kept`), 200)')">open</div>
         <script>let w; const act = command => {{
           if (command) document.title = command;
           if (command == 'navigate') w.location = '/plain';
@@ -402,16 +403,27 @@ def open_dialog(browser: Browser) -> None:
 
 def answer_dialog(browser: Browser, file: Path | None) -> None:
     """Chooses `file` in the open dialog, or cancels it."""
-    time.sleep(1)  # the dialog is on screen, but not yet ready for keys
-    xdotool("windowfocus", dialogs()[-1])
-    time.sleep(0.3)
-    if file:
-        xdotool("type", "--delay", "30", str(file))
-        time.sleep(0.5)
-        xdotool("key", "Return")
-    else:
-        xdotool("key", "Escape")
-    browser.wait("the file dialog did not close", lambda: not dialogs())
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        time.sleep(1)  # the dialog is on screen, but not yet ready for keys
+        if not (windows := dialogs()):
+            return
+        xdotool("windowfocus", windows[-1])
+        time.sleep(0.3)
+        if file:
+            # A first "/" opens the field for a path. While the dialog still loads its folder it
+            # can ignore Return: then all of the path is typed again.
+            xdotool("key", "ctrl+a", "type", "--delay", "30", str(file))
+            time.sleep(0.5)
+            xdotool("key", "Return")
+        else:
+            xdotool("key", "Escape")
+        try:
+            return browser.wait("the file dialog did not close", lambda: not dialogs(), 5)
+        except CheckError:
+            if browser.process.poll() is not None:
+                raise
+    raise CheckError("timed out: the file dialog did not close")
 
 
 def upload(browser: Browser, site: Site) -> None:
