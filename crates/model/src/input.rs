@@ -1,7 +1,64 @@
 //! Turning what the user typed into a URL that may be loaded in a content view.
 
-/// Search URL prefix of the default search engine; the encoded query is appended.
-pub const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
+use serde::{Deserialize, Serialize};
+
+/// The search engines the user can choose from (#11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchEngine {
+    #[default]
+    DuckDuckGo,
+    Startpage,
+    Brave,
+    Kagi,
+    Google,
+}
+
+impl SearchEngine {
+    pub const ALL: [Self; 5] = [
+        Self::DuckDuckGo,
+        Self::Startpage,
+        Self::Brave,
+        Self::Kagi,
+        Self::Google,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DuckDuckGo => "DuckDuckGo",
+            Self::Startpage => "Startpage",
+            Self::Brave => "Brave Search",
+            Self::Kagi => "Kagi",
+            Self::Google => "Google",
+        }
+    }
+
+    /// The URL that searches for `query`.
+    pub fn search_url(self, query: &str) -> String {
+        let mut url = match self {
+            Self::DuckDuckGo => "https://duckduckgo.com/?q=",
+            Self::Startpage => "https://www.startpage.com/sp/search?query=",
+            Self::Brave => "https://search.brave.com/search?q=",
+            Self::Kagi => "https://kagi.com/search?q=",
+            Self::Google => "https://www.google.com/search?q=",
+        }
+        .to_owned();
+        for byte in query.bytes() {
+            match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    url.push(byte as char)
+                }
+                b' ' => url.push('+'),
+                _ => url.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        url
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
 
 /// Resolves user input from `navigate`/`newTab` to a loadable URL.
 ///
@@ -15,14 +72,14 @@ pub const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 ///   empty path serialized as `/`, non-ASCII path, query and fragment percent-encoded);
 /// - a bare host such as `example.org/path` or `münchen.de` gets `https://` (`localhost`, IPv4
 ///   and bracketed IPv6 such as `[::1]:8080` get `http://`); a port above 65535 makes it a search;
-/// - anything else, including every other scheme, becomes a search with [`DEFAULT_SEARCH_URL`].
-pub fn resolve_input(input: &str) -> String {
+/// - anything else, including every other scheme, becomes a search with `engine`.
+pub fn resolve_input(input: &str, engine: SearchEngine) -> String {
     let input = input.trim();
     if input.is_empty() || input.eq_ignore_ascii_case("about:blank") {
         return "about:blank".to_owned();
     }
     if has_http_prefix(input) {
-        return explicit_http(input).unwrap_or_else(|| search_url(input));
+        return explicit_http(input).unwrap_or_else(|| engine.search_url(input));
     }
     if !has_unsafe_chars(input)
         && let Some(scheme) = bare_host_scheme(input)
@@ -30,7 +87,7 @@ pub fn resolve_input(input: &str) -> String {
     {
         return url;
     }
-    search_url(input)
+    engine.search_url(input)
 }
 
 /// The WHATWG origin of `url` (`scheme://host[:port]`, punycode host, no user info, path,
@@ -142,20 +199,6 @@ fn is_ipv4(host: &str) -> bool {
         && parts
             .iter()
             .all(|p| !p.is_empty() && p.len() <= 3 && p.parse::<u8>().is_ok())
-}
-
-fn search_url(query: &str) -> String {
-    let mut url = DEFAULT_SEARCH_URL.to_owned();
-    for byte in query.bytes() {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                url.push(byte as char)
-            }
-            b' ' => url.push('+'),
-            _ => url.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    url
 }
 
 /// Whether a serialized URL is an `http:` or `https:` page (what history and bookmarks keep).

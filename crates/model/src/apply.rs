@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use crate::input::{loadable_url, origin, resolve_input};
+use crate::input::{SearchEngine, loadable_url, origin, resolve_input};
 use crate::types::{Bookmark, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab};
 
 /// What the app has to do after [`State::apply`] succeeded.
@@ -110,7 +110,11 @@ impl Default for State {
             },
             protected_content: false,
             glass: true,
+            security_updates: false,
             shared_storage: None,
+            onboarding: false,
+            developer_mode: false,
+            search_engine: SearchEngine::default(),
         }
     }
 }
@@ -119,12 +123,13 @@ impl State {
     /// Applies one chrome command. On error the state is unchanged.
     pub fn apply(&mut self, command: Command) -> Result<Effect, ModelError> {
         match command {
-            Command::Ready => Ok(Effect::SendState),
+            Command::Ready | Command::OpenSettings => Ok(Effect::SendState),
             Command::NewTab { input } => {
-                Ok(self.open_tab(&resolve_input(input.as_deref().unwrap_or(""))))
+                let input = input.as_deref().unwrap_or("");
+                Ok(self.open_tab(&resolve_input(input, self.search_engine)))
             }
             Command::Navigate { input } => {
-                let url = resolve_input(&input);
+                let url = resolve_input(&input, self.search_engine);
                 let space = self.active_space_mut();
                 let Some(tab_id) = space.active_tab_id.clone() else {
                     return Ok(self.open_tab(&url));
@@ -337,12 +342,35 @@ impl State {
                 }
                 Ok(Effect::SendState)
             }
+            Command::ClearBrowsingData => {
+                for own in self.spaces.iter_mut().filter_map(|s| s.storage.as_mut()) {
+                    *own = new_id();
+                }
+                self.shared_storage = Some(new_id());
+                Ok(Effect::SendState)
+            }
+            Command::SetDeveloperMode { enabled } => {
+                self.developer_mode = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::SetSearchEngine { engine } => {
+                self.search_engine = engine;
+                Ok(Effect::SendState)
+            }
+            Command::FinishOnboarding => {
+                self.onboarding = false;
+                Ok(Effect::SendState)
+            }
             Command::SetProtectedContent { enabled } => {
                 self.protected_content = enabled;
                 Ok(Effect::SendState)
             }
             Command::SetGlass { enabled } => {
                 self.glass = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::SetSecurityUpdates { enabled } => {
+                self.security_updates = enabled;
                 Ok(Effect::SendState)
             }
             Command::UpdateFilterLists => Ok(Effect::UpdateFilterLists),

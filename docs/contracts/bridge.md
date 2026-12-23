@@ -40,11 +40,11 @@ the browser.** Therefore:
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
-  (command bar, new/close/switch tab, bookmark (Ctrl+D), DevTools, compact mode, Escape while
+  (command bar, new/close/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
-  `chrome:`, `devtools:`, `view-source:`) becomes a search (`kivo_model::resolve_input`).
+  `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`kivo_model::resolve_input`).
   The app cancels any *top-level* navigation to another scheme; subframes may use the schemes
   real pages need (`about:srcdoc`, `blob:`, `data:`, the built-in PDF viewer). DevTools open
   only through `OpenDevTools`, never by navigation; the remote-debugging switches are removed
@@ -62,6 +62,10 @@ the browser.** Therefore:
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
   stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+- **Settings are the chrome's own (#11).** The settings page and the first-run screen are drawn by
+  the chrome, never a web page: no URL opens them, and a page can neither read nor change a
+  setting. The first-run screen covers the window and takes every key until the user is done. The
+  protected content prompt does not show under the settings; its input delay starts again after.
 - **Filter lists are downloaded only for the user's command (#82, decision 0003).** Nothing but
   `UpdateFilterLists` from the command bar starts it: no page, no timer, no start-up. The addresses
   are fixed in the app (`app/src/filter_update.rs`); an `!#include` in a list can only name another
@@ -146,7 +150,7 @@ the browser.** Therefore:
   Popups and links opened in a new tab stay in their opener's space and storage. The profile
   hardening preferences are set and read back in every context before its first page; if one does
   not hold, the space's pages do not open. The chrome asks before `MoveTab` into other logins,
-  `ClearSiteData` and `DeleteSpace`; pages cannot trigger, cover or answer that question, and it
+  `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace`; pages cannot trigger, cover or answer that question, and it
   takes every key while it is open (Escape still leaves fullscreen).
 - **Discarded tabs.** A tab hidden for longer than the threshold (`KIVO_DISCARD_AFTER_SECS`,
   default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
@@ -194,9 +198,12 @@ the browser.** Therefore:
 ## State (model → chrome)
 
 `kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
-`shield` (`enabled`, `blocked_on_active_tab`), `protected_content` (bool, saved only when
-true), `glass` (bool, default `true`, saved only when false: the desktop shows faintly
-through the window ground) and `shared_storage`. Each `Space` has `id`, `name`, `color`
+`shield` (`enabled`, `blocked_on_active_tab`), `protected_content` and `security_updates`
+(bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
+shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
+open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
+hides developer-only UI) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
+`google`), the last three also omitted at their defaults. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
@@ -240,6 +247,12 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
+| `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
+| `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
+| `SetSearchEngine` | `engine` | where the next search goes |
+| `ClearBrowsingData` | — | every space gets a new, empty storage and the whole history is deleted; tabs and bookmarks stay |
+| `FinishOnboarding` | — | the first-run screen closes for good |
+| `OpenSettings` | — | the chrome opens its settings page; never reaches the app |
 | `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
@@ -253,7 +266,7 @@ owns the history store and deletes the matching visits). The app lays nothing ou
 draws the webview of each visible tab in its content card (split view: one per half, sized by
 `ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
 
-After `MoveTab`, `ClearSiteData` and `DeleteSpace` the app compares the storages before and after:
+After `MoveTab`, `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace` the app compares the storages before and after:
 it closes the pages of tabs that now use another one (visible tabs open again at once, others when
 shown) and deletes the storages no space uses any more.
 

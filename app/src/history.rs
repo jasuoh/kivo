@@ -43,11 +43,13 @@ pub fn on_page_event(history: &mut History, state: &State, tab_id: &str, event: 
 
 /// Deletes what a user command asks to delete, once `State::apply` accepted it: the
 /// `ClearHistory` effect deletes its space's visits since `range.since(now)`, and deleting a
-/// space (`DeleteSpace`, effect `Closed`) deletes all of its visits.
+/// space (`DeleteSpace`, effect `Closed`) deletes all of its visits, `ClearBrowsingData` those of
+/// all spaces.
 pub fn on_effect(history: &mut History, command: &Command, effect: &Effect, now: u64) {
     let result = match (command, effect) {
         (_, Effect::ClearHistory { space_id, range }) => history.clear(space_id, range.since(now)),
         (Command::DeleteSpace { space_id }, Effect::Closed { .. }) => history.clear(space_id, None),
+        (Command::ClearBrowsingData, _) => history.clear_all(),
         _ => Ok(()),
     };
     if let Err(error) = result {
@@ -172,6 +174,16 @@ mod tests {
         );
         assert!(history.search(&first, "example", NOW, 5).is_empty());
         assert_eq!(history.len(), 1);
+    }
+
+    #[test]
+    fn clearing_all_data_deletes_every_visit() {
+        let (mut state, mut history, _, second) = two_spaces();
+        // Also the visits of a space the session no longer names.
+        state.spaces.retain(|s| s.id != second);
+        state.active_space_id = state.spaces[0].id.clone();
+        run(&mut history, &mut state, Command::ClearBrowsingData);
+        assert!(history.is_empty());
     }
 
     #[test]

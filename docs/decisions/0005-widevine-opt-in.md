@@ -1,7 +1,9 @@
 # 0005 – Widevine (protected content) as an opt-in through Chromium's component updater
 
 - **Date:** 2026-12-18
-- **Status:** accepted (owner, 2026-12-18, #89 / PR #98): path A now, path B in parallel
+- **Status:** accepted (owner, 2026-12-18, #89 / PR #98): path A now, path B in parallel. Decision
+  0011 narrows the component updater to Widevine and the CRLSet (#103); where this record says that
+  every component updates, 0011 replaces it.
 - **Deciders:** Jakob (founder, owner decision); spike and write-up by Claude Code
 
 ## Context
@@ -79,7 +81,8 @@ How path A works (#89):
   which is a security plus, but it is no longer "no request the user did not cause" for those
   users. The prompt says so.
 - Two restarts may be needed: one to start the updater after Allow, one to load the CDM it
-  downloaded (Linux zygote preload). To verify on a machine with network access.
+  downloaded (Linux zygote preload). Confirmed on 2026-12-23: `com.widevine.alpha` works after the
+  second restart, for VP9 only (this CEF build has no H.264 and no AAC).
 - Fingerprinting: while protected content is off, every site can tell that
   `requestMediaKeySystemAccess` is wrapped (a proxy's `toString()` names no function, a
   reference saved before is not `===` to it): one more bit that sets our users apart from stock

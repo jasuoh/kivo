@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use kivo_model::{Command, DEFAULT_SEARCH_URL, Icon, Space, Split, State, Tab, resolve_input};
+use kivo_model::{Command, Icon, SearchEngine, Space, Split, State, Tab, resolve_input};
 
 /// A fresh, empty directory under the system temp dir, removed again on drop.
 struct TempDir(PathBuf);
@@ -460,8 +460,8 @@ fn restored_url_is_loaded_exactly_when_the_same_text_typed_is_loaded() {
         .collect();
     let loaded = round_trip(&state_with(vec![space("s", vec![], tabs)]));
     for (url, tab) in urls.iter().zip(&loaded.spaces[0].tabs) {
-        let typed = resolve_input(url);
-        let want = if typed.starts_with(DEFAULT_SEARCH_URL) {
+        let typed = resolve_input(url, SearchEngine::default());
+        let want = if typed == SearchEngine::default().search_url(url) {
             "about:blank"
         } else {
             typed.as_str()
@@ -508,4 +508,37 @@ fn an_old_session_without_bookmarks_loads_with_history_on() {
     let state = State::load(&path).unwrap();
     assert!(state.spaces[0].bookmarks.is_empty());
     assert!(state.spaces[0].history);
+}
+
+#[test]
+fn only_a_profile_without_a_session_gets_the_onboarding() {
+    let dir = std::env::temp_dir().join(format!("model-onboarding-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    let mut state = State::load(&path).unwrap();
+    assert!(state.onboarding, "first run");
+    // Closed before it was finished: it comes back.
+    state.save(&path).unwrap();
+    assert!(State::load(&path).unwrap().onboarding);
+    state
+        .apply(Command::SetSearchEngine {
+            engine: SearchEngine::Kagi,
+        })
+        .unwrap();
+    state.apply(Command::FinishOnboarding).unwrap();
+    state.save(&path).unwrap();
+    let state = State::load(&path).unwrap();
+    assert!(!state.onboarding);
+    assert_eq!(state.search_engine, SearchEngine::Kagi);
+    // A corrupt file loses the choices, so it asks again.
+    std::fs::write(&path, "{").unwrap();
+    assert!(State::load(&path).unwrap().onboarding);
+    // A session from before the settings existed: no onboarding, the defaults.
+    let old = serde_json::to_string(&State::default()).unwrap();
+    assert!(!old.contains("onboarding") && !old.contains("developerMode"));
+    assert!(!old.contains("searchEngine"));
+    std::fs::write(&path, old).unwrap();
+    assert!(!State::load(&path).unwrap().onboarding);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

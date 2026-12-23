@@ -6,12 +6,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod settings;
+
 use gpui::{
-    Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
-    DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderImage, Role,
-    SharedString, Stateful, Subscription, Transformation, Window, WindowBackgroundAppearance,
-    canvas, div, ease_out_quint, img, percentage, point, prelude::*, px, relative, svg,
+    Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
+    CursorStyle, Div, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window,
+    WindowBackgroundAppearance, canvas, div, ease_out_quint, img, percentage, point, prelude::*,
+    px, relative, svg,
 };
 use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
 use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
@@ -25,6 +28,7 @@ use crate::palette::{
 };
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
+use settings::{Settings, shows_a_page};
 
 /// The browser chrome. Render it as the window's root view, feed it every new
 /// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
@@ -49,6 +53,10 @@ pub struct Chrome {
     fullscreen_notice: Option<u64>,
     fade: Fade,
     toast: Option<(String, u64)>,
+    /// The running build is outdated ([`Chrome::set_build_outdated`]).
+    build_outdated: bool,
+    /// The user closed that notice; it stays away until the browser restarts.
+    build_notice_dismissed: bool,
     toast_generation: u64,
     /// Space a keyboard switch (Ctrl+1..9) is heading to: shown without the cross-fade.
     /// Cleared by the next state update, whether or not the switch landed.
@@ -66,6 +74,9 @@ pub struct Chrome {
     focus_dialog: Option<String>,
     /// The command waiting for the user's answer ([`confirm::question`]).
     confirm: Option<Confirm>,
+    /// The settings page or the first-run screen (#11).
+    settings: Option<Settings>,
+    window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
     /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
@@ -333,6 +344,7 @@ impl Chrome {
         let ground = theme.ground(&active_space(&state).color);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
+        let settings = state.onboarding.then(|| Settings::new(true, cx));
         Self {
             state,
             theme,
@@ -352,6 +364,8 @@ impl Chrome {
                 generation: 0,
             },
             toast: None,
+            build_outdated: false,
+            build_notice_dismissed: false,
             toast_generation: 0,
             instant_switch: None,
             peek: Peek {
@@ -366,6 +380,8 @@ impl Chrome {
             dialog_ui: HashMap::new(),
             focus_dialog: None,
             confirm: None,
+            settings,
+            window: own_window,
             favicons,
             openers: HashMap::new(),
             history: Rc::default(),
@@ -520,6 +536,12 @@ impl Chrome {
             // Also drops a pending focus for the tab left behind: in split view its dialog is
             // still on screen and would get the keys meant for the new tab.
             self.focus_dialog = self.dialog_ui.contains_key(&tab.id).then(|| tab.id.clone());
+            if self.is_settings_open() {
+                self.close_settings(cx);
+            }
+        }
+        if !self.state.onboarding && self.settings.as_ref().is_some_and(|s| s.first_run) {
+            self.close_settings(cx);
         }
         let tab_ids: std::collections::HashSet<String> = self
             .state
@@ -638,6 +660,15 @@ impl Chrome {
     ) {
         if self.protected_prompts != prompts {
             self.protected_prompts = prompts;
+            cx.notify();
+        }
+    }
+
+    /// Whether the running build is outdated (#29): the sidebar then shows a quiet notice until
+    /// the user dismisses it, for this run.
+    pub fn set_build_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
+        if self.build_outdated != outdated {
+            self.build_outdated = outdated;
             cx.notify();
         }
     }
@@ -940,8 +971,11 @@ impl Chrome {
             .and_then(|bar| bar.suggestions.get(index))
             .map(|s| s.command.clone());
         self.close_command_bar(window, cx);
-        if let Some(command) = command {
-            self.send(command, cx);
+        match command {
+            Some(Command::OpenSettings) if self.is_settings_open() => {}
+            Some(Command::OpenSettings) => self.toggle_settings(window, cx),
+            Some(command) => self.send(command, cx),
+            None => {}
         }
     }
 
@@ -949,6 +983,9 @@ impl Chrome {
     /// ([`confirm::question`]).
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
         let Some(question) = confirm::question(&self.state, &command) else {
+            if self.is_settings_open() && shows_a_page(&command) {
+                self.close_settings(cx);
+            }
             cx.emit(command);
             return;
         };
@@ -1033,6 +1070,9 @@ impl Chrome {
             self.on_confirm_key(key, window, cx);
             return true;
         }
+        if self.bar.is_none() && self.on_settings_key(k, window, cx) {
+            return true;
+        }
         // Ctrl+Tab / Ctrl+PgDn: next tab; Ctrl+Shift+Tab / Ctrl+PgUp: previous (Ctrl on every
         // platform, like other browsers).
         if m.control && !m.alt && !m.platform {
@@ -1072,6 +1112,7 @@ impl Chrome {
                     self.send(Command::ToggleBookmark, cx);
                 }
             }
+            (true, ",") => self.toggle_settings(window, cx),
             (true, "s") => {
                 let compact = !self.state.compact;
                 self.send(Command::SetCompact { compact }, cx);
@@ -1837,7 +1878,19 @@ impl Chrome {
                 let command = new_space_command(&this.state, &this.theme.color.space_palette, true);
                 this.send(command, cx)
             }));
-        switcher = switcher.child(new_space);
+        let settings = self
+            .icon_button(
+                "open-settings",
+                "icons/settings.svg",
+                "Settings (Ctrl+,)",
+                cx,
+            )
+            .debug_selector(|| "open-settings".into())
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
+        switcher = switcher
+            .child(new_space)
+            .child(div().flex_1())
+            .child(settings);
 
         div()
             .id("sidebar")
@@ -1880,8 +1933,59 @@ impl Chrome {
                 d.child(div().h(px(1.)).bg(look.line))
                     .child(self.downloads_panel(cx))
             })
+            .when(self.build_outdated && !self.build_notice_dismissed, |d| {
+                d.child(div().h(px(1.)).bg(look.line))
+                    .child(self.build_notice(cx))
+            })
             .child(div().h(px(1.)).bg(look.line))
             .child(switcher)
+    }
+
+    /// "This version is more than 60 days old" at the bottom of the sidebar (#29).
+    fn build_notice(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        const TITLE: &str = "Kivo needs an update";
+        const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
+        let t = self.theme.clone();
+        let look = self.look();
+        let dismiss = self
+            .icon_button("build-outdated-dismiss", "icons/close.svg", "Dismiss", cx)
+            .debug_selector(|| "build-outdated-dismiss".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.build_notice_dismissed = true;
+                cx.notify();
+            }));
+        div()
+            .id("build-outdated")
+            .debug_selector(|| "build-outdated".into())
+            .role(Role::Status)
+            .aria_label(format!("{TITLE}. {TEXT}"))
+            .pl(px(t.size.sidebar_padding))
+            .flex()
+            .items_start()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(t.font.caption))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.ink)
+                            .child(TITLE),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.font.small))
+                            .text_color(look.ink_2)
+                            .child(TEXT),
+                    ),
+            )
+            .child(dismiss)
     }
 
     /// A small icon button for one download's action.
@@ -2226,7 +2330,8 @@ impl Chrome {
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let tab = active_tab(&self.state);
         // The input delay restarts whenever another prompt (tab or origin) comes on screen.
-        let shown = tab.and_then(|t| {
+        // Settings cover the prompt: it is not on screen.
+        let shown = tab.filter(|_| self.settings.is_none()).and_then(|t| {
             let origin = self.protected_prompts.get(&t.id)?;
             Some((t.id.clone(), origin.clone()))
         });
@@ -2237,7 +2342,13 @@ impl Chrome {
             }
             (None, _) => self.protected_shown = None,
         }
-        let protected_prompt = tab.and_then(|tab| self.protected_content_prompt(&tab.id, cx));
+        let protected_prompt = tab
+            .filter(|_| self.settings.is_none())
+            .and_then(|tab| self.protected_content_prompt(&tab.id, cx));
+        let settings = self
+            .is_settings_open()
+            .then(|| self.settings_view(cx))
+            .flatten();
         // In split view each slot draws its own tab's dialog.
         let dialog = match (&split, tab) {
             (None, Some(tab)) => self.dialog_overlay(&tab.id, cx),
@@ -2295,6 +2406,7 @@ impl Chrome {
                     .child(body)
                     .when_some(dialog, |d, dialog| d.child(dialog))
                     .when_some(protected_prompt, |d, prompt| d.child(prompt))
+                    .children(settings)
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
                     })
@@ -2398,11 +2510,10 @@ impl Chrome {
                     .text_size(px(t.font.row))
                     .text_color(look.ink_2)
                     .child(
-                        "The page wants DRM-protected video or audio. Allow turns on Chromium\u{2019}s \
-                         component updater: it downloads Google\u{2019}s Widevine module and keeps \
-                         it and other built-in components (such as certificate revocation lists) \
-                         up to date from Google\u{2019}s servers. It works after a restart; turn it \
-                         off again in the command bar.",
+                        "The page wants DRM-protected video or audio. Allow downloads \
+                         Google\u{2019}s Widevine module and keeps it and the list of revoked \
+                         certificates up to date from Google\u{2019}s servers. It works after a \
+                         restart; turn it off again in the command bar.",
                     ),
             )
             .child(
@@ -3074,10 +3185,20 @@ impl Render for Chrome {
         let overlay = self.sidebar_overlay(window, cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
+        } else if self.bar.is_none()
+            && let Some(settings) = &mut self.settings
+        {
+            settings.hold_focus(window, cx);
         }
+        let onboarding = self
+            .state
+            .onboarding
+            .then(|| self.settings_view(cx))
+            .flatten();
         let confirm = self.confirm_view(cx);
         // A page's dialog waits until the question is answered.
         if self.confirm.is_none()
+            && self.settings.is_none()
             && let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
             && let Some(ui) = self.dialog_ui.get(&tab_id)
@@ -3117,6 +3238,7 @@ impl Render for Chrome {
             .when(!self.state.compact, |d| d.child(self.sidebar(cx)))
             .child(self.card(cx))
             .children(overlay)
+            .children(onboarding)
             .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
             el.bg(Hsla::from(mix(from.into(), to.into(), delta)).opacity(opacity))
