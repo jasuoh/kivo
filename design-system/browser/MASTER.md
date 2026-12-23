@@ -107,6 +107,14 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   a `line` edge, `radius.overlay` and the card's shadow. Entries are `icon_button` high (`row`), without
   icons; a `line` separates link, image, text, navigation and "Inspect element" (Developer mode only).
   Pointer and arrow keys share one `fill_active` highlight. No animation.
+- Prompt of a page (camera and microphone, protected content): at the top of the card, 16 px from its edge,
+  three quarters of `command_bar_width` wide, on `overlay` with a `line` edge, `radius.overlay` and a shadow:
+  a question with the origin (`input`, medium, `ink`), one sentence (`row`, `ink_2`), a check box if the
+  answer can be remembered, and two buttons, the one that allows on `fill_active`. No animation.
+- Camera or microphone in use: at the bottom of the sidebar, above the outdated build notice, under a 1 px
+  `line`: a 6 px `danger` dot, "Camera in use" (`caption`, medium, `ink`) and the origin (`small`, `ink_2`),
+  one row per tab; a click shows the tab. In compact mode the same rows lie at the bottom right of the
+  card on `overlay`. No animation.
 - Outdated build notice: at the bottom of the sidebar, above the space switcher, under a 1 px
   `line`: a title (`caption`, medium, `ink`), one sentence (`small`, `ink_2`) and a close button.
   No colour, no animation; dismissed, it stays away until the browser restarts.

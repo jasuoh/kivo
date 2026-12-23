@@ -8,11 +8,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod find_bar;
 mod page_menu;
+mod prompt;
 mod settings;
 mod vim;
 
 use gpui::{
-    Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
+    Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, ClickEvent, Context,
     CursorStyle, Div, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
     RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window,
@@ -20,7 +21,7 @@ use gpui::{
     px, relative, svg,
 };
 use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
-use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
+use kivo_model::{Command, DeviceUse, History, Icon, Space, Split, State, Tab};
 
 use crate::confirm::{self, Question};
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
@@ -35,6 +36,8 @@ use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
 use page_menu::PageMenu;
 pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
+use prompt::Prompts;
+pub use prompt::{DeviceReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
 use settings::{Settings, shows_a_page};
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
@@ -108,19 +111,12 @@ pub struct Chrome {
     history: Rc<RefCell<History>>,
     /// What the command bar says about the filter lists ([`Chrome::set_filter_lists`]).
     filter_lists: String,
-    /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
-    protected_prompts: HashMap<String, String>,
     /// This run's downloads, newest first ([`Chrome::set_downloads`]).
     downloads: Vec<Download>,
-    protected_allow: FocusHandle,
-    protected_not_now: FocusHandle,
-    /// The prompt on screen (tab id, origin) and since when it is there unmoved: its buttons
-    /// ignore input for [`PROMPT_INPUT_DELAY`] (clickjacking).
-    protected_shown: Option<(String, String, Instant)>,
-    /// When one of the prompt's buttons last took keyboard focus. Enter/Space count only if
-    /// that happened after the prompt settled: GPUI focuses a button on mouse down, so an
-    /// ignored early click would otherwise leave Allow focused for a later Space or Enter.
-    protected_focused: Option<Instant>,
+    /// The prompts of pages ([`prompt`]).
+    prompts: Prompts,
+    /// Tabs whose page uses the camera or the microphone ([`Chrome::set_devices_in_use`]).
+    devices_in_use: Vec<(String, DeviceUse)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,20 +152,6 @@ struct DialogUi {
     block_box: FocusHandle,
     /// "Don't allow more dialogs from this site" is ticked.
     block: bool,
-}
-
-/// How long a page-triggered prompt must be on screen, unmoved, before its buttons take a
-/// click, Enter or Space: the page chooses when the prompt appears, so it could time it under
-/// a click the user aimed at the page (as Chromium's `InputEventActivationProtector`).
-pub const PROMPT_INPUT_DELAY: Duration = Duration::from_millis(750);
-
-/// How an answer to the protected content prompt came in ([`PROMPT_INPUT_DELAY`]).
-#[derive(Clone, Copy)]
-enum Activation {
-    Click,
-    /// Enter or Space on a focused button.
-    Key,
-    Escape,
 }
 
 /// Gap between the two pages in split view; the app divides `ContentBounds` the same way
@@ -287,16 +269,6 @@ impl EventEmitter<ExitFullscreen> for Chrome {}
 /// The user answered a page's JavaScript dialog ([`Chrome::show_dialog`]).
 impl EventEmitter<DialogReply> for Chrome {}
 
-/// The user answered "Play protected content on <origin>?" for `tab_id`
-/// ([`Chrome::set_protected_content_prompts`]): `allow` is Allow, otherwise Not now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProtectedContentReply {
-    pub tab_id: String,
-    pub allow: bool,
-}
-
-impl EventEmitter<ProtectedContentReply> for Chrome {}
-
 /// The user acted on a download in the sidebar's downloads panel ([`Chrome::set_downloads`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownloadAction {
@@ -348,26 +320,18 @@ impl Chrome {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let protected_allow = cx.focus_handle().tab_stop(true);
-        let protected_not_now = cx.focus_handle().tab_stop(true);
-        let focused = |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
-            this.protected_focused = Some(Instant::now());
-        };
-        let allow_focused = cx.on_focus(&protected_allow, window, focused);
-        let not_now_focused = cx.on_focus(&protected_not_now, window, focused);
+        let (prompts, prompt_focus) = Prompts::new(window, cx);
         // Like Chromium's input protection: the prompt's input delay starts again whenever the
         // window comes back, so a page cannot time a click to a window switch.
         let activation = cx.observe_window_activation(window, |this, window, _| {
-            if window.is_window_active()
-                && let Some((_, _, since)) = &mut this.protected_shown
-            {
-                *since = Instant::now();
+            if window.is_window_active() {
+                this.prompts.wait_again();
             }
         });
         let ground = theme.ground(&active_space(&state).color);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
-        let settings = state.onboarding.then(|| Settings::new(true, cx));
+        let settings = state.onboarding.then(|| Settings::new(true, 0, cx));
         Self {
             state,
             theme,
@@ -415,19 +379,13 @@ impl Chrome {
             openers: HashMap::new(),
             history: Rc::default(),
             filter_lists: String::new(),
-            protected_prompts: HashMap::new(),
             downloads: Vec::new(),
-            protected_allow,
-            protected_not_now,
-            protected_shown: None,
-            protected_focused: None,
-            _subscriptions: vec![
-                subscription,
-                interceptor,
-                allow_focused,
-                not_now_focused,
-                activation,
-            ],
+            prompts,
+            devices_in_use: Vec::new(),
+            _subscriptions: [subscription, interceptor, activation]
+                .into_iter()
+                .chain(prompt_focus)
+                .collect(),
         }
     }
 
@@ -575,6 +533,10 @@ impl Chrome {
         if !self.state.onboarding && self.settings.as_ref().is_some_and(|s| s.first_run) {
             self.close_settings(cx);
         }
+        let sites = self.state.site_devices.len();
+        if let Some(settings) = &mut self.settings {
+            settings.set_sites(sites, cx);
+        }
         let tab_ids: std::collections::HashSet<String> = self
             .state
             .spaces
@@ -603,6 +565,11 @@ impl Chrome {
                         .map(|t| format!("tab:{}", t.id)),
                 )
             })
+            .chain(
+                self.devices_in_use
+                    .iter()
+                    .map(|(id, _)| format!("in-use:{id}")),
+            )
             .collect();
         self.handles
             .retain(|key, _| live.contains(key) || !key.contains(':'));
@@ -700,20 +667,6 @@ impl Chrome {
         None
     }
 
-    /// The open "Play protected content on <origin>?" prompts: tab id to the origin shown (#89).
-    /// The active tab's prompt is drawn at the top of the content card; it does not block the
-    /// page. Answered with a [`ProtectedContentReply`].
-    pub fn set_protected_content_prompts(
-        &mut self,
-        prompts: HashMap<String, String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.protected_prompts != prompts {
-            self.protected_prompts = prompts;
-            cx.notify();
-        }
-    }
-
     /// Whether the running build is outdated (#29): the sidebar then shows a quiet notice until
     /// the user dismisses it, for this run.
     pub fn set_build_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
@@ -728,41 +681,6 @@ impl Chrome {
     pub fn set_downloads(&mut self, downloads: Vec<Download>, cx: &mut Context<Self>) {
         if self.downloads != downloads {
             self.downloads = downloads;
-            cx.notify();
-        }
-    }
-
-    /// Answers the tab's prompt. A button counts only once the prompt was on screen, unmoved,
-    /// for [`PROMPT_INPUT_DELAY`]; for Enter/Space (`Activation::Key`) the button must also have
-    /// taken focus after that. Escape (`Activation::Escape`) counts at once.
-    fn answer_protected_content(
-        &mut self,
-        tab_id: &str,
-        allow: bool,
-        activation: Activation,
-        cx: &mut Context<Self>,
-    ) {
-        let settled_at = self
-            .protected_shown
-            .as_ref()
-            .filter(|(tab, _, _)| tab == tab_id)
-            .map(|(_, _, since)| *since + PROMPT_INPUT_DELAY)
-            .filter(|at| *at <= Instant::now());
-        let counts = match activation {
-            Activation::Escape => true,
-            Activation::Click => settled_at.is_some(),
-            Activation::Key => settled_at
-                .zip(self.protected_focused)
-                .is_some_and(|(settled, focused)| focused >= settled),
-        };
-        if !counts {
-            return;
-        }
-        if self.protected_prompts.remove(tab_id).is_some() {
-            cx.emit(ProtectedContentReply {
-                tab_id: tab_id.to_owned(),
-                allow,
-            });
             cx.notify();
         }
     }
@@ -1312,9 +1230,7 @@ impl Chrome {
         }
         self.content_bounds = Some(bounds);
         // The card moved or resized, and the prompt with it: its input delay starts again.
-        if let Some((_, _, since)) = &mut self.protected_shown {
-            *since = Instant::now();
-        }
+        self.prompts.wait_again();
         cx.emit(Command::ContentBounds {
             x: f64::from(f32::from(bounds.origin.x)),
             y: f64::from(f32::from(bounds.origin.y)),
@@ -2057,6 +1973,13 @@ impl Chrome {
                 d.child(div().h(px(1.)).bg(look.line))
                     .child(self.downloads_panel(cx))
             })
+            .when(
+                !self.devices_in_use.is_empty() && !self.state.compact,
+                |d| {
+                    d.child(div().h(px(1.)).bg(look.line))
+                        .child(self.devices_in_use_list(cx))
+                },
+            )
             .when(self.build_outdated && !self.build_notice_dismissed, |d| {
                 d.child(div().h(px(1.)).bg(look.line))
                     .child(self.build_notice(cx))
@@ -2456,22 +2379,12 @@ impl Chrome {
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
         let tab = active_tab(&self.state);
-        // The input delay restarts whenever another prompt (tab or origin) comes on screen.
         // Settings cover the prompt: it is not on screen.
-        let shown = tab.filter(|_| self.settings.is_none()).and_then(|t| {
-            let origin = self.protected_prompts.get(&t.id)?;
-            Some((t.id.clone(), origin.clone()))
-        });
-        match (&shown, &self.protected_shown) {
-            (Some((t, o)), Some((st, so, _))) if t == st && o == so => {}
-            (Some((t, o)), _) => {
-                self.protected_shown = Some((t.clone(), o.clone(), Instant::now()))
-            }
-            (None, _) => self.protected_shown = None,
-        }
-        let protected_prompt = tab
+        let asking = tab
             .filter(|_| self.settings.is_none())
-            .and_then(|tab| self.protected_content_prompt(&tab.id, cx));
+            .map(|tab| tab.id.clone());
+        self.prompts.on_screen(asking.as_deref());
+        let prompt = asking.and_then(|tab_id| self.prompt_view(&tab_id, cx));
         let settings = self
             .is_settings_open()
             .then(|| self.settings_view(cx))
@@ -2542,8 +2455,11 @@ impl Chrome {
                     .children(vim)
                     .children(find)
                     .when_some(dialog, |d, dialog| d.child(dialog))
-                    .when_some(protected_prompt, |d, prompt| d.child(prompt))
+                    .children(prompt)
                     .children(settings)
+                    .when(self.state.compact, |d| {
+                        d.children(self.devices_in_use_overlay(cx))
+                    })
                     .children(self.vim_help_view(cx))
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
@@ -2555,136 +2471,16 @@ impl Chrome {
             )
     }
 
-    /// "Play protected content on <origin>?" with Allow / Not now, at the top of the card
-    /// (#89). Not modal: the page stays usable; the origin is the tab's page, never page text.
-    fn protected_content_prompt(
-        &self,
-        tab_id: &str,
-        cx: &Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let origin = self.protected_prompts.get(tab_id)?.clone();
-        let t = &self.theme;
+    /// The box of a check box.
+    fn check_mark(&self, checked: bool) -> Div {
         let look = self.look();
-        let title = format!("Play protected content on {origin}?");
-        let button = |key: &'static str, label: &'static str, handle: &FocusHandle, allow: bool| {
-            let id = tab_id.to_owned();
-            div()
-                .id(key)
-                .debug_selector(move || key.into())
-                .track_focus(handle)
-                .role(Role::Button)
-                .aria_label(label)
-                .h(px(t.size.row_height))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .rounded(px(t.radius.small))
-                .text_size(px(t.font.row))
-                .text_color(if allow { look.ink } else { look.ink_2 })
-                .bg(if allow {
-                    look.active
-                } else {
-                    gpui::transparent_black()
-                })
-                .hover(move |s| s.bg(look.hover).text_color(look.ink))
-                .active(move |s| s.bg(look.active))
-                .border(px(look.ring_width))
-                .border_color(gpui::transparent_black())
-                .focus_visible(move |s| s.border_color(look.ring))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.answer_protected_content(&id, allow, Activation::Click, cx)
-                }))
-                .child(label)
-        };
-        let id = tab_id.to_owned();
-        let (allow, not_now) = (self.protected_allow.clone(), self.protected_not_now.clone());
-        let panel = div()
-            .id("protected-content")
-            .debug_selector(|| "protected-content".into())
-            .occlude()
-            .role(Role::Dialog)
-            .aria_label(title.clone())
-            .w(px(t.size.command_bar_width * 0.75))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(16.))
-            .rounded(px(t.radius.overlay))
-            .bg(t.color.overlay)
+        div()
+            .size(px(14.))
+            .flex_none()
+            .rounded(px(4.))
             .border_1()
-            .border_color(look.line)
-            .shadow(vec![BoxShadow {
-                color: t.color.shadow.into(),
-                offset: point(px(0.), px(12.)),
-                blur_radius: px(32.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            // Enter or Space activates the focused button; Escape is Not now.
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
-                match e.keystroke.key.as_str() {
-                    "escape" => this.answer_protected_content(&id, false, Activation::Escape, cx),
-                    "enter" | "space" if allow.is_focused(window) => {
-                        this.answer_protected_content(&id, true, Activation::Key, cx)
-                    }
-                    "enter" | "space" if not_now.is_focused(window) => {
-                        this.answer_protected_content(&id, false, Activation::Key, cx)
-                    }
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }))
-            .child(
-                div()
-                    .debug_selector(|| "protected-content-title".into())
-                    .text_size(px(t.font.input))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.ink)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(t.font.row))
-                    .text_color(look.ink_2)
-                    .child(
-                        "The page wants DRM-protected video or audio. Allow downloads \
-                         Google\u{2019}s Widevine module and keeps it and the list of revoked \
-                         certificates up to date from Google\u{2019}s servers. It works after a \
-                         restart; turn it off again in the command bar.",
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(button(
-                        "protected-content-not-now",
-                        "Not now",
-                        &self.protected_not_now,
-                        false,
-                    ))
-                    .child(button(
-                        "protected-content-allow",
-                        "Allow",
-                        &self.protected_allow,
-                        true,
-                    )),
-            );
-        Some(
-            div()
-                .absolute()
-                .top(px(16.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .px(px(16.))
-                .child(panel)
-                .into_any_element(),
-        )
+            .border_color(look.ink_3)
+            .when(checked, |d| d.bg(look.ring).border_color(look.ring))
     }
 
     /// The open question over the whole window; the page and the sidebar get no pointer input.
@@ -3103,15 +2899,7 @@ impl Chrome {
                         cx.notify();
                     }
                 }))
-                .child(
-                    div()
-                        .size(px(14.))
-                        .flex_none()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(look.ink_3)
-                        .when(checked, |d| d.bg(look.ring).border_color(look.ring)),
-                )
+                .child(self.check_mark(checked))
                 .child("Don’t allow more dialogs from this site")
         });
         let id = tab_id.to_owned();

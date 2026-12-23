@@ -9,13 +9,13 @@ use gpui::{
     MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use kivo_chrome::{
-    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, Hint, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply,
+    Chrome, DeviceReply, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
+    FindAction, FindKind, Hint, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply,
     ProtectedContentReply, Theme, VimLabel, in_memory,
 };
-use kivo_model::Split;
 use kivo_model::downloads::{Download, DownloadState};
 use kivo_model::{Command, SearchEngine, State};
+use kivo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
     chrome: Entity<Chrome>,
@@ -1440,6 +1440,15 @@ fn reply(tab: &str, allow: bool) -> ProtectedContentReply {
     }
 }
 
+/// Presses keys one after the other, down and up: GPUI presses a button when the key comes up.
+fn press(h: &mut Harness<'_>, keys: &'static str) {
+    for key in keys.split(' ') {
+        h.cx.simulate_keystrokes(key);
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        h.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    }
+}
+
 fn wait_out_the_input_delay(h: &mut Harness<'_>) {
     std::thread::sleep(PROMPT_INPUT_DELAY + Duration::from_millis(50));
     h.cx.run_until_parked();
@@ -1494,12 +1503,12 @@ async fn an_ignored_early_click_leaves_no_focus_for_a_later_key(cx: &mut TestApp
         // or a later Space (video play/pause) or Enter would answer it.
         click(&mut h, "protected-content-allow".into());
         wait_out_the_input_delay(&mut h);
-        h.cx.simulate_keystrokes(key);
+        press(&mut h, key);
         assert_eq!(*replies.borrow(), [], "{key}");
         assert!(h.cx.debug_bounds("protected-content").is_some(), "{key}");
         // Focus that comes back to Allow after the prompt settled counts.
         h.cx.simulate_keystrokes("tab shift-tab");
-        h.cx.simulate_keystrokes(key);
+        press(&mut h, key);
         assert_eq!(*replies.borrow(), [reply(&id, true)], "{key}");
     }
 }
@@ -2528,4 +2537,265 @@ impl gpui::Render for ClickCounter {
             .size_full()
             .on_mouse_down(MouseButton::Left, move |_, _, _| *clicked.borrow_mut() += 1)
     }
+}
+
+const BOTH: Devices = Devices {
+    camera: true,
+    microphone: true,
+};
+const CAMERA: Devices = Devices {
+    camera: true,
+    microphone: false,
+};
+
+/// Asks for `devices` in `tab` (as the app does) and collects the answers.
+fn ask_for_devices(
+    h: &mut Harness<'_>,
+    tab: &str,
+    devices: Devices,
+) -> Rc<RefCell<Vec<DeviceReply>>> {
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let (log, chrome) = (replies.clone(), h.chrome.clone());
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, reply: &DeviceReply, _| {
+            log.borrow_mut().push(reply.clone())
+        })
+        .detach();
+    });
+    show_device_prompt(h, tab, devices);
+    replies
+}
+
+fn show_device_prompt(h: &mut Harness<'_>, tab: &str, devices: Devices) {
+    let origin = "https://a.example".to_owned();
+    let prompts = [(tab.to_owned(), DeviceUse { origin, devices })].into();
+    h.chrome
+        .update(h.cx, |c, cx| c.set_device_prompts(prompts, cx));
+    h.cx.run_until_parked();
+}
+
+fn device_reply(tab: &str, allow: bool, remember: bool) -> DeviceReply {
+    DeviceReply {
+        tab_id: tab.into(),
+        allow,
+        remember,
+    }
+}
+
+fn a11y(h: &mut Harness<'_>) -> String {
+    h.cx.run_until_parked();
+    h.cx.update(|window, _| window.debug_a11y_tree_json())
+        .expect("a11y tree built")
+}
+
+#[gpui::test]
+async fn the_device_prompt_names_site_and_devices_and_waits(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let id = tab_ids(&h)[0].clone();
+    let replies = ask_for_devices(&mut h, &id, BOTH);
+    let json = a11y(&mut h);
+    let title = "Let https://a.example use your camera and microphone?";
+    assert!(json.contains(title), "{json}");
+    // No answer, and no tick, by a click that was meant for the page.
+    click(&mut h, "devices-allow".into());
+    click(&mut h, "devices-remember".into());
+    assert_eq!(*replies.borrow(), []);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-allow".into());
+    assert_eq!(*replies.borrow(), [device_reply(&id, true, false)]);
+    assert!(!shown(&mut h, "devices"));
+}
+
+#[gpui::test]
+async fn a_device_prompt_that_asks_for_more_waits_again(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = ask_for_devices(&mut h, &id, CAMERA);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-remember".into());
+    show_device_prompt(&mut h, &id, BOTH);
+    click(&mut h, "devices-allow".into());
+    assert_eq!(*replies.borrow(), []);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-allow".into());
+    // The tick was for another question.
+    assert_eq!(*replies.borrow(), [device_reply(&id, true, false)]);
+}
+
+#[gpui::test]
+async fn a_device_answer_is_remembered_only_if_the_user_ticks_it(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    for (button, allow) in [("devices-allow", true), ("devices-block", false)] {
+        let replies = ask_for_devices(&mut h, &id, BOTH);
+        wait_out_the_input_delay(&mut h);
+        click(&mut h, "devices-remember".into());
+        click(&mut h, button.into());
+        assert_eq!(*replies.borrow(), [device_reply(&id, allow, true)]);
+    }
+    // Escape only refuses this once, also with the tick.
+    let replies = ask_for_devices(&mut h, &id, BOTH);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-remember".into());
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*replies.borrow(), [device_reply(&id, false, false)]);
+}
+
+#[gpui::test]
+async fn the_device_prompt_works_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.update(|window, _| window.activate_window());
+    let id = tab_ids(&h)[0].clone();
+    let replies = ask_for_devices(&mut h, &id, BOTH);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-remember".into());
+    // Space takes the tick off again; then Block, then Allow.
+    press(&mut h, "space tab tab enter");
+    assert_eq!(*replies.borrow(), [device_reply(&id, true, false)]);
+}
+
+#[gpui::test]
+async fn devices_go_before_protected_content(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let protected = protected_prompt(&mut h, &id, "https://a.example");
+    let devices = ask_for_devices(&mut h, &id, BOTH);
+    assert!(shown(&mut h, "devices") && !shown(&mut h, "protected-content"));
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-block".into());
+    assert_eq!(devices.borrow().len(), 1);
+    assert!(shown(&mut h, "protected-content"));
+    // The second click of a double click does not answer the next prompt.
+    click(&mut h, "protected-content-not-now".into());
+    assert_eq!(*protected.borrow(), []);
+}
+
+fn set_in_use(h: &mut Harness<'_>, tabs: &[(&str, &str, Devices)]) {
+    let tabs = tabs.iter().map(|(id, origin, devices)| {
+        let origin = (*origin).to_owned();
+        let devices = *devices;
+        ((*id).to_owned(), DeviceUse { origin, devices })
+    });
+    let tabs = tabs.collect();
+    h.chrome
+        .update(h.cx, |c, cx| c.set_devices_in_use(tabs, cx));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn devices_in_use_are_shown_for_every_tab_and_lead_to_it(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let ids = tab_ids(&h);
+    let (first, second) = (
+        format!("in-use-{}", ids[0]).leak() as &'static str,
+        format!("in-use-{}", ids[1]).leak() as &'static str,
+    );
+    assert!(!shown(&mut h, first));
+    set_in_use(
+        &mut h,
+        &[
+            (&ids[0], "https://a.example", BOTH),
+            (&ids[1], "https://b.example", CAMERA),
+        ],
+    );
+    assert!(shown(&mut h, first) && shown(&mut h, second));
+    let json = a11y(&mut h);
+    for text in [
+        "https://a.example uses your camera and microphone",
+        "https://b.example uses your camera",
+    ] {
+        assert!(json.contains(text), "{text}: {json}");
+    }
+    click(&mut h, first.into());
+    assert_eq!(h.user_commands(), [activate(&ids[0])]);
+    // In compact mode there is no sidebar: over the page.
+    h.cx.simulate_keystrokes("ctrl-s");
+    let mut state = h.state.borrow().clone();
+    state.compact = true;
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    let bounds = {
+        assert!(shown(&mut h, first));
+        h.cx.debug_bounds(first).unwrap()
+    };
+    let (x, _, width, _) = card(&h);
+    assert!(f32::from(bounds.left()) > x + width / 2.);
+    set_in_use(&mut h, &[]);
+    assert!(!shown(&mut h, first));
+}
+
+#[gpui::test]
+async fn the_settings_list_remembered_sites_and_remove_them(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let tab = state.spaces[0].tabs[0].id.clone();
+    let mut h = open(state.clone(), cx).await;
+    h.cx.simulate_accessibility_activation();
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "site-devices"), "nothing to list");
+    state.remember_devices(&tab, "https://a.example", BOTH, true);
+    state.remember_devices(&tab, "https://b.example", CAMERA, false);
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    assert!(shown(&mut h, "site-devices"));
+    let json = a11y(&mut h);
+    for text in ["Allowed: camera and microphone", "Blocked: camera"] {
+        assert!(json.contains(text), "{text}: {json}");
+    }
+    click(&mut h, "forget-site-1".into());
+    let forget = |origin: &str| Command::ForgetSiteDevices {
+        storage: None,
+        origin: origin.into(),
+    };
+    assert_eq!(h.user_commands(), [forget("https://b.example")]);
+    // The harness applied it, as the app does. The focus went to the site before.
+    assert!(!shown(&mut h, "forget-site-1") && shown(&mut h, "forget-site-0"));
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands().last(), Some(&forget("https://a.example")));
+    assert!(!shown(&mut h, "site-devices"));
+}
+
+#[gpui::test]
+async fn a_prompt_that_goes_away_gives_its_focus_up(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let stranded = |h: &mut Harness<'_>| {
+        let chrome = h.chrome.clone();
+        h.cx.update(|window, cx| chrome.read(cx).is_focus_on_a_gone_prompt(window))
+    };
+    ask_for_devices(&mut h, &ids[1], BOTH);
+    wait_out_the_input_delay(&mut h);
+    assert!(!stranded(&mut h));
+    click(&mut h, "devices-remember".into());
+    assert!(!stranded(&mut h), "it is still there");
+    // Another tab, a page that goes, another question.
+    let state = h.state.borrow().clone();
+    let mut other = state.clone();
+    other.apply(activate(&ids[0])).unwrap();
+    h.chrome.update(h.cx, |c, cx| c.set_state(other, cx));
+    assert!(stranded(&mut h));
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    show_device_prompt(&mut h, &ids[1], CAMERA);
+    show_device_prompt(&mut h, &ids[1], BOTH);
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-remember".into());
+    h.chrome
+        .update(h.cx, |c, cx| c.set_device_prompts([].into(), cx));
+    assert!(stranded(&mut h));
+}
+
+#[gpui::test]
+async fn the_page_gets_the_focus_back_after_the_last_site_was_removed(cx: &mut TestAppContext) {
+    let (mut h, page) = settings_over_a_focused_page(cx).await;
+    let mut state = h.state.borrow().clone();
+    let tab = tab_ids(&h)[0].clone();
+    state.remember_devices(&tab, "https://a.example", BOTH, true);
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    click(&mut h, "forget-site-0".into());
+    assert!(!shown(&mut h, "site-devices"));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
 }

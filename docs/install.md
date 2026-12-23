@@ -43,7 +43,8 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 ## Known limits of the beta
 
 - Videos that a site offers only as H.264 or AAC do not play.
-- No video calls: camera, microphone, location and notifications are refused for every site.
+- Location, notifications and sharing the screen are refused for every site. Camera and microphone
+  work, but not for a call embedded from another site.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
 - Uploading a whole folder and dropping files into a page do not work yet.

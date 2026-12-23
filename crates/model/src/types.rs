@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::devices::SiteDevices;
 use crate::input::SearchEngine;
 
 /// The full browser state: the chrome renders it after every change, the app saves it as the
@@ -42,6 +43,9 @@ pub struct State {
     /// Where typed words are searched.
     #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
     pub search_engine: SearchEngine,
+    /// The remembered answers about camera and microphone (#150), one entry per site and storage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub site_devices: Vec<SiteDevices>,
     /// The tabs the user closed, newest last, for [`Command::ReopenTab`]. In memory only.
     #[serde(skip)]
     pub closed: Vec<ClosedTab>,
@@ -257,6 +261,11 @@ pub enum Command {
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {
         enabled: bool,
+    },
+    /// Remove the remembered answers about camera and microphone for a site (#150).
+    ForgetSiteDevices {
+        storage: Option<String>,
+        origin: String,
     },
     /// Turn the see-through window ground on or off; takes effect at once.
     SetGlass {

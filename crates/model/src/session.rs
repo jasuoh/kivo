@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::apply::{DEFAULT_COLOR, check_color, new_id};
-use crate::input::{is_web_url, loadable_url};
+use crate::input::{is_web_url, loadable_url, origin};
 use crate::types::State;
 
 impl State {
@@ -68,7 +68,9 @@ impl State {
     /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
     ///   its ratio is clamped to 0.2–0.8;
     /// - a storage id that is not a UUID (it names a folder) or that was seen before is replaced
-    ///   by a new one: a separate space never shares another's logins (#10).
+    ///   by a new one: a separate space never shares another's logins (#10);
+    /// - remembered answers about camera and microphone without a storage in use, for something that
+    ///   is no web origin, or for a site seen before are dropped.
     fn sanitize(&mut self) {
         let mut space_ids = HashSet::new();
         self.spaces.retain(|s| space_ids.insert(s.id.clone()));
@@ -131,6 +133,13 @@ impl State {
                 space.split = None;
             }
         }
+        self.drop_unused_site_devices();
+        let mut sites = HashSet::new();
+        self.site_devices.retain(|s| {
+            is_web_url(&s.origin)
+                && origin(&s.origin) == s.origin
+                && sites.insert((s.storage.clone(), s.origin.clone()))
+        });
     }
 }
 

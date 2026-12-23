@@ -202,6 +202,6 @@ fn is_ipv4(host: &str) -> bool {
 }
 
 /// Whether a serialized URL is an `http:` or `https:` page (what history and bookmarks keep).
-pub(crate) fn is_web_url(url: &str) -> bool {
+pub fn is_web_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
