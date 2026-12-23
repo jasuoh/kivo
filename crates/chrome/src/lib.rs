@@ -16,7 +16,7 @@ pub mod theme;
 
 pub use assets::Assets;
 pub use chrome::{
-    Chrome, DownloadAction, ExitFullscreen, FindAction, FindKind, PROMPT_INPUT_DELAY,
+    Chrome, DownloadAction, ExitFullscreen, FindAction, FindKind, Hint, PROMPT_INPUT_DELAY,
     ProtectedContentReply, VimLabel,
 };
 pub use dialog::{DialogKind, DialogReply, DialogRequest};

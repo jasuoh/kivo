@@ -32,6 +32,10 @@ pub enum VimAction {
     HalfPage(i8),
     Top,
     Bottom,
+    /// Labels on everything clickable; `new_tab` opens a link in a new tab.
+    Hints {
+        new_tab: bool,
+    },
     Find,
     FindNext {
         forward: bool,
@@ -74,6 +78,8 @@ pub(crate) enum Step {
     /// Take the focus out of the page's text field.
     LeaveField,
     Do(VimAction),
+    /// Typed after `f`: for the link hints.
+    ToHints(Keystroke),
     /// The mode changed.
     Mode(VimMode),
 }
@@ -115,6 +121,8 @@ fn meaning(key: &Keystroke) -> Option<Meaning> {
         "u" => HalfPage(-1),
         "g" => return Some(Meaning::Twice(Top)),
         "G" => Bottom,
+        "f" => Hints { new_tab: false },
+        "F" => Hints { new_tab: true },
         "/" => Find,
         "n" => FindNext { forward: true },
         "N" => FindNext { forward: false },
@@ -264,12 +272,26 @@ impl Vim {
     /// Text of an input method reached the page, which reports no keys for it.
     pub(crate) fn text(&mut self, now: Instant) -> Vec<Step> {
         self.last_key = Some(now);
+        self.guessed |= !self.insert;
         if self.queue.is_empty() {
             return Vec::new();
         }
         self.asked = None;
-        self.guessed = true;
         self.flush()
+    }
+
+    /// Text for a field was typed, but the click into the field did not come: the rest of the text is
+    /// no command either. Insert ends as in [`Vim::new_document`].
+    pub(crate) fn lost_click(&mut self, now: Instant) -> Vec<Step> {
+        self.last_key = Some(now);
+        if self.insert {
+            return Vec::new();
+        }
+        self.asked = None;
+        let mut steps = self.flush();
+        steps.push(self.start_insert(false));
+        self.ends_when_quiet = true;
+        steps
     }
 
     /// The waiting keys go to the page.
@@ -308,6 +330,7 @@ impl Vim {
 
     fn end_insert(&mut self) -> Step {
         self.insert = false;
+        self.guessed = false;
         Step::Mode(VimMode::Normal)
     }
 
@@ -375,6 +398,9 @@ impl Vim {
                 continue;
             };
             steps.push(Step::Do(action));
+            if let VimAction::Hints { .. } = action {
+                steps.extend(self.queue.drain(..).map(Step::ToHints));
+            }
             if !action.stays() {
                 self.queue.clear();
             }
@@ -484,6 +510,8 @@ mod tests {
             ("u", A::HalfPage(-1)),
             ("gg", A::Top),
             ("G", A::Bottom),
+            ("f", A::Hints { new_tab: false }),
+            ("F", A::Hints { new_tab: true }),
             ("/", A::Find),
             ("n", A::FindNext { forward: true }),
             ("N", A::FindNext { forward: false }),
@@ -599,6 +627,21 @@ mod tests {
         d.wait(5000);
         assert_eq!(d.vim.text(d.now), []);
         assert_eq!(d.vim.new_document(d.now), [], "still typing");
+        // Nobody knows whether the first letter of a word, "ê" perhaps, went into a field.
+        let mut d = Driver::new();
+        assert_eq!(d.vim.text(d.now), []);
+        assert_eq!(d.vim.new_document(d.now), [Mode(VimMode::Insert)]);
+    }
+
+    #[test]
+    fn insert_that_the_user_left_does_not_come_back_with_the_next_document() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("a"));
+        d.vim.timeout(id);
+        assert_eq!(d.vim.new_document(d.now), [Mode(VimMode::Insert)]);
+        d.press(named("escape"));
+        assert_eq!(d.vim.mode(), VimMode::Normal);
+        assert_eq!(d.vim.new_document(d.now), []);
     }
 
     #[test]
@@ -758,6 +801,36 @@ mod tests {
                 Do(A::Reload)
             ]
         );
+    }
+
+    #[test]
+    fn keys_after_f_are_for_the_hints() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("jfsa"));
+        assert_eq!(
+            d.vim.answer(id, false),
+            [
+                Do(A::Scroll { x: 0, y: 1 }),
+                Do(A::Hints { new_tab: false }),
+                ToHints(typed('s')),
+                ToHints(typed('a'))
+            ]
+        );
+    }
+
+    #[test]
+    fn text_after_a_click_that_did_not_come_runs_nothing() {
+        let mut d = Driver::new();
+        assert_eq!(d.vim.lost_click(d.now), [Mode(VimMode::Insert)]);
+        assert_eq!(d.vim.ends_after(), Some(QUIET));
+        assert_eq!(d.vim.new_document(d.now), []);
+        assert_eq!(d.type_text("onx"), to_page("onx"));
+        d.wait(1000);
+        assert_eq!(d.vim.quiet(d.now)[0], Mode(VimMode::Normal));
+        // Escape ends it at once.
+        d.vim.lost_click(d.now);
+        d.press(named("escape"));
+        assert_eq!(d.vim.mode(), VimMode::Normal);
     }
 
     #[test]

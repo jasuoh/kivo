@@ -21,7 +21,7 @@ the browser.** Therefore:
 - **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
   (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
   from a renderer process, with one exception. Nothing a page runs can produce a `Command`.
-  A second exception, only while Vim mode is on, is a question the browser asks (below).
+  A second exception, only while Vim mode is on, are questions the browser asks (below).
   The process message (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
@@ -29,13 +29,18 @@ the browser.** Therefore:
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
-- **Vim mode asks the page one question (#135).** Before a key runs a command, the browser asks
-  whether a text field has the focus. It asks over CEF's in-process DevTools protocol (no port is
+- **Vim mode asks the page two things (#135, #136).** Before a key runs a command, the browser asks
+  whether a text field has the focus; after `f` or `F` it asks where the links, buttons and fields in
+  view are, and once a label is typed, where that one is now. It asks over CEF's in-process DevTools protocol (no port is
   open): `crates/webview/src/ask.js` runs in an isolated world named `kivo`, which the page can
-  neither see nor change, and only when the browser asks. The answer is untrusted: only yes or no is
-  read from it, answers over 256 KiB are dropped, and a late one is ignored. A page that lies or does
+  neither see nor change, and only when the browser asks. The answer is untrusted: only yes or no,
+  and at most 1000 places inside the view with "is a link", are read from it, never text. Answers over
+  256 KiB are dropped, and a late one is ignored. A page that lies or does
   not answer within 150 ms can only cause one thing: the key counts as typed, or as the command the
-  user pressed. Commands come from the user's keys alone, and only from the page with the keyboard
+  user pressed. A label is an ordinary click on that page at the place it names: a target that is gone,
+  covered or something else by then is not clicked, and the click cannot reach the chrome. These two
+  answers may take 1 s; after that the labels, or the click, and the letters typed for them are dropped. Text typed on
+  after a click that did not come goes to the page until one second passes without a key. Commands come from the user's keys alone, and only from the page with the keyboard
   focus. While the user types, nothing a page does ends insert mode. No DevTools
   domain is enabled, and the observer that receives the answers is removed after the last one.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests

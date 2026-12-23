@@ -4,7 +4,7 @@
 //! reserved ones; the webview refuses them again ([`keys::is_reserved`]). Its key listeners sit
 //! on its own node inside the content card, never on the window's outermost node with key
 //! listeners (gpui 0.3 still calls that one after an interceptor stopped a key). Mouse and
-//! wheel events reach the page only while its hitbox is hovered, so a chrome overlay that
+//! wheel events reach the page only while the mouse is over its hitbox, so a chrome overlay that
 //! occludes it (command bar, toast) keeps every event.
 
 use std::collections::HashSet;
@@ -22,7 +22,8 @@ use gpui::{
     Window, div, prelude::*, px, relative, size,
 };
 
-use crate::ask::{Answer, Question};
+use crate::ask::{Answer, Question, Target};
+use crate::hints::{Hinting, Hints, Typed};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
 use crate::vim::{Step, Vim, VimAction, VimMode, types_text};
@@ -33,6 +34,8 @@ const PIXELS_PER_LINE: f32 = 40.0;
 const VIM_SCROLL: i32 = 60;
 /// How long a key waits for the page to say whether a text field has the focus.
 const VIM_ANSWER: Duration = Duration::from_millis(150);
+/// How long a page may take to say where its links are; nothing else waits for that.
+const HINTS_ANSWER: Duration = Duration::from_secs(1);
 
 /// One web page drawn into the window. Emits [`Event`]s; drop it (or call [`Page::close`]) to
 /// destroy the CEF browser.
@@ -52,6 +55,10 @@ pub struct WebView {
     /// Keys that went down without the page seeing it: nor does it see them come up.
     vim_keys: HashSet<String>,
     vim_quiet: Task<()>,
+    /// Link hints, from `f` to the click.
+    hinting: Option<Hinting>,
+    /// The last question about hints.
+    hint_question: u64,
     _pump: Task<()>,
     _focus: [Subscription; 2],
 }
@@ -101,7 +108,10 @@ impl WebView {
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = [
             cx.on_focus(&focus, window, |this, _, _| this.page.set_focus(true)),
-            cx.on_blur(&focus, window, |this, _, _| this.page.set_focus(false)),
+            cx.on_blur(&focus, window, |this, _, cx| {
+                this.page.set_focus(false);
+                this.close_hints(cx);
+            }),
         ];
         Self {
             page,
@@ -115,6 +125,8 @@ impl WebView {
             vim: None,
             vim_keys: HashSet::new(),
             vim_quiet: Task::ready(()),
+            hinting: None,
+            hint_question: 0,
             _pump: pump,
             _focus: subscriptions,
         }
@@ -142,13 +154,18 @@ impl WebView {
                     self.vim(cx, Vim::loaded);
                 }
             }
-            Msg::NewDocument => self.vim(cx, |vim| vim.new_document(Instant::now())),
+            Msg::NewDocument => {
+                self.lose_hints(cx);
+                self.vim(cx, |vim| vim.new_document(Instant::now()))
+            }
             Msg::NoAnswer => self.page.answered(),
             Msg::Answer { id, answer } => {
                 self.page.answered();
                 match answer {
                     Answer::Focus { editing } => self.vim(cx, |vim| vim.answer(id, editing)),
                     Answer::Left => {}
+                    Answer::Hints(targets) => self.hints_found(id, targets, cx),
+                    Answer::Where(target) => self.hint_click(id, target, cx),
                 }
             }
         }
@@ -162,6 +179,7 @@ impl WebView {
         self.vim = on.then(Vim::default);
         self.vim_keys.clear();
         if !on {
+            self.close_hints(cx);
             self.page.stop_asking();
         }
         cx.emit(Event::VimMode(VimMode::Normal));
@@ -198,6 +216,11 @@ impl WebView {
                 }
                 Step::LeaveField => self.page.ask(0, Question::LeaveField),
                 Step::Do(action) => self.vim_do(action, cx),
+                Step::ToHints(key) => {
+                    if !self.hint_key(&key, cx) {
+                        self.vim(cx, |vim| vim.key(key, Instant::now()));
+                    }
+                }
                 Step::Mode(mode) => cx.emit(Event::VimMode(mode)),
             }
         }
@@ -222,7 +245,115 @@ impl WebView {
             VimAction::HalfPage(down) => scroll(0, -i32::from(down) * height / 2),
             VimAction::Top => self.press(&named("home")),
             VimAction::Bottom => self.press(&named("end")),
+            VimAction::Hints { new_tab } => {
+                self.close_hints(cx);
+                self.hinting = Some(Hinting::new(new_tab));
+                self.ask_for_hints(Question::Hints, cx);
+            }
             action => cx.emit(Event::Vim(action)),
+        }
+    }
+
+    fn ask_for_hints(&mut self, question: Question, cx: &mut Context<Self>) {
+        self.hint_question += 1;
+        let id = self.hint_question;
+        self.page.ask(id, question);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HINTS_ANSWER).await;
+            this.update(cx, |this, cx| {
+                let waits = this.hinting.as_ref().is_some_and(Hinting::is_asking);
+                if waits && this.hint_question == id {
+                    this.lose_hints(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The page said what can be clicked: shows the labels. Keys typed since `f` belong to them.
+    fn hints_found(&mut self, id: u64, targets: Vec<Target>, cx: &mut Context<Self>) {
+        let current = self.hint_question == id;
+        let Some(hinting) = self.hinting.as_mut().filter(|_| current) else {
+            return;
+        };
+        if targets.is_empty() {
+            self.lose_hints(cx);
+            return;
+        }
+        let typed = hinting.show(Hints::new(targets));
+        cx.emit(Event::Hints(hinting.shown()));
+        for key in typed {
+            self.hint_key(&key, cx);
+        }
+    }
+
+    /// A key while there are hints. Returns whether it was one for them.
+    fn hint_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(hinting) = &mut self.hinting else {
+            return false;
+        };
+        match hinting.key(key) {
+            Typed::Nothing => {}
+            Typed::Changed => cx.emit(Event::Hints(hinting.shown())),
+            Typed::Close => self.close_hints(cx),
+            Typed::CloseAndGoOn => {
+                self.lose_hints(cx);
+                return false;
+            }
+            Typed::Click(number) => {
+                cx.emit(Event::Hints(Vec::new()));
+                // The page may have moved it, or put something else there.
+                self.ask_for_hints(Question::Where(number), cx);
+            }
+        }
+        true
+    }
+
+    /// The page said where the chosen target is now: an ordinary click there. Without a target
+    /// nothing is clicked, and what was typed after the label is dropped with it.
+    fn hint_click(&mut self, id: u64, target: Option<Target>, cx: &mut Context<Self>) {
+        if self.hint_question != id {
+            return;
+        }
+        let Some(Target { x, y, link, .. }) = target else {
+            self.lose_hints(cx);
+            return;
+        };
+        let Some(hinting) = self.hinting.take() else {
+            return;
+        };
+        let modifiers = Modifiers {
+            control: hinting.new_tab && link && !cfg!(target_os = "macos"),
+            platform: hinting.new_tab && link && cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        let down = Self::mouse_flags(&modifiers, Some(MouseButton::Left));
+        let up = Self::mouse_flags(&modifiers, None);
+        let left = cef::MouseButtonType::LEFT;
+        self.page.mouse_move(x, y, up, false);
+        self.page.mouse_click(x, y, left, false, 1, down);
+        self.page.mouse_click(x, y, left, true, 1, up);
+        self.vim(cx, Vim::clicked);
+        // Typed after the label: for the field it opened.
+        for key in hinting.into_waiting() {
+            self.vim(cx, |vim| vim.key(key, Instant::now()));
+        }
+    }
+
+    /// Closes the hints without the user asking for it. Text typed for a field is dropped, and the
+    /// rest of it goes to the page.
+    fn lose_hints(&mut self, cx: &mut Context<Self>) {
+        let typed = self.hinting.as_ref().is_some_and(Hinting::is_typed_into);
+        self.close_hints(cx);
+        if typed {
+            self.vim(cx, |vim| vim.lost_click(Instant::now()));
+        }
+    }
+
+    fn close_hints(&mut self, cx: &mut Context<Self>) {
+        if self.hinting.take().is_some() {
+            cx.emit(Event::Hints(Vec::new()));
         }
     }
 
@@ -281,6 +412,11 @@ impl WebView {
         if k.key == "escape" && self.page.is_fullscreen() {
             // Trust: Escape always leaves fullscreen, whatever the page does with keys.
             self.page.exit_fullscreen();
+            cx.stop_propagation();
+            return;
+        }
+        if self.hint_key(k, cx) {
+            self.vim_keys.insert(k.key.clone());
             cx.stop_propagation();
             return;
         }
@@ -409,6 +545,7 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.lose_hints(cx);
         self.vim(cx, |vim| vim.text(Instant::now()));
         if self.composing.take().is_some() {
             self.page.ime_commit(text);
@@ -425,6 +562,7 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.lose_hints(cx);
         self.vim(cx, |vim| vim.text(Instant::now()));
         let len = text.encode_utf16().count();
         if len == 0 {
@@ -574,7 +712,8 @@ impl Element for PageElement {
             };
             let focus = entity.read(cx).focus.clone();
             window.focus(&focus, cx);
-            entity.update(cx, |this, _| {
+            entity.update(cx, |this, cx| {
+                this.close_hints(cx);
                 // Focus CEF before the click arrives (the focus subscription runs later): a page
                 // that is not focused yet refuses what the click asks for (e.g. fullscreen).
                 this.page.set_focus(true);
@@ -613,14 +752,16 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
+            // `is_hovered` is false after a key press until the mouse moves.
+            if phase != DispatchPhase::Bubble || !hb.should_handle_scroll(window) {
                 return;
             }
             let (dx, dy) = match e.delta {
                 ScrollDelta::Lines(p) => (p.x * PIXELS_PER_LINE, p.y * PIXELS_PER_LINE),
                 ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
             };
-            entity.update(cx, |this, _| {
+            entity.update(cx, |this, cx| {
+                this.close_hints(cx);
                 let (x, y) = this.local(e.position);
                 let flags = keys::cef_modifiers(&e.modifiers);
                 this.page.wheel(x, y, dx as i32, dy as i32, flags);

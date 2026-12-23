@@ -14,7 +14,7 @@ use gpui::{
 };
 use kivo_chrome::{
     BarMode, Chrome, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, ProtectedContentReply, Theme, VimLabel, without_userinfo,
+    FindKind, Hint, ProtectedContentReply, Theme, VimLabel, without_userinfo,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
@@ -938,6 +938,18 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.set_vim_label(tab_id, mode, cx));
                 return;
             }
+            Event::Hints(hints) => {
+                let hints = hints.iter().map(|hint| Hint {
+                    label: hint.label.clone(),
+                    typed: hint.typed,
+                    x: hint.x,
+                    y: hint.y,
+                });
+                let hints = hints.collect();
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_hints(tab_id, hints, cx));
+                return;
+            }
             Event::Vim(action) => {
                 self.on_vim_action(tab_id, *action, window, cx);
                 return;
@@ -1096,7 +1108,8 @@ impl Browser {
             *chooser = None;
         }
         self.chrome.update(cx, |chrome, cx| {
-            chrome.set_vim_label(tab_id, VimLabel::Normal, cx)
+            chrome.set_vim_label(tab_id, VimLabel::Normal, cx);
+            chrome.set_hints(tab_id, Vec::new(), cx);
         });
         self.protected.forget(tab_id);
         self.blocked.remove(tab_id);
@@ -1178,8 +1191,9 @@ impl Browser {
                 });
                 return;
             }
-            // The webview scrolls by itself.
-            VimAction::Scroll { .. }
+            // The webview scrolls and clicks by itself.
+            VimAction::Hints { .. }
+            | VimAction::Scroll { .. }
             | VimAction::HalfPage(_)
             | VimAction::Top
             | VimAction::Bottom => return,

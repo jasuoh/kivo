@@ -17,6 +17,7 @@ use crate::ask::{Answer, Asking};
 use crate::download::PageDownloads;
 use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
+use crate::hints::Hint;
 use crate::keys;
 use crate::log::address;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
@@ -87,6 +88,8 @@ pub enum Event {
     FindRequested,
     /// The user pressed a key of Vim mode that the browser has to carry out.
     Vim(VimAction),
+    /// The link hints to show over the page; empty hides them.
+    Hints(Vec<Hint>),
     /// The page's Vim mode changed; it starts as [`VimMode::Normal`].
     VimMode(VimMode),
     /// Distinct requests the shield blocked on the current page so far; sent again when a new

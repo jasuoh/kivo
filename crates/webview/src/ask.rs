@@ -1,14 +1,15 @@
-//! What Vim mode asks a page: whether a text field has the focus.
+//! What Vim mode asks a page: whether a text field has the focus, and where its links are.
 //!
 //! A named exception to "no JavaScript-to-native bridge" (contract, Trust). The browser asks over
 //! CEF's in-process DevTools protocol (no port is open) and `ask.js` answers from an isolated
 //! world, which the page can neither see nor change. The answer is untrusted data all the same:
-//! only yes or no comes out of [`parse`].
+//! only yes or no and places inside the view come out of [`parse`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
 use cef::*;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::page::{Msg, Page, Shared, lock};
@@ -18,6 +19,7 @@ const SCRIPT: &str = include_str!("ask.js");
 const WORLD: &str = "kivo";
 /// Larger answers are dropped unread; none needs nearly as much.
 const MAX_ANSWER: usize = 256 * 1024;
+const MAX_TARGETS: usize = 1000;
 /// Questions a page may leave open (it hangs, or waits in the debugger); older ones are forgotten.
 const MAX_OPEN: usize = 32;
 
@@ -27,12 +29,38 @@ pub(crate) enum Question {
     Focus,
     /// Take the focus away from it.
     LeaveField,
+    /// Where are the links, buttons and fields that a click reaches?
+    Hints,
+    /// Where is the target with this number of the last [`Question::Hints`] now?
+    Where(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
-    Focus { editing: bool },
+    Focus {
+        editing: bool,
+    },
     Left,
+    Hints(Vec<Target>),
+    /// `None`: it is gone, hidden, covered or something else by now.
+    Where(Option<Target>),
+}
+
+/// Something to click, in view pixels: where to click, and the corner for its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Target {
+    pub x: i32,
+    pub y: i32,
+    pub left: i32,
+    pub top: i32,
+    pub link: bool,
+}
+
+impl Target {
+    fn is_inside(&self, view: (i32, i32)) -> bool {
+        let inside = |x, y| (0..view.0).contains(&x) && (0..view.1).contains(&y);
+        inside(self.x, self.y) && inside(self.left, self.top)
+    }
 }
 
 /// How far a question got: finding the main frame, its isolated world, the answer.
@@ -115,7 +143,12 @@ impl Asking {
     }
 
     /// The result of DevTools call `call`: the next message to send, or the answer.
-    fn result(&mut self, call: i32, result: Option<&[u8]>) -> Option<Result<Vec<u8>, Msg>> {
+    fn result(
+        &mut self,
+        call: i32,
+        result: Option<&[u8]>,
+        view: (i32, i32),
+    ) -> Option<Result<Vec<u8>, Msg>> {
         // Every way out forgets the question; the asker has its own time limit.
         let mut open = self.open.remove(&call)?;
         let result = result?;
@@ -139,7 +172,7 @@ impl Asking {
                 Some(Ok(self.call(open, "Runtime.evaluate", params)))
             }
             Stage::Script => {
-                let answer = parse(open.question, result)?;
+                let answer = parse(open.question, result, view)?;
                 Some(Err(Msg::Answer {
                     id: open.id,
                     answer,
@@ -150,15 +183,18 @@ impl Asking {
 }
 
 fn expression(question: Question) -> String {
-    let what = match question {
-        Question::Focus => "focus",
-        Question::LeaveField => "leave",
+    let (what, number) = match question {
+        Question::Focus => ("focus", 0),
+        Question::LeaveField => ("leave", 0),
+        Question::Hints => ("hints", 0),
+        Question::Where(number) => ("where", number),
     };
-    format!("({SCRIPT})(\"{what}\")")
+    format!("({SCRIPT})(\"{what}\", {number})")
 }
 
-/// Reads the result of `Runtime.evaluate`; `None` for anything unexpected.
-fn parse(question: Question, json: &[u8]) -> Option<Answer> {
+/// Reads the result of `Runtime.evaluate`; `None` for anything unexpected. Targets outside the `view`
+/// are dropped.
+fn parse(question: Question, json: &[u8], view: (i32, i32)) -> Option<Answer> {
     if json.len() > MAX_ANSWER {
         return None;
     }
@@ -170,6 +206,19 @@ fn parse(question: Question, json: &[u8]) -> Option<Answer> {
             Some(Answer::Focus { editing })
         }
         Question::LeaveField => value.is_object().then_some(Answer::Left),
+        Question::Hints => {
+            // The numbers must stay those of the page, so one bad target drops the answer.
+            let targets: Vec<Target> = value.get("targets")?.as_array().and_then(|targets| {
+                let targets = targets.iter().take(MAX_TARGETS);
+                targets.map(|t| Target::deserialize(t).ok()).collect()
+            })?;
+            let inside = targets.iter().all(|t| t.is_inside(view));
+            inside.then_some(Answer::Hints(targets))
+        }
+        Question::Where(_) => {
+            let target = Option::<Target>::deserialize(value.get("target")?).ok()?;
+            Some(Answer::Where(target.filter(|t| t.is_inside(view))))
+        }
     }
 }
 
@@ -191,8 +240,9 @@ wrap_dev_tools_message_observer! {
                 return;
             };
             let result = result.filter(|_| success == 1);
+            let view = shared.view_size();
             // The lock is released before CEF is called again.
-            let next = lock(&shared.asking).result(message_id, result);
+            let next = lock(&shared.asking).result(message_id, result, view);
             match next {
                 Some(Ok(message)) => {
                     if let Some(host) = browser.and_then(|b| b.host()) {
@@ -210,6 +260,8 @@ wrap_dev_tools_message_observer! {
 mod tests {
     use super::*;
 
+    const VIEW: (i32, i32) = (800, 600);
+
     fn evaluated(value: Value) -> Vec<u8> {
         json!({ "result": { "type": "object", "value": value } })
             .to_string()
@@ -218,7 +270,7 @@ mod tests {
 
     #[test]
     fn broken_or_oversized_answers_are_dropped() {
-        let focus = |json: &[u8]| parse(Question::Focus, json);
+        let focus = |json: &[u8]| parse(Question::Focus, json, VIEW);
         assert_eq!(
             focus(&evaluated(json!({ "editing": true }))),
             Some(Answer::Focus { editing: true })
@@ -227,10 +279,56 @@ mod tests {
         assert_eq!(focus(b"[]"), None);
         assert_eq!(focus(&evaluated(json!({ "editing": "yes" }))), None);
         assert_eq!(focus(&evaluated(json!({}))), None);
-        assert_eq!(parse(Question::LeaveField, &evaluated(json!(null))), None);
+        assert_eq!(
+            parse(Question::LeaveField, &evaluated(json!(null)), VIEW),
+            None
+        );
         let long = "x".repeat(MAX_ANSWER);
         let big = json!({ "editing": true, "more": long });
         assert_eq!(focus(&evaluated(big)), None);
+    }
+
+    #[test]
+    fn targets_are_limited_and_only_inside_the_view() {
+        let target =
+            |x: i32| json!({ "x": x, "y": 9, "left": 1, "top": 2, "link": true, "text": "Pay" });
+        let hints = |targets: Value| {
+            parse(
+                Question::Hints,
+                &evaluated(json!({ "targets": targets })),
+                VIEW,
+            )
+        };
+        let good = Target {
+            x: 7,
+            y: 9,
+            left: 1,
+            top: 2,
+            link: true,
+        };
+        // Other fields, such as text of the page, are not read.
+        assert_eq!(hints(json!([target(7)])), Some(Answer::Hints(vec![good])));
+        assert_eq!(hints(json!([])), Some(Answer::Hints(vec![])));
+        assert_eq!(hints(json!([target(7), target(800)])), None);
+        assert_eq!(hints(json!([target(-1)])), None);
+        assert_eq!(hints(json!([target(7), "x"])), None);
+        assert_eq!(hints(json!("x")), None);
+        let Some(Answer::Hints(many)) = hints(json!(vec![target(7); 1500])) else {
+            panic!("no answer")
+        };
+        assert_eq!(many.len(), MAX_TARGETS);
+
+        let place = |target: Value| {
+            parse(
+                Question::Where(3),
+                &evaluated(json!({ "target": target })),
+                VIEW,
+            )
+        };
+        assert_eq!(place(target(7)), Some(Answer::Where(Some(good))));
+        assert_eq!(place(target(800)), Some(Answer::Where(None)));
+        assert_eq!(place(json!(null)), Some(Answer::Where(None)));
+        assert_eq!(place(json!(5)), None);
     }
 
     #[test]
@@ -244,17 +342,17 @@ mod tests {
         let sent = |bytes: Vec<u8>| -> Value { serde_json::from_slice(&bytes).unwrap() };
         let first = sent(asking.call(open, "Page.getFrameTree", json!({})));
         assert_eq!(first["id"], 1);
-        assert!(asking.result(99, Some(b"{}")).is_none());
+        assert!(asking.result(99, Some(b"{}"), VIEW).is_none());
 
         let tree = br#"{"frameTree":{"frame":{"id":"F\"1","url":"https://a.example"}}}"#;
-        let Some(Ok(second)) = asking.result(1, Some(tree)) else {
+        let Some(Ok(second)) = asking.result(1, Some(tree), VIEW) else {
             panic!("no second call")
         };
         let second = sent(second);
         assert_eq!(second["method"], "Page.createIsolatedWorld");
         assert_eq!(second["params"]["frameId"], "F\"1");
 
-        let Some(Ok(third)) = asking.result(2, Some(br#"{"executionContextId":5}"#)) else {
+        let Some(Ok(third)) = asking.result(2, Some(br#"{"executionContextId":5}"#), VIEW) else {
             panic!("no third call")
         };
         let third = sent(third);
@@ -262,7 +360,7 @@ mod tests {
         assert_eq!(third["params"]["contextId"], 5);
 
         let answer = evaluated(json!({ "editing": false }));
-        let Some(Err(Msg::Answer { id, answer })) = asking.result(3, Some(&answer)) else {
+        let Some(Err(Msg::Answer { id, answer })) = asking.result(3, Some(&answer), VIEW) else {
             panic!("no answer")
         };
         assert_eq!((id, answer), (7, Answer::Focus { editing: false }));
@@ -281,8 +379,8 @@ mod tests {
             asking.call(open, "Page.getFrameTree", json!({}));
         }
         assert_eq!(asking.open.len(), MAX_OPEN);
-        assert!(asking.result(1, Some(b"{}")).is_none());
-        assert!(asking.result(100, None).is_none());
+        assert!(asking.result(1, Some(b"{}"), VIEW).is_none());
+        assert!(asking.result(100, None, VIEW).is_none());
         assert_eq!(asking.open.len(), MAX_OPEN - 1);
     }
 }

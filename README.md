@@ -61,7 +61,7 @@ no telemetry.
 | F12 or Ctrl+Shift+I | DevTools |
 
 Vim keys are there too, off by default: run "Turn on Vim mode" in the command bar and press `?` on a
-page for the list.
+page for the list. `f` puts a label on every link; type it to click.
 
 </details>
 
