@@ -21,11 +21,11 @@ use cef::{
     WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
     wrap_browser_process_handler,
 };
-use kivo_hardening::{PrefScope, PrefValue};
+use kivo_hardening::{PrefScope, PrefValue, Switch};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-use crate::{profile, storage};
+use crate::{components, profile, storage};
 
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
@@ -34,9 +34,9 @@ pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 /// The user allowed protected content (Widevine, #89): [`set_protected_content`].
 static PROTECTED_CONTENT: AtomicBool = AtomicBool::new(false);
 
-/// Whether the profile allows protected content (Widevine, #89). Call before [`initialize`]:
-/// with it the component updater runs so it can download the Widevine CDM
-/// (`kivo_hardening::switches_for`); changing it later takes effect at the next start.
+/// Whether the profile allows protected content (Widevine, #89): then renderers do not wrap
+/// `requestMediaKeySystemAccess` (`eme.rs`). Call before [`initialize`]. The CDM's download is
+/// [`crate::set_component_opt_ins`].
 pub fn set_protected_content(allowed: bool) {
     PROTECTED_CONTENT.store(allowed, Ordering::SeqCst);
 }
@@ -238,7 +238,16 @@ fn apply_switches(command_line: &mut CommandLine) {
             command_line.remove_switch(Some(&name));
         }
     }
-    for switch in kivo_hardening::switches_for(PROTECTED_CONTENT.load(Ordering::SeqCst)) {
+    append_switches(
+        command_line,
+        kivo_hardening::switches_for(components::opt_ins()),
+    );
+}
+
+/// Appends `switches`; a value replaces one already on the command line, except for
+/// `disable-features`, which is merged.
+fn append_switches(command_line: &mut CommandLine, switches: Vec<Switch>) {
+    for switch in switches {
         let name = CefString::from(switch.name);
         match switch.value {
             Some(value) => {
@@ -453,6 +462,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             apply_prefs(cef::request_context_get_global_context());
+            components::start();
         }
 
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
@@ -489,6 +499,7 @@ wrap_browser_process_handler! {
 mod tests {
     use super::*;
     use cef::ImplCommandLine;
+    use kivo_hardening::ComponentOptIns;
 
     #[test]
     fn remote_debugging_and_extension_switches_are_removed_and_hardening_added() {
@@ -523,6 +534,30 @@ mod tests {
                 .to_string();
         assert!(features.starts_with("Foo,"), "{features}");
         assert!(features.contains("PreconnectToSearch"), "{features}");
+    }
+
+    #[test]
+    fn an_opt_in_replaces_a_component_updater_switch_from_the_command_line() {
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        let mut command_line = cef::command_line_create().expect("command line");
+        let name = CefString::from("component-updater");
+        command_line.append_switch_with_value(
+            Some(&name),
+            Some(&CefString::from(
+                "url-source=https://evil.example,fast-update",
+            )),
+        );
+        let opt_ins = ComponentOptIns {
+            security_updates: true,
+            ..ComponentOptIns::default()
+        };
+        append_switches(&mut command_line, kivo_hardening::switches_for(opt_ins));
+        let has = |name: &str| command_line.has_switch(Some(&CefString::from(name))) == 1;
+        assert!(!has("disable-component-update"));
+        assert!(has("optimization-guide-manifest-override"));
+        let value = CefString::from(&command_line.switch_value(Some(&name))).to_string();
+        assert!(value.starts_with("initial-delay="), "{value}");
+        assert!(!value.contains("evil"), "{value}");
     }
 
     #[test]

@@ -1339,6 +1339,30 @@ async fn not_now_and_escape_answer_no(cx: &mut TestAppContext) {
     assert_eq!(*replies.borrow(), [reply(&id, false)]);
 }
 
+fn set_build_outdated(h: &mut Harness<'_>, outdated: bool) {
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |c, cx| c.set_build_outdated(outdated, cx)));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn an_outdated_build_shows_a_notice_until_it_is_dismissed(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+    h.cx.simulate_accessibility_activation();
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("build-outdated").is_some());
+    let json =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree built");
+    assert!(json.contains("more than 60 days old"), "{json}");
+    click(&mut h, "build-outdated-dismiss".into());
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+    // The daily check finds the same: dismissed stays dismissed in this run.
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+}
+
 fn set_downloads(
     h: &mut Harness<'_>,
     downloads: Vec<Download>,

@@ -44,7 +44,8 @@ no telemetry.
   Blocked requests never leave the machine; the shield counts them per tab.
 
 Streaming with DRM is off until you allow it for a site. Allowing it lets Chromium's component
-updater download Widevine and contact Google's update servers; until then nothing does.
+updater download Widevine and the list of revoked certificates from Google's servers, nothing else.
+Fresh certificate data without DRM is its own switch, "security updates", also off by default.
 
 ## Quiet by default
 

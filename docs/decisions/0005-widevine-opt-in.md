@@ -1,7 +1,9 @@
 # 0005 – Widevine (protected content) as an opt-in through Chromium's component updater
 
 - **Date:** 2026-12-18
-- **Status:** accepted (owner, 2026-12-18, #89 / PR #98): path A now, path B in parallel
+- **Status:** accepted (owner, 2026-12-18, #89 / PR #98): path A now, path B in parallel. Decision
+  0011 narrows the component updater to Widevine and the CRLSet (#103); where this record says that
+  every component updates, 0011 replaces it.
 - **Deciders:** Jakob (founder, owner decision); spike and write-up by Claude Code
 
 ## Context

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use kivo_hardening::{
-    GOOGLE_API_KEY_ENV_VARS, Pref, PrefScope, PrefValue, disabled_features, prefs, switches,
-    switches_for,
+    ComponentOptIns, GOOGLE_API_KEY_ENV_VARS, Pref, PrefScope, PrefValue, disabled_features, prefs,
+    switches, switches_for,
 };
 
 const PRIVACY_DOC: &str = include_str!("../../../docs/privacy.md");
@@ -71,17 +71,90 @@ fn security_trade_offs_are_named_in_reasons() {
     assert!(pref("safebrowsing.enabled").reason.contains("#29"));
 }
 
+const NOTHING: ComponentOptIns = ComponentOptIns {
+    protected_content: false,
+    security_updates: false,
+};
+const PROTECTED: ComponentOptIns = ComponentOptIns {
+    protected_content: true,
+    ..NOTHING
+};
+const SECURITY: ComponentOptIns = ComponentOptIns {
+    security_updates: true,
+    ..NOTHING
+};
+
+fn component_ids(opt_ins: ComponentOptIns) -> Vec<&'static str> {
+    opt_ins.components().iter().map(|c| c.id).collect()
+}
+
 #[test]
-fn protected_content_turns_on_the_component_updater_and_nothing_else() {
-    // Off (the default): exactly the hardening list.
-    assert_eq!(switches_for(false), switches());
-    // On (#89): only `--disable-component-update` goes, so the Widevine CDM can download.
-    let rest: Vec<_> = switches()
-        .into_iter()
-        .filter(|s| s.name != "disable-component-update")
-        .collect();
-    assert_eq!(rest.len(), switches().len() - 1);
-    assert_eq!(switches_for(true), rest);
+fn without_an_opt_in_the_component_updater_stays_off() {
+    assert_eq!(ComponentOptIns::default(), NOTHING);
+    assert_eq!(switches_for(NOTHING), switches());
+    assert!(component_ids(NOTHING).is_empty());
+}
+
+#[test]
+fn an_opt_in_turns_on_the_component_updater_without_its_automatic_checks() {
+    for opt_ins in [PROTECTED, SECURITY] {
+        let list = switches_for(opt_ins);
+        assert!(list.iter().all(|s| s.name != "disable-component-update"));
+        // The rest of the hardening is unchanged.
+        for switch in switches() {
+            assert!(switch.name == "disable-component-update" || list.contains(&switch));
+        }
+        let value = |name: &str| {
+            let switch = list.iter().find(|s| s.name == name);
+            switch
+                .unwrap_or_else(|| panic!("--{name} missing"))
+                .value
+                .clone()
+        };
+        // Chromium's own check names every component (#103): it must never come due.
+        let updater = value("component-updater").unwrap();
+        let delay = updater
+            .split(',')
+            .find_map(|v| v.strip_prefix("initial-delay="))
+            .unwrap();
+        assert!(delay.parse::<u64>().unwrap() >= 365 * 86_400, "{delay}");
+        assert!(updater.split(',').any(|v| v == "disable-pings"));
+        // Otherwise the on-device AI manifest is requested at every start.
+        value("optimization-guide-manifest-override");
+    }
+}
+
+#[test]
+fn each_opt_in_names_only_its_own_components() {
+    const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
+    const CRLSET: &str = "hfnkpimlhhgieaddgfemjhofmfblmnib";
+    const PKI_METADATA: &str = "efniojlnjndmcbiieegkicadnoecjjef";
+    assert_eq!(component_ids(PROTECTED), [WIDEVINE, CRLSET]);
+    assert_eq!(component_ids(SECURITY), [CRLSET, PKI_METADATA]);
+    let both = ComponentOptIns {
+        protected_content: true,
+        security_updates: true,
+    };
+    // The CRLSet once, not twice.
+    assert_eq!(component_ids(both), [WIDEVINE, CRLSET, PKI_METADATA]);
+}
+
+#[test]
+fn privacy_doc_names_every_component_and_opt_in_switch() {
+    let both = ComponentOptIns {
+        protected_content: true,
+        security_updates: true,
+    };
+    for component in both.components() {
+        assert!(PRIVACY_DOC.contains(component.id), "{}", component.name);
+    }
+    for switch in switches_for(both) {
+        assert!(
+            PRIVACY_DOC.contains(&format!("`--{}", switch.name)),
+            "{}",
+            switch.name
+        );
+    }
 }
 
 #[test]

@@ -33,6 +33,9 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// The longest pause between two checks for hidden pages to discard.
 const DISCARD_CHECK_MAX: Duration = Duration::from_secs(30);
 
+/// How often the age of the running build is checked (#29).
+const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
+
 struct Page {
     view: Entity<WebView>,
     _events: Subscription,
@@ -193,6 +196,7 @@ impl Browser {
         };
         this.sync(window, cx);
         this.start_discard_timer(window, cx);
+        this.start_build_age_check(cx);
         this.listen_for_relaunches(window, cx);
         this.listen_for_downloads(window, cx);
         this
@@ -276,6 +280,26 @@ impl Browser {
                 {
                     break;
                 }
+            }
+        })
+        .detach();
+    }
+
+    /// Tells the chrome when this build is older than 60 days (#29): at the start and once a day,
+    /// from the date in the binary and the clock, never over the network.
+    fn start_build_age_check(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let checked = this.update(cx, |this, cx| {
+                    let outdated =
+                        kivo_model::build_outdated(crate::build_time(), crate::history::now());
+                    this.chrome
+                        .update(cx, |chrome, cx| chrome.set_build_outdated(outdated, cx));
+                });
+                if checked.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(BUILD_AGE_CHECK).await;
             }
         })
         .detach();
@@ -696,6 +720,8 @@ impl Browser {
             .iter()
             .map(|(id, p)| (id.clone(), p.view.clone().into()))
             .collect();
+        // Taking an opt-in back stops its requests now, not only at the next start.
+        kivo_webview::set_component_opt_ins(crate::component_opt_ins(&self.state));
         if self.state.protected_content {
             self.protected.close_all();
         }
