@@ -59,7 +59,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_network.py target/debug/kivo
       - name: Blur hint (needs an X server)
-        run: xvfb-run -a cargo test -p kivo-chrome --lib blur -- --ignored
+        run: xvfb-run -a cargo test --workspace --lib blur -- --ignored
       - name: Filter list update (against a local server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py target/debug/kivo

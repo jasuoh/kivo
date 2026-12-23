@@ -20,11 +20,14 @@ pub(crate) fn set(window: &Window, on: bool) {
         return;
     };
     // GPUI keeps its connection to itself, but any client may set a window's properties.
-    let Ok((connection, _)) = x11rb::connect(None) else {
-        return;
+    let result = match x11rb::connect(None) {
+        Ok((connection, _)) => {
+            request(&connection, handle.window.get(), on).map_err(|e| e.to_string())
+        }
+        Err(error) => Err(error.to_string()),
     };
-    if let Err(error) = request(&connection, handle.window.get(), on) {
-        eprintln!("kivo: no blur behind the window: {error}");
+    if let Err(error) = result {
+        eprintln!("kivo: cannot set the blur behind the window: {error}");
     }
 }
 
