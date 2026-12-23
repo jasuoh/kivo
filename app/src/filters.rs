@@ -49,7 +49,8 @@ pub fn load(dirs: &[PathBuf], cache: &Path) -> Shield {
         let safe = |path: &Path| cache.parent().is_some_and(|profile| trusted(path, profile));
         if !safe(dir) || !lists.iter().all(|list| safe(list)) {
             eprintln!(
-                "shield: skipped {}: another user owns it or a list in it, or can write to one",
+                "shield: skipped {0}: another user owns it or a list in it, or can write to one \
+                 (if they are yours: chmod -R go-w {0})",
                 dir.display()
             );
             continue;
