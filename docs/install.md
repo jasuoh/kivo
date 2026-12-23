@@ -1,8 +1,8 @@
 # Kivo for Linux: install and start
 
-This is a beta for x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and
-later) and an X11 or Wayland desktop (on Wayland it runs through XWayland). This file is also the
-`README.md` in the archive.
+This is a beta for x86-64 Linux with an X11 or Wayland desktop (on Wayland it runs through
+XWayland) and glibc 2.35 or newer. It is tested on Ubuntu 24.04. This file is also the `README.md`
+in the archive.
 
 ## Install
 
