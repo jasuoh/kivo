@@ -18,12 +18,17 @@ pub fn root_cache_path(xdg_data_home: Option<OsString>, home: Option<OsString>) 
         .map(|base| base.join(PROFILE_DIR))
 }
 
-/// Moves a profile from its old name to `root`, once: nothing happens when `root` exists or
-/// there is no old profile. An error leaves the old profile as it is; the caller must not start
+/// Moves a profile from its old name to `root`, once: nothing happens when `root` holds a profile
+/// or there is no old one. An error leaves the old profile as it is; the caller must not start
 /// on a new, empty one then.
 pub fn migrate(root: &Path) -> io::Result<()> {
     let old = root.with_file_name(OLD_PROFILE_DIR);
-    if root.symlink_metadata().is_ok() || old.symlink_metadata().is_err() {
+    // What every start creates (`initialize_with_profile`) and what the app saves. Any other
+    // folder at `root`, say with filter lists only, must not hide the old profile.
+    let has_profile = ["profile", "session.json"]
+        .iter()
+        .any(|name| root.join(name).exists());
+    if has_profile || old.symlink_metadata().is_err() {
         return Ok(());
     }
     if in_use(&old) {
@@ -35,7 +40,15 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     match std::fs::rename(&old, root) {
         // Another launch moved it in the meantime.
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        result => result?,
+        // An empty folder at `root` is replaced; one with files in it is not.
+        Err(e) => {
+            return Err(io::Error::other(format!(
+                "cannot move the old profile {} to {} ({e}): move what is there away first",
+                old.display(),
+                root.display()
+            )));
+        }
+        Ok(()) => {}
     }
     eprintln!(
         "kivo: moved the profile from {} to {}",
@@ -146,6 +159,26 @@ mod tests {
         migrate(&new).unwrap();
         assert_eq!(read("session.json"), "mine");
         assert!(old.join("session.json").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folder_without_a_profile_does_not_hide_the_old_one() {
+        let (base, old, new) = migration("no-profile");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("session.json"), "mine").unwrap();
+        // Only filter lists the user put there: neither folder is touched, and no start on an
+        // empty profile.
+        std::fs::create_dir_all(new.join("filters")).unwrap();
+        let refused = migrate(&new).unwrap_err().to_string();
+        assert!(refused.contains("browser-dev"), "{refused}");
+        assert!(old.join("session.json").exists() && new.join("filters").exists());
+
+        // An empty folder is replaced.
+        std::fs::remove_dir(new.join("filters")).unwrap();
+        migrate(&new).unwrap();
+        assert!(!old.exists() && new.join("session.json").exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
