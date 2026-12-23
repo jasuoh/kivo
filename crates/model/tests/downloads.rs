@@ -107,6 +107,22 @@ fn one_gesture_allows_one_download() {
 }
 
 #[test]
+fn a_popup_shares_the_gesture_that_opened_it() {
+    let t0 = Instant::now();
+    let mut opener = GestureGate::default();
+    opener.note_gesture(t0);
+    let mut popup = opener.clone();
+    assert!(popup.allow_download(t0));
+    assert!(!opener.allow_download(t0), "one download for both");
+    popup.note_gesture(t0);
+    assert!(
+        !opener.allow_download(t0),
+        "a click in the popup is its own"
+    );
+    assert!(popup.allow_download(t0));
+}
+
+#[test]
 fn download_state_machine_ignores_updates_after_the_end() {
     let mut list = Downloads::default();
     list.start(Download::new(

@@ -15,6 +15,8 @@ click "Allow"; the real risk is a page that starts downloads on its own or in a 
 - No prompt for a download that follows a user gesture. A gesture is a mouse button press or key
   press sent to the page, or a navigation the user started (address bar). One gesture allows
   one download, within 5 s (Chromium's transient activation lifespan); the download uses it up.
+  A popup that the gesture opened shares it, so a download link with `target="_blank"` works; it is
+  still one download for the two pages.
 - A second download from the same gesture, or any download without a gesture, is refused in
   `CefDownloadHandler::CanDownload`. The chrome shows a non-modal notice (the toast)
   "Blocked a download from <origin>", with the page's main-frame origin from CEF.

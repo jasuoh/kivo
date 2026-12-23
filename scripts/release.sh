@@ -13,7 +13,9 @@ out=$(cd "${1:-$root/dist}" && pwd)
 cd "$root"
 
 # The archive must be what the tagged commit builds.
-[ -z "$(git status --porcelain --untracked-files=no)" ] || {
+commit=$(git rev-parse HEAD)
+changes=$(git status --porcelain --untracked-files=no)
+[ -z "$changes" ] || {
   echo "uncommitted changes: a release is built from a commit" >&2
   exit 1
 }
@@ -24,4 +26,4 @@ DATA_DIR=$lists python3 scripts/fetch_filters.py
 cargo build --release --locked -p kivo
 FILTERS_DIR=$lists/filters scripts/package.sh "${CARGO_TARGET_DIR:-$root/target}/release" "$out"
 (cd "$out" && sha256sum kivo-linux-x86_64.tar.xz | tee SHA256SUMS)
-echo "built from $(git rev-parse HEAD)"
+echo "built from $commit"

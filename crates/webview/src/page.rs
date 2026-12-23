@@ -907,6 +907,8 @@ wrap_life_span_handler! {
             let opener_url = frame.map(|f| opener_url(f)).unwrap_or_default();
             *lock(&popup.opener) = Some((self.shared.tx.clone(), url, opener_url));
             popup.opened_by_page.store(true, Ordering::SeqCst);
+            // The click that opened it may be for a download (`target="_blank"`).
+            *lock(&popup.gesture) = lock(&self.shared.gesture).clone();
             window_info.windowless_rendering_enabled = 1;
             window_info.runtime_style = RuntimeStyle::ALLOY;
             *client = Some(PageClient::new(popup));
