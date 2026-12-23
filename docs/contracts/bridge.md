@@ -94,7 +94,8 @@ the browser.** Therefore:
   tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
   (matches, current match). The text belongs to its tab: in memory only, gone with the tab or when
   history or browsing data is cleared. A page that navigates does not take the
-  keyboard focus from the find bar.
+  keyboard focus from the find bar. A dialog or sign-in of the tab hides the bar until it is answered;
+  if the bar had the focus, keys go to neither, so a password cannot end up in the search text.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
   fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering
   today, so there is none to release). Keyboard lock never takes effect:

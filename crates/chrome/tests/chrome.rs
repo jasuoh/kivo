@@ -2018,3 +2018,32 @@ async fn clearing_browsing_data_forgets_the_search(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("ctrl-, ctrl-f enter");
     assert_eq!(actions.borrow().len(), sent, "nothing to search");
 }
+
+#[gpui::test]
+async fn a_dialog_hides_the_find_bar_of_its_tab(cx: &mut TestAppContext) {
+    let (mut h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    let replies = replies(&mut h);
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("x");
+    actions.borrow_mut().clear();
+    // A sign-in arrives while the user types a search: the keys go to neither of them. A password
+    // typed blindly must not show in the find field, nor the rest of a search in the sign-in.
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    assert!(!find_bar_shown(&mut h));
+    h.cx.simulate_input("s3cret");
+    assert!(actions.borrow().is_empty(), "{:?}", actions.borrow());
+    // Tab never leads from the sign-in into the covered bar, nor does Ctrl+F.
+    click(&mut h, format!("dialog-title-{}", ids[0]));
+    h.cx.run_until_parked();
+    assert!(dialog_focused(&mut h, &ids[0]));
+    h.cx.simulate_keystrokes("shift-tab");
+    h.cx.simulate_input("s3cret");
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("s3cret");
+    assert!(actions.borrow().is_empty(), "{:?}", actions.borrow());
+    // Answered: the bar is back with its text.
+    click(&mut h, format!("dialog-cancel-{}", ids[0]));
+    assert_eq!(replies.borrow().len(), 1);
+    h.cx.run_until_parked();
+    assert!(find_bar_shown(&mut h));
+}

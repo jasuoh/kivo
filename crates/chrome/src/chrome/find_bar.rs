@@ -193,7 +193,7 @@ impl Chrome {
         let visible = visible_tab_ids(&self.state);
         let hidden = self
             .find_focused(window, cx)
-            .is_some_and(|id| !self.finds[id].open || !visible.iter().any(|v| v == id));
+            .is_some_and(|id| !self.is_find_shown(id) || !visible.iter().any(|v| v == id));
         if hidden {
             window.focus(&self.focus, cx);
         }
@@ -244,13 +244,22 @@ impl Chrome {
         cx.notify();
     }
 
+    /// Whether the find bar of `tab_id` is drawn. Not under a dialog of the tab: what the user types
+    /// for a sign-in must never end up in this field.
+    fn is_find_shown(&self, tab_id: &str) -> bool {
+        self.finds.get(tab_id).is_some_and(|f| f.open) && !self.dialog_ui.contains_key(tab_id)
+    }
+
     /// The find bar of `tab_id`, at the top right of its slot.
     pub(super) fn find_overlay(
         &self,
         tab_id: &str,
         cx: &Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let find = self.finds.get(tab_id).filter(|f| f.open)?;
+        let find = self
+            .finds
+            .get(tab_id)
+            .filter(|_| self.is_find_shown(tab_id))?;
         let t = &self.theme;
         let look = self.look();
         let status = self.find_status(tab_id, cx).unwrap_or_default();
