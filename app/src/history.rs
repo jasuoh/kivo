@@ -120,6 +120,7 @@ mod tests {
                 name: "Work".into(),
                 color: "#112233".into(),
                 icon: kivo_model::Icon::Work,
+                isolated: false,
             })
             .unwrap();
         let second = state.active_space_id.clone();

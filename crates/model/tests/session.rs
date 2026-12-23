@@ -155,6 +155,7 @@ fn space(id: &str, pinned: Vec<Tab>, tabs: Vec<Tab>) -> Space {
         split: None,
         bookmarks: Vec::new(),
         history: true,
+        storage: None,
     }
 }
 

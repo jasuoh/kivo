@@ -159,6 +159,7 @@ async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
                 name: "Space 2".into(),
                 color: Theme::default().color.space_palette[1].clone(),
                 icon: kivo_model::Icon::Work,
+                isolated: true,
             },
             Command::ActivateSpace {
                 space_id: first.clone()
@@ -629,6 +630,7 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
             name: "Work".into(),
             color: "#5b8def".into(),
             icon: kivo_model::Icon::Work,
+            isolated: false,
         })
         .unwrap();
     // One tab in "Work", two in the first space, which is active.
@@ -659,6 +661,100 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
     let state = h.state.borrow();
     assert_eq!(state.spaces[1].tabs[1].id, ids[0]);
     assert_eq!(state.spaces[0].tabs.len(), 1);
+}
+
+/// Two spaces with separate logins, the first active with one tab, and the question whether
+/// to move that tab open. Returns the command it is about.
+async fn ask_to_move(cx: &mut TestAppContext) -> (Harness<'_>, Command) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let (first, tab) = (
+        state.active_space_id.clone(),
+        state.spaces[0].tabs[0].id.clone(),
+    );
+    state
+        .apply(Command::NewSpace {
+            name: "Work".into(),
+            color: "#5b8def".into(),
+            icon: kivo_model::Icon::Work,
+            isolated: true,
+        })
+        .unwrap();
+    let work = state.active_space_id.clone();
+    state
+        .apply(Command::ActivateSpace { space_id: first })
+        .unwrap();
+    let mut h = open(state, cx).await;
+    let from = h.bounds("tab-row-0").center();
+    let to = h.bounds("space-1").center();
+    h.drag(from, to);
+    (h, move_tab(&tab, &work, 0, false))
+}
+
+#[gpui::test]
+async fn moving_a_tab_to_other_logins_asks_first(cx: &mut TestAppContext) {
+    let (mut h, command) = ask_to_move(cx).await;
+    assert_eq!(h.user_commands(), [], "asked, not moved");
+    assert!(h.cx.debug_bounds("confirm").is_some());
+    // The question is modal: no shortcut gets past it.
+    h.cx.simulate_keystrokes("ctrl-w ctrl-2 ctrl-t");
+    assert_eq!(h.user_commands(), []);
+    assert!(!h.bar_open());
+    click(&mut h, "confirm-accept".into());
+    assert_eq!(h.user_commands(), [command]);
+    assert!(h.cx.debug_bounds("confirm").is_none());
+}
+
+#[gpui::test]
+async fn the_question_starts_on_cancel(cx: &mut TestAppContext) {
+    for keys in ["enter", "escape", "space", "tab tab enter"] {
+        let (h, _) = ask_to_move(cx).await;
+        h.cx.simulate_keystrokes(keys);
+        h.cx.run_until_parked();
+        assert_eq!(h.user_commands(), [], "{keys}");
+        assert!(h.cx.debug_bounds("confirm").is_none(), "{keys}");
+    }
+    let (h, command) = ask_to_move(cx).await;
+    h.cx.simulate_keystrokes("tab enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), [command]);
+}
+
+#[gpui::test]
+async fn nothing_takes_the_focus_from_the_question(cx: &mut TestAppContext) {
+    let (h, _) = ask_to_move(cx).await;
+    h.cx.simulate_keystrokes("tab");
+    // A page's popup opens meanwhile: the app focuses it and hands over a new state.
+    let popup = h.cx.update(|_, cx| cx.focus_handle());
+    h.cx.update(|window, cx| {
+        window.focus(&popup, cx);
+        window.refresh();
+    });
+    h.cx.run_until_parked();
+    assert!(!h.cx.update(|window, _| popup.is_focused(window)));
+    // Back on Cancel, whatever was chosen before.
+    h.cx.simulate_keystrokes("enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), []);
+    assert!(h.cx.debug_bounds("confirm").is_none());
+    // The popup is the newest page: it gets the focus back.
+    assert!(h.cx.update(|window, _| popup.is_focused(window)));
+}
+
+#[gpui::test]
+async fn deleting_a_space_from_the_command_bar_asks_first(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.cx.simulate_input("new space");
+    h.cx.simulate_keystrokes("down enter ctrl-l");
+    h.cx.simulate_input("delete this space");
+    h.cx.simulate_keystrokes("down enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.state.borrow().spaces.len(), 2, "asked first");
+    h.cx.simulate_keystrokes("tab enter");
+    h.cx.run_until_parked();
+    let state = h.state.borrow();
+    assert_eq!(state.spaces.len(), 1);
+    assert_eq!(state.active_space_id, state.spaces[0].id);
 }
 
 #[gpui::test]

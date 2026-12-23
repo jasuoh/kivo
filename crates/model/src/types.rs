@@ -17,6 +17,10 @@ pub struct State {
     /// Google's Widevine CDM. Off by default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected_content: bool,
+    /// The storage of every space without its own ([`Space::storage`]); `None` is the engine's
+    /// default one. Clearing the shared site data replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_storage: Option<String>,
 }
 
 /// A space: its own pinned tabs, tabs, active tab and split view.
@@ -38,6 +42,11 @@ pub struct Space {
     /// Whether the app records the space's history (default on).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub history: bool,
+    /// The space's own storage (cookies, site data, cache, permissions), a UUID: it has separate
+    /// logins (#10). `None`: it shares [`State::shared_storage`]. Fixed when the space is
+    /// created; clearing its site data gives it a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<String>,
 }
 
 fn on() -> bool {
@@ -167,6 +176,9 @@ pub enum Command {
         name: String,
         color: String,
         icon: Icon,
+        /// With its own logins and site data (#10), or sharing them.
+        #[serde(default = "on")]
+        isolated: bool,
     },
     ActivateSpace {
         space_id: String,
@@ -202,6 +214,11 @@ pub enum Command {
     /// Delete the active space's history in `range`.
     ClearHistory {
         range: HistoryRange,
+    },
+    /// Delete the cookies and site data the space uses, with those of every space that shares
+    /// them (#10).
+    ClearSiteData {
+        space_id: String,
     },
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {

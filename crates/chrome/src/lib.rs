@@ -4,6 +4,7 @@
 
 mod assets;
 mod chrome;
+mod confirm;
 pub mod dialog;
 mod favicon;
 pub mod in_memory;

@@ -50,6 +50,7 @@ fn demo_state() -> State {
             name: "Work".into(),
             color: "#5b8def".into(),
             icon: kivo_model::Icon::Work,
+            isolated: false,
         })
         .unwrap();
     state
@@ -57,6 +58,7 @@ fn demo_state() -> State {
             name: "Reading".into(),
             color: "#c46b8f".into(),
             icon: kivo_model::Icon::Book,
+            isolated: false,
         })
         .unwrap();
     let first = state.spaces[0].id.clone();
