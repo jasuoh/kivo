@@ -155,8 +155,17 @@ the browser.** Therefore:
   - While a page uses the camera or the microphone (CEF says so), the chrome shows it with the page's
     origin, for tabs of every space: in the sidebar, or over the page in compact mode. Such a page is
     never discarded.
-  - Every other permission (location, notifications, clipboard read, screen capture, MIDI, …) is
-    refused without a prompt.
+  - Notifications (#150): "Let <origin> show notifications?" (Block / Allow), for the page's own origin
+    only, with the rules of the prompt above. Block and Allow are always remembered, in the same list;
+    Escape refuses until the page goes. Chromium keeps its own copy of the answer in the profile:
+    `kivo_webview::set_notifications` makes it follow the session, when a tab gets to a site and when the
+    user removes the site. The desktop shows the notifications, with the site's address added by Chromium.
+    A page of an allowed site is never discarded. A click reaches the page, but a page cannot bring its
+    tab to the front.
+  - A window that Chromium opens by itself (its settings, after "Settings" in a notification) is closed
+    before it loads anything (`unwanted_window_client` in `page.rs`).
+  - Every other permission (location, clipboard read, screen capture, MIDI, …) is refused without a
+    prompt.
   - Protected content (#89): a page's Widevine request (see the exception above) shows "Play
     protected content on <origin>?" (Allow / Not now) over the active tab's card, with the
     page origin from CEF, at most once per page load, never once protected content is allowed,
@@ -295,8 +304,8 @@ shows faintly through the window ground), `shared_storage`, `onboarding` (the fi
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
 hides developer-only UI), `vim_mode` (bool) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
 `google`), the last four also omitted at their defaults. `site_devices` holds the remembered answers about
-camera and microphone (each: `storage`, `origin`, `allowed`, `blocked`; omitted when empty); an entry goes
-with its storage. Each `Space` has `id`, `name`, `color`
+camera, microphone and notifications (each: `storage`, `origin`, `allowed`, `blocked`, and `notifications`,
+a bool omitted while not answered; the list is omitted when empty); an entry goes with its storage. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
@@ -343,7 +352,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
 | `SetVimMode` | `enabled` | Vim mode for the whole browser; takes effect at once |
-| `ForgetSiteDevices` | `storage`, `origin` | Removes the remembered answers about camera and microphone for the site; its open pages have to ask again |
+| `ForgetSiteDevices` | `storage`, `origin` | Removes the remembered answers about camera, microphone and notifications for the site; its open pages have to ask again |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |

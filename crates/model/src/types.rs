@@ -43,7 +43,8 @@ pub struct State {
     /// Where typed words are searched.
     #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
     pub search_engine: SearchEngine,
-    /// The remembered answers about camera and microphone (#150), one entry per site and storage.
+    /// The remembered answers about camera, microphone and notifications (#150), one entry per site
+    /// and storage.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub site_devices: Vec<SiteDevices>,
     /// The tabs the user closed, newest last, for [`Command::ReopenTab`]. In memory only.

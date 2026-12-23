@@ -67,6 +67,9 @@ pub struct SiteDevices {
     /// Counts more than `allowed`.
     #[serde(default)]
     pub blocked: Devices,
+    /// Whether the site may show notifications; `None`: it has to ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notifications: Option<bool>,
 }
 
 impl SiteDevices {
@@ -208,6 +211,7 @@ mod tests {
             origin: SITE.into(),
             allowed,
             blocked,
+            notifications: None,
         }
     }
 

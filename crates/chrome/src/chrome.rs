@@ -37,7 +37,7 @@ pub use find_bar::{FindAction, FindKind};
 use page_menu::PageMenu;
 pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
 use prompt::Prompts;
-pub use prompt::{DeviceReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
+pub use prompt::{DeviceReply, NotificationReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
 use settings::{Settings, shows_a_page};
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};

@@ -42,10 +42,15 @@ fn required_switches_are_present() {
 
 #[test]
 fn pages_get_no_lasting_access_to_files() {
-    assert_eq!(
-        switch_value("disable-blink-features").as_deref(),
-        Some("FileSystemAccessLocal")
-    );
+    let off = switch_value("disable-blink-features").unwrap();
+    assert!(off.split(',').any(|f| f == "FileSystemAccessLocal"));
+}
+
+#[test]
+fn pages_cannot_subscribe_to_push_messages() {
+    // They come through Google's servers (FCM), which Chromium registers with first.
+    let off = switch_value("disable-blink-features").unwrap();
+    assert!(off.split(',').any(|f| f == "PushMessaging"));
 }
 
 #[test]

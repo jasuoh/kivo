@@ -14,16 +14,16 @@ use gpui::{
 };
 use kivo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    FindAction, FindKind, Hint, PageMenuAction, PageMenuReply, ProtectedContentReply, Theme,
-    VimLabel, without_userinfo,
+    FindAction, FindKind, Hint, NotificationReply, PageMenuAction, PageMenuReply,
+    ProtectedContentReply, Theme, VimLabel, without_userinfo,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{
     Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
 };
 use kivo_webview::{
-    ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog, SignIn,
-    VimAction, VimMode, WebView,
+    ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
+    NotificationRequest, SignIn, VimAction, VimMode, WebView,
 };
 
 use crate::filters::FilterLists;
@@ -107,6 +107,10 @@ pub struct Browser {
     devices: DevicePrompts,
     /// The requests that wait for the tab's prompt. Dropping one refuses it.
     device_requests: HashMap<String, Vec<DeviceRequest>>,
+    /// The page's open request to show notifications, by tab (#150). Dropping it refuses it.
+    notification_requests: HashMap<String, NotificationRequest>,
+    /// The tabs where the user closed that prompt without an answer: not again until the page goes.
+    notifications_dismissed: HashSet<String>,
     /// The tabs whose page uses the camera or the microphone now.
     devices_in_use: HashMap<String, Devices>,
     shield_enabled: bool,
@@ -128,7 +132,7 @@ pub struct Browser {
     filters_date: Option<String>,
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl Browser {
@@ -200,6 +204,13 @@ impl Browser {
             window,
             |this, _, reply: &DeviceReply, window, cx| {
                 this.on_device_reply(reply, window, cx);
+            },
+        );
+        let notifications = cx.subscribe_in(
+            &chrome,
+            window,
+            |this, _, reply: &NotificationReply, window, cx| {
+                this.on_notification_reply(reply, window, cx);
             },
         );
         // The user acted on a download in the sidebar.
@@ -278,6 +289,8 @@ impl Browser {
             protected: ProtectedContentPrompts::default(),
             devices: DevicePrompts::default(),
             device_requests: HashMap::new(),
+            notification_requests: HashMap::new(),
+            notifications_dismissed: HashSet::new(),
             devices_in_use: HashMap::new(),
             session,
             history,
@@ -294,6 +307,7 @@ impl Browser {
                 replies,
                 protected,
                 devices,
+                notifications,
                 download_actions,
                 find,
                 menu,
@@ -517,8 +531,13 @@ impl Browser {
                     fullscreen: self.fullscreen.contains(*id),
                     dialog: self.dialogs.contains_key(*id)
                         || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id)
-                        || self.device_requests.contains_key(*id),
+                        || self.device_requests.contains_key(*id)
+                        || self.notification_requests.contains_key(*id),
                     capturing: self.devices_in_use.contains_key(*id),
+                    notifies: self.committed.get(*id).is_some_and(|url| {
+                        let origin = kivo_model::origin(url);
+                        self.state.site_notifications(id, &origin) == Some(true)
+                    }),
                     typed: page.typed(),
                     downloading: page.downloading(),
                 };
@@ -563,8 +582,9 @@ impl Browser {
         if let Command::CloseTab { tab_id } = &command {
             show_committed_url(&mut self.state, &self.committed, tab_id);
         }
-        if let Command::ForgetSiteDevices { origin, .. } = &command {
+        if let Command::ForgetSiteDevices { storage, origin } = &command {
             self.devices.forget_site(origin);
+            kivo_webview::set_notifications(storage.as_deref(), origin, None);
         }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
@@ -975,6 +995,17 @@ impl Browser {
                     }
                 }
             }
+            Event::NotificationRequest(request) => {
+                if let Some(allow) = self.state.site_notifications(tab_id, &request.origin) {
+                    return request.answer(allow);
+                }
+                // Dropping the request refuses it.
+                if self.notifications_dismissed.contains(tab_id) {
+                    return;
+                }
+                self.notification_requests
+                    .insert(tab_id.to_owned(), request.clone());
+            }
             Event::DevicesInUse(devices) => {
                 if devices.any() {
                     self.devices_in_use.insert(tab_id.to_owned(), *devices);
@@ -1041,6 +1072,16 @@ impl Browser {
                     self.protected.navigated(tab_id, url);
                     // A page can ask while its successor loads.
                     let before = self.committed.get(tab_id).map(String::as_str);
+                    let origin = kivo_model::origin(url);
+                    if kivo_model::is_web_url(url)
+                        && before.is_none_or(|before| kivo_model::origin(before) != origin)
+                    {
+                        // Chromium's copy can be out of step: after a crash, or from a version
+                        // that refused every site.
+                        let allowed = self.state.site_notifications(tab_id, &origin);
+                        let storage = self.state.storage_of_tab(tab_id);
+                        kivo_webview::set_notifications(storage, &origin, allowed);
+                    }
                     if let Some(Dialog::SignIn(open)) = self.dialogs.get(tab_id)
                         && sign_in_outdated(&open[0].url, before, url)
                     {
@@ -1084,11 +1125,42 @@ impl Browser {
         self.sync(window, cx);
     }
 
+    /// The user answered whether a page may show notifications, or closed the prompt.
+    fn on_notification_reply(
+        &mut self,
+        reply: &NotificationReply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = &reply.tab_id;
+        if let Some(request) = self.notification_requests.remove(tab_id) {
+            match reply.allow {
+                Some(allow) => {
+                    self.state
+                        .remember_notifications(tab_id, &request.origin, allow);
+                    request.answer(allow);
+                    // The same site can wait for the answer in other tabs.
+                    let state = &self.state;
+                    self.notification_requests.retain(|tab, waiting| {
+                        let allow = state.site_notifications(tab, &waiting.origin);
+                        allow.inspect(|allow| waiting.answer(*allow)).is_none()
+                    });
+                }
+                None => {
+                    self.notifications_dismissed.insert(tab_id.clone());
+                }
+            }
+        }
+        self.sync(window, cx);
+    }
+
     /// The page of the tab is gone, and what it asked for and was allowed with it. Returns whether
     /// a prompt was open.
     fn reset_devices(&mut self, tab_id: &str) -> bool {
         self.device_requests.remove(tab_id);
-        self.devices.page_gone(tab_id)
+        self.notifications_dismissed.remove(tab_id);
+        let asked = self.notification_requests.remove(tab_id).is_some();
+        self.devices.page_gone(tab_id) || asked
     }
 
     /// Opens `url` from the page of `tab_id` in a new tab behind it, in the same space.
@@ -1486,6 +1558,10 @@ impl Browser {
         }
         let prompts = self.protected.open().clone();
         let device_prompts = self.devices.open().clone();
+        let requests = self.notification_requests.iter();
+        let notification_prompts = requests
+            .map(|(id, request)| (id.clone(), request.origin.clone()))
+            .collect();
         let devices_in_use = devices_in_use(&self.state, &self.committed, &self.devices_in_use);
         let discarded = discarded_tabs(&self.state, |id| self.pages.contains_key(id), &self.dead);
         let state = self.state.clone();
@@ -1494,6 +1570,7 @@ impl Browser {
             chrome.set_discarded(discarded, cx);
             chrome.set_protected_content_prompts(prompts, cx);
             chrome.set_device_prompts(device_prompts, cx);
+            chrome.set_notification_prompts(notification_prompts, cx);
             chrome.set_devices_in_use(devices_in_use, cx);
             if chrome.state() != &state {
                 chrome.set_state(state, cx);

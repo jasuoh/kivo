@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Checks notifications of pages (#150) in the real browser.
+
+Run under Xvfb on a session bus of its own, with a built binary (needs `xdotool`, `dbus-monitor` and
+xdg-desktop-portal with its GTK backend):
+
+    xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python3 \\
+        scripts/check_notifications.py target/debug/kivo -- --no-sandbox
+
+The script answers the prompt like a user and checks: a site an older version refused can ask again;
+Escape refuses until the page is reloaded; Block counts for good, until the site is removed in the
+settings; Allow hands the page's notifications to the desktop, also from a tab in the background,
+which is not discarded; and a page has no push messages, which would come through Google.
+
+Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
+`--no-sandbox`). Standard library only; never contacts anything but 127.0.0.1.
+"""
+
+import argparse
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import check_devices
+from check_devices import Server, answered, click, key, prompt, prompt_bottom, reload, said
+from check_filter_update import check, shoot, wait, xdotool
+from check_network import CheckError, stop
+
+check_devices.PAGE = """<!doctype html><title>notifications</title><body><script>
+const say = (what, value = '') => fetch('/say/' + what + '/' + encodeURIComponent(value));
+const act = {
+  h: () => say('push', 'PushManager' in window || 'pushManager' in ServiceWorkerRegistration.prototype),
+  n: () => { say('asking'); Notification.requestPermission().then(p => say('asked', p)) },
+  p: () => say('permission', Notification.permission),
+  r: () => location.reload(),
+  t: () => setInterval(() => new Notification('Tick ' + document.hidden, {body: 'from the page'}), 1000),
+};
+onkeydown = e => act[e.key]?.();
+say('ready');
+</script>"""
+
+
+def answer(button: str, shot=None) -> str:
+    """Asks for notifications and answers the prompt; what the page gets."""
+    before = len(said("asked"))
+    key("n")
+    bottom = prompt(True)
+    if shot:
+        shot("prompt")
+    if button == "Escape":
+        # It needs the focus in the prompt.
+        xdotool("mousemove", "841", str(bottom - 33), "mousedown", "1", "mousemove", "841",
+                str(bottom - 80), "mouseup", "1")
+        key("Escape")
+    else:
+        click({"Block": 841, "Allow": 917}[button], bottom - 33)
+    wait(f"the page got no answer after {button}", lambda: len(said("asked")) > before)
+    prompt(False)
+    return said("asked")[-1]
+
+
+def run(session: Path, bus: Path, shots: Path | None) -> None:
+    def shot(name: str) -> None:
+        if shots:
+            shoot(shots / f"notifications-{name}.png")
+
+    def saved() -> list:
+        return json.loads(session.read_text()).get("siteDevices", [])
+
+    wait("the page never opened", lambda: said("ready"), 60)
+    time.sleep(2)
+    click(700, 600)
+    check("a page has no push messages", answered("push", "h") == "false")
+    check("a site refused by an older version can ask", answered("permission", "p") == "default")
+
+    check("Escape refuses", answer("Escape", shot) == "default")
+    click(700, 600)
+    check("the page cannot ask again", answered("asked", "n") == "default" and not prompt_bottom())
+    reload()
+    check("Block refuses", answer("Block") == "denied")
+    reload()
+    check("also after a reload, without a prompt",
+          answered("asked", "n") == "denied" and not prompt_bottom())
+    wait("the session file does not have it", lambda: [s["notifications"] for s in saved()] == [False])
+
+    key("ctrl+comma", 1)
+    shot("settings")
+    # "Remove", then back to the page.
+    click(995, 560)
+    key("Escape", 1)
+    wait("the session file keeps the site", lambda: not saved())
+    check("removed in the settings, it can ask again", answered("permission", "p") == "default")
+    check("Allow allows", answer("Allow") == "granted")
+    wait("the session file does not have it", lambda: [s["notifications"] for s in saved()] == [True])
+
+    ready = len(said("ready"))
+    key("t")
+    wait("the desktop got no notification", lambda: "Tick false" in bus.read_text(errors="replace"))
+    check("the desktop gets the page's notifications", True)
+    key("ctrl+Tab", 4)
+    bus_size = bus.stat().st_size
+    wait("a page in the background shows none",
+         lambda: "Tick true" in bus.read_bytes()[bus_size:].decode(errors="replace"))
+    key("ctrl+Tab", 1)
+    check("also from a tab in the background, which is not discarded", len(said("ready")) == ready)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
+    parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
+    args = parser.parse_args()
+
+    tmp = Path(tempfile.mkdtemp(prefix="kivo-notifications-"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    log, bus = tmp / "stderr.txt", tmp / "bus.txt"
+    browser = monitor = None
+    try:
+        profile = tmp / "data" / "kivo"
+        (profile / "Default").mkdir(parents=True)
+        # 2 is "block".
+        (profile / "Default" / "Preferences").write_text(json.dumps({"profile": {"content_settings": {
+            "exceptions": {"notifications": {f"{url},*": {"setting": 2}}}}}}))
+        tabs = [{"id": i, "url": u, "title": "", "favicon": None, "loading": False}
+                for i, u in [("page", f"{url}/"), ("empty", "about:blank")]]
+        space = {"id": "s", "name": "Home", "color": "#4f9d8a", "icon": "home", "pinned": [],
+                 "tabs": tabs, "activeTabId": "page", "split": None}
+        session = profile / "session.json"
+        session.write_text(json.dumps(
+            {"activeSpaceId": "s", "compact": False, "spaces": [space],
+             "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
+        with bus.open("wb") as out:
+            monitor = subprocess.Popen(["dbus-monitor", "--session"], stdout=out)
+        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), KIVO_DISCARD_AFTER_SECS="1")
+        with log.open("wb") as stderr:
+            browser = subprocess.Popen([args.binary, *args.extra], env=env, stdout=stderr,
+                                       stderr=stderr, start_new_session=True)
+        run(session, bus, args.screenshots)
+        if browser.poll() is not None:
+            raise CheckError(f"the browser exited with {browser.returncode}")
+    except (CheckError, OSError, subprocess.SubprocessError) as error:
+        print(f"FAIL  {error}", file=sys.stderr)
+        print(f"said: {Server.said[-30:]}", file=sys.stderr)
+        if args.screenshots:
+            shoot(args.screenshots / "failed-notifications.png")
+        print(log.read_text(errors="replace")[-3000:], file=sys.stderr)
+        return 1
+    finally:
+        if browser:
+            stop(browser)
+        if monitor:
+            monitor.terminate()
+        server.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

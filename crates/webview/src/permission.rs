@@ -1,4 +1,5 @@
-//! What a page asks to use. Camera and microphone go to the user ([`Event::DeviceRequest`]);
+//! What a page asks to use. Camera, microphone and notifications go to the user
+//! ([`Event::DeviceRequest`], [`Event::NotificationRequest`]);
 //! everything else is refused here (`docs/contracts/bridge.md`, Trust, "Permissions").
 
 use std::sync::atomic::Ordering;
@@ -54,6 +55,62 @@ impl DeviceRequest {
             callback.cancel();
         }
     }
+}
+
+struct PromptReply(Mutex<Option<PermissionPromptCallback>>);
+
+impl PromptReply {
+    fn send(&self, result: PermissionRequestResult) {
+        if let Some(callback) = lock(&self.0).take() {
+            callback.cont(result);
+        }
+    }
+}
+
+impl Drop for PromptReply {
+    fn drop(&mut self) {
+        self.send(PermissionRequestResult::DISMISS);
+    }
+}
+
+/// A page asks to show notifications. Chromium keeps the [`answer`](NotificationRequest::answer) in
+/// the profile, see [`set_notifications`](crate::set_notifications). Dropping every clone
+/// unanswered refuses it only this time.
+#[derive(Clone)]
+pub struct NotificationRequest {
+    /// The origin of the page, from CEF: the tab's own, never another site's frame.
+    pub origin: String,
+    shared: Arc<Shared>,
+    /// The page load that asked, as in [`DeviceRequest`].
+    load: u64,
+    reply: Arc<PromptReply>,
+}
+
+impl std::fmt::Debug for NotificationRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotificationRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+impl NotificationRequest {
+    pub fn answer(&self, allow: bool) {
+        let current = self.shared.load.load(Ordering::SeqCst) == self.load;
+        self.reply.send(match (current, allow) {
+            (false, _) => PermissionRequestResult::DISMISS,
+            (true, true) => PermissionRequestResult::ACCEPT,
+            (true, false) => PermissionRequestResult::DENY,
+        });
+    }
+}
+
+/// Whether the page itself asks for notifications and nothing else; the arguments are as in
+/// [`devices`].
+fn notifications(requested: u32, asking: &str, page: &str) -> bool {
+    use sys::cef_permission_request_types_t as Kind;
+    requested == Kind::CEF_PERMISSION_TYPE_NOTIFICATIONS as u32
+        && kivo_model::is_web_url(page)
+        && kivo_model::origin(asking) == kivo_model::origin(page)
 }
 
 /// The devices to ask the user about, or `None`: refused. `requested` are CEF's media bits,
@@ -112,17 +169,26 @@ wrap_permission_handler! {
 
         fn on_show_permission_prompt(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _prompt_id: u64,
             requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
+            requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> i32 {
-            // Location, notifications, clipboard, MIDI and everything else.
-            eprintln!("webview: permission denied for {}", address(text(requesting_origin)));
-            if let Some(callback) = callback {
-                callback.cont(PermissionRequestResult::DENY);
+            let Some(callback) = callback else { return 1 };
+            let (asking, page) = (text(requesting_origin), main_frame_url(browser));
+            if notifications(requested_permissions, &asking, &page) {
+                self.shared.send(Event::NotificationRequest(NotificationRequest {
+                    origin: kivo_model::origin(&page),
+                    shared: self.shared.clone(),
+                    load: self.shared.load.load(Ordering::SeqCst),
+                    reply: Arc::new(PromptReply(Mutex::new(Some(callback.clone())))),
+                }));
+                return 1;
             }
+            // Location, clipboard, MIDI and everything else.
+            eprintln!("webview: permission denied for {}", address(asking));
+            callback.cont(PermissionRequestResult::DENY);
             1
         }
 
@@ -156,6 +222,19 @@ mod tests {
         for bits in [0, 4, 8, 12, 1 | 4, 2 | 8, 3 | 16, u32::MAX] {
             assert_eq!(devices(bits, ORIGIN, PAGE), None, "{bits}");
         }
+    }
+
+    #[test]
+    fn only_notifications_alone_are_asked_for_the_page_itself() {
+        const BIT: u32 = 1 << 15;
+        assert!(notifications(BIT, ORIGIN, PAGE));
+        for bits in [0, 1 << 8, BIT | 1 << 8, BIT | 1, u32::MAX] {
+            assert!(!notifications(bits, ORIGIN, PAGE), "{bits}");
+        }
+        for origin in ["https://ads.example/", "http://meet.example/", "null", ""] {
+            assert!(!notifications(BIT, origin, PAGE), "{origin}");
+        }
+        assert!(!notifications(BIT, "about:blank", "about:blank"));
     }
 
     #[test]
