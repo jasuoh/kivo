@@ -285,14 +285,16 @@ impl Browser {
         .detach();
     }
 
-    /// Tells the chrome when this build is older than 60 days (#29): at the start and once a day,
-    /// from the date in the binary and the clock, never over the network.
+    /// Tells the chrome when the Chromium in this build is older than 60 days (#29): at the start
+    /// and once a day, from the date in the binary and the clock, never over the network.
     fn start_build_age_check(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 let checked = this.update(cx, |this, cx| {
-                    let outdated =
-                        kivo_model::build_outdated(crate::build_time(), crate::history::now());
+                    let outdated = kivo_model::build_outdated(
+                        kivo_webview::CHROMIUM_RELEASED,
+                        crate::history::now(),
+                    );
                     this.chrome
                         .update(cx, |chrome, cx| chrome.set_build_outdated(outdated, cx));
                 });

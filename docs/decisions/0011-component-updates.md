@@ -35,15 +35,19 @@ Spike (CEF 158.0.7, Linux x86-64, `--log-net-log` with `Everything`, 2026-12-23)
    `disable-pings` (no install reports to Google). `crates/webview/src/components.rs` calls
    `Update` for each wanted id one minute after the start and every five hours, Chromium's own
    rhythm. Checking signatures and installing stays Chromium's job.
-3. **Build-age notice:** when the build is more than 60 days old, the sidebar says so until the
-   user dismisses it, once per run. It compares the build date in the binary with the clock, at
-   the start and once a day, never over the network.
+3. **Build-age notice:** when the Chromium in the build is more than 60 days old, the sidebar says
+   so until the user dismisses it, once per run. It compares Chromium's release date with the
+   clock, at the start and once a day, never over the network. Not the date Kivo was built: the
+   70-day limit counts from Chromium's build, and a rebuild with the same CEF is no fresher. A test
+   fails after a CEF update until the date is changed too.
 4. **The security switch lives in the command bar** until the onboarding and settings page (#11)
    exist.
 
 ## Consequences
 
 - The update check names only what the user allowed; the other 18 or so components stay as built.
+- Each check also tells Google about the computer (kernel, CPU, RAM) and when it first and last
+  asked. `docs/privacy.md`, "Component updates" has the full list.
 - Turning an opt-in off stops its requests at once. Turning the first one on needs a restart: the
   switches are read once. With security updates off again, the built-in (older) data is used:
   Chromium does not register components then, so it does not load the downloaded ones.
