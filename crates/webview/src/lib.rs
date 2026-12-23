@@ -9,6 +9,7 @@ mod components;
 mod download;
 mod eme;
 mod fetch;
+mod find;
 pub mod keys;
 mod log;
 mod page;

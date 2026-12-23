@@ -41,6 +41,9 @@ the browser.** Therefore:
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
   (command bar, new/close/reopen/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
+  Ctrl+F is not reserved: a focused page gets it first, so web editors keep their own search. Only if
+  the page did not use it (CEF's `OnKeyEvent`, which script-made events never reach) does the find bar
+  open, and only for the active tab whose page still has the keyboard focus.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
   `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`kivo_model::resolve_input`).
@@ -86,6 +89,12 @@ the browser.** Therefore:
   the webview, clamped to the card.
 - **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
   `focus()` or autofocus never takes focus from an open chrome overlay.
+- **Find in page is the chrome's.** The search text goes to CEF's own find, never into a script, and
+  the page only sees that it is scrolled: until CEF 160 by one wheel event per search or step (it can
+  tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
+  (matches, current match). The text belongs to its tab: in memory only, gone with the tab or when
+  history or browsing data is cleared. A page that navigates does not take the
+  keyboard focus from the find bar.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
   fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering
   today, so there is none to release). Keyboard lock never takes effect:
@@ -272,6 +281,10 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
+Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
+kind }` with `Search { text, forward }` (the same text again: next or previous match; empty: end) or
+`Close`, and the app calls `Page::find` and `Page::stop_finding`.
+
 ## Effects (app → webviews)
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
@@ -294,7 +307,8 @@ request count from `shield` (`BlockedCount`: distinct URLs on the current page),
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
 dropped the pending dialog), `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
-load, unique across webviews), `Crashed` (the renderer died: a toast; the page is never reloaded on its
+load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `FindRequested`
+(Ctrl+F the page did not use), `Crashed` (the renderer died: a toast; the page is never reloaded on its
 own) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the
