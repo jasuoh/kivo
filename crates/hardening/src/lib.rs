@@ -134,19 +134,81 @@ pub fn disabled_features() -> Vec<Feature> {
     ]
 }
 
-/// The switch that keeps the component updater off; dropped when protected content is allowed.
+/// The switch that keeps the component updater off; dropped when the user opted in to one of
+/// its components.
 const COMPONENT_UPDATE_SWITCH: &str = "disable-component-update";
 
-/// [`switches`] for a profile where the user allowed protected content (Widevine, #89): the
-/// component updater runs so it can download the Widevine CDM. It then updates every other
-/// component too (docs/privacy.md, "Protected content"): the ComponentUpdatesEnabled policy pref
-/// would stop Widevine but not the CRLSet or the Subresource Filter rules (measured, #89).
-/// Off: exactly [`switches`].
-pub fn switches_for(protected_content: bool) -> Vec<Switch> {
-    let mut list = switches();
-    if protected_content {
-        list.retain(|s| s.name != COMPONENT_UPDATE_SWITCH);
+/// A component of Chromium's component updater, by its id in the update check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Component {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+const WIDEVINE: Component = Component {
+    id: "oimompecagnajdejgnnjijobebaeigek",
+    name: "Widevine CDM",
+};
+/// Revoked certificates.
+const CRLSET: Component = Component {
+    id: "hfnkpimlhhgieaddgfemjhofmfblmnib",
+    name: "CRLSet",
+};
+/// The Certificate Transparency log list, key pins and the Chrome Root Store.
+const PKI_METADATA: Component = Component {
+    id: "efniojlnjndmcbiieegkicadnoecjjef",
+    name: "PKI metadata",
+};
+
+/// What the user allowed Chromium's component updater to fetch; nothing by default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ComponentOptIns {
+    /// Protected content (Widevine DRM, #89).
+    pub protected_content: bool,
+    /// Security updates (#29).
+    pub security_updates: bool,
+}
+
+impl ComponentOptIns {
+    /// The only components `webview` asks the updater for (#103).
+    pub fn components(self) -> Vec<Component> {
+        let mut list = Vec::new();
+        if self.protected_content {
+            list.push(WIDEVINE);
+        }
+        if self.protected_content || self.security_updates {
+            list.push(CRLSET);
+        }
+        if self.security_updates {
+            list.push(PKI_METADATA);
+        }
+        list
     }
+}
+
+/// [`switches`] for a profile with these opt-ins. None: exactly [`switches`]. Otherwise the
+/// component updater runs, but asks for nothing by itself: `webview` requests each of
+/// [`ComponentOptIns::components`] by id (decision 0011).
+pub fn switches_for(opt_ins: ComponentOptIns) -> Vec<Switch> {
+    let mut list = switches();
+    if opt_ins.components().is_empty() {
+        return list;
+    }
+    list.retain(|s| s.name != COMPONENT_UPDATE_SWITCH);
+    list.push(Switch {
+        name: "component-updater",
+        // Ten years, in seconds.
+        value: Some("initial-delay=315360000,disable-pings".into()),
+        reason: "The updater's own check, which names every registered component, never comes \
+                 due; no install reports to Google (#103).",
+    });
+    list.push(Switch {
+        name: "optimization-guide-manifest-override",
+        value: None,
+        reason: "Chromium requests its on-device AI model list at every start, whatever the \
+                 features say, unless a local file replaces it; without a value there is no \
+                 file and no model (#103). No AI, ever.",
+    });
     list
 }
 

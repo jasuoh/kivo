@@ -80,6 +80,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   Order: what was typed, open tabs, bookmarks, history (at most 3 each of the last two), then
   actions. Tab, bookmark and history rows show their kind in words (`small`, `ink_3`) before
   the URL, next to their icon (arrow, star, clock).
+- Outdated build notice: at the bottom of the sidebar, above the space switcher, under a 1 px
+  `line`: a title (`caption`, medium, `ink`), one sentence (`small`, `ink_2`) and a close button.
+  No colour, no animation; dismissed, it stays away until the browser restarts.
 - Bookmark indicator: a star icon button after Reload in the navigation row, only for web
   pages; outlined when the page is not bookmarked, filled when it is (no colour). Ctrl+D or a
   click toggles it.

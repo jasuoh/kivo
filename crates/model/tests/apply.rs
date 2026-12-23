@@ -484,6 +484,30 @@ fn protected_content_is_off_by_default_and_saved_only_when_on() {
 }
 
 #[test]
+fn security_updates_are_off_by_default_and_saved_only_when_on() {
+    let mut state = State::default();
+    assert!(!state.security_updates);
+    let off = serde_json::to_value(&state).unwrap();
+    assert!(off.get("securityUpdates").is_none());
+    assert_eq!(
+        state.apply(Command::SetSecurityUpdates { enabled: true }),
+        Ok(Effect::SendState)
+    );
+    assert!(state.security_updates);
+    // Its own switch: protected content (DRM) stays as it was.
+    assert!(!state.protected_content);
+    let on = serde_json::to_string(&state).unwrap();
+    let load = |json: &str| serde_json::from_str::<State>(json).unwrap();
+    assert!(load(&on).security_updates);
+    // A session written before #29 loads with it off.
+    assert!(!load(&off.to_string()).security_updates);
+    state
+        .apply(Command::SetSecurityUpdates { enabled: false })
+        .unwrap();
+    assert!(!state.security_updates);
+}
+
+#[test]
 fn split_view_set_change_and_clear() {
     let mut state = State::default();
     let a = new_tab(&mut state, "a.org");

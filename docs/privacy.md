@@ -145,7 +145,11 @@ Zero background requests costs security updates that Chromium normally fetches i
   that it stops enforcing CT and static pins. A revoked certificate or a distrusted CA keeps
   being accepted until the next CEF update.
   **Mitigation (decided):** ship new CEF releases at least every 4 weeks through the release
-  pipeline (#17), so the built-in data is never close to the 70-day limit.
+  pipeline (#17), so the built-in data is never close to the 70-day limit. When the
+  Chromium in a build is more than 60 days old, the sidebar shows a notice to update; it compares
+  Chromium's release date (`CHROMIUM_RELEASED` in `crates/webview/src/runtime.rs`, changed with
+  every CEF update), not the date Kivo was built, with the clock and sends nothing. Who wants fresher data can turn on security updates, see
+  "Component updates".
 - **`safebrowsing.enabled = false` removes phishing and malware protection.** The shield
   (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
   Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
@@ -190,32 +194,79 @@ request and sends the site nothing. From the next start after Allow, child proce
 `--kivo-protected-content-allowed` and renderers install nothing; renderers already running
 keep the wrapper until then.
 
-**With protected content on, the only change is that `--disable-component-update` is not
-passed** (`kivo_hardening::switches_for`). Chromium's component updater then runs for every
-component CEF 158 registers, not only Widevine. The owner accepted this for now (decision
-0005); limiting it to Widevine and the CRLSet is #103. Measured with `--log-net-log` and
-`--net-log-capture-mode=Everything` on 2026-12-18 (#89), CEF 158.0.7, Linux x86-64:
+With protected content on, the browser fetches the Widevine CDM and the CRLSet, nothing else: see
+"Component updates".
+
+Switching it off: Widevine is not asked for any more, at once. At the next start `app` deletes
+`WidevineCdm/` in the profile root (where the component updater installs the CDM and its Linux hint
+file) before CEF starts.
+
+## Component updates, opt-in
+
+Off by default: `--disable-component-update`, no request. Two settings, both in the command bar,
+let Chromium's component updater fetch exactly these components (decision
+`docs/decisions/0011-component-updates.md`):
+
+| Component | Id | Protected content (DRM) | Security updates |
+|---|---|---|---|
+| Widevine CDM | `oimompecagnajdejgnnjijobebaeigek` | yes | |
+| CRLSet (revoked certificates) | `hfnkpimlhhgieaddgfemjhofmfblmnib` | yes | yes |
+| PKI metadata (Certificate Transparency log list, key pins, Chrome Root Store) | `efniojlnjndmcbiieegkicadnoecjjef` | | yes |
+
+The first opt-in takes effect at the next start. Taking one back stops its requests at once. With
+both off, the next start uses the data built into the browser again: Chromium registers no
+components then (`chrome/browser/chrome_browser_main.cc`), so it does not load downloaded ones.
+
+`--disable-component-update` is then replaced by two switches (`kivo_hardening::switches_for`):
+
+| Switch | Value | Reason | Defined in |
+|---|---|---|---|
+| `--component-updater` | `initial-delay=315360000,disable-pings` | The updater's own check names every registered component; it first runs after ten years, so never. No install reports to Google. | `components/component_updater/component_updater_command_line_config_policy.cc` |
+| `--optimization-guide-manifest-override` | | Without it Chromium requests the list of its on-device AI models at every start, although `OptimizationGuideModelExecution` is off. No value: no file to read, no model. | `chrome/browser/optimization_guide/model_execution/optimization_guide_global_state.cc` |
+
+`crates/webview/src/components.rs` then asks for each wanted component by its id. All requests,
+measured with `--log-net-log` and `--net-log-capture-mode=Everything` on 2026-12-23, CEF 158.0.7,
+Linux x86-64:
 
 | When | Request | Host |
 |---|---|---|
-| about 1 min after start, then every few hours | update check (POST, CUP-signed JSON) listing every registered component and its version: 19 app ids, Widevine `oimompecagnajdejgnnjijobebaeigek` among them | `update.googleapis.com` |
-| right after a check that offers updates | CRX or delta download, one per component (Widevine `oimompecagnajdejgnnjijobebaeigek_4.10.3112.0_linux64…crx3`, CRLSet `hfnkpimlhhgieaddgfemjhofmfblmnib`, SSL error assistant, …); each URL is tried in turn over HTTP and HTTPS | `edgedl.me.gvt1.com`, `redirector.gvt1.com`, `dl.google.com`, `www.google.com` |
-| after each download | event ping (install / update result) | `update.googleapis.com` |
+| 1 min after the start, then every 5 hours | one update check per wanted component (POST, signed JSON), no cookies; the content is listed below | `update.googleapis.com` |
+| after a check that offers an update | the download of this component; each URL is tried in turn over HTTP and HTTPS, and Chromium checks the file's signature | `edgedl.me.gvt1.com`, `dl.google.com`, `www.google.com`; `redirector.gvt1.com` was seen in #89 |
 
-In this container the agent proxy let the update checks through (HTTP 200) and refused every
-download host (`dl.google.com`, `edgedl.me.gvt1.com`, `www.google.com`: connection refused by the
-proxy), so the CDM was offered but never downloaded, and playback was not tested. Whether the
-CDM loads and plays after a restart is open (decision record).
+Google sees the IP address and what each check contains (read from the recorded requests; no switch
+we know removes any of it):
+
+- **Component:** its id, the installed version, the language (`en-US` in the measurement) and, once
+  downloaded, the SHA-256 of the cached file.
+- **Browser and computer:** the Chromium version, "Linux", the kernel version, the CPU architecture,
+  which SSE and AVX instructions the CPU has, the RAM in whole GB, "desktop".
+- **History, from the second check on:** the day of the first check (`installdate`), the day of the
+  last one (`rd`), the release group Google assigned (`cohort`), and a random id
+  (`ping_freshness`). Chromium keeps these per component in `Local State` in the profile root and
+  replaced the random id after each answered check. `disable-pings` does not stop them.
+- **Request:** a random id for the request and one for the updater session.
+
+Together the computer data and dates can help to recognise the same computer again. No request named
+any other component.
+
+Checked with the real downloads (2026-12-23): all three components install into the profile root
+(`WidevineCdm/`, `CertificateRevocation/`, `PKIMetadata/`); after a restart the next checks offer no
+new download, and `com.widevine.alpha` creates its media keys for VP9. With both settings off
+again, the next start removes `WidevineCdm/` and sends no request. Not checked: that a certificate
+on the downloaded CRLSet is refused, and playback on a real streaming service. This CEF build has
+no H.264 and no AAC, so services that offer only those do not play, with or without Widevine.
+
+Without any page open, a started download does not finish: Chromium holds its background tasks
+back until the first page has painted. It finished with a tab open.
+
+**Measure again after every CEF update:** both switches are debugging aids of Chromium. Turn both
+settings on, run `kivo --log-net-log=<file> --net-log-capture-mode=Everything` for two minutes with a
+fresh profile, and look for any other id in the update checks and URLs.
 
 Not used: the `component_updates.component_updates_enabled` policy pref (ComponentUpdatesEnabled).
 Tried in #89: it stopped Widevine (`"noupdate","info":"disabled by client"`) while the CRLSet
 and the Subresource Filter rules were still offered and downloaded, the opposite of what is
 needed.
-
-Switching it off: at the next start `app` deletes `WidevineCdm/` in the profile root (where
-the component updater installs the CDM and its Linux hint file) before CEF starts, and passes
-`--disable-component-update` again. Other components it downloaded stay in the profile; whether
-CEF still loads them with the updater off was not checked.
 
 ## Limits
 
