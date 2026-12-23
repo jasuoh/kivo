@@ -100,6 +100,24 @@ def is_local(host: str) -> bool:
         return False
 
 
+def silent_udp(events: list[dict], types: dict[str, int]) -> set[int]:
+    """The log sources of UDP sockets that were connected but sent nothing.
+
+    Connecting a UDP socket sends no packet. Chromium does it to Google's DNS address to see
+    whether the system has an IPv6 route. It logs the socket and a wrapper the socket depends on.
+    """
+    connected = {e["source"]["id"] for e in events if e["type"] == types["UDP_CONNECT"]}
+    sent = {e["source"]["id"] for e in events if e["type"] == types["UDP_BYTES_SENT"]}
+    wrapper = {
+        e["source"]["id"]: e["params"]["source_dependency"]["id"]
+        for e in events
+        if e["source"]["id"] in connected and "source_dependency" in (e.get("params") or {})
+    }
+    talking = {wrapper.get(s) for s in sent}
+    silent = connected - sent
+    return silent | ({wrapper[s] for s in silent if s in wrapper} - talking)
+
+
 def remote_hosts(net_log: Path) -> dict[str, str]:
     """Every non-loopback host in a Chromium network log, with the first value naming it."""
     try:
@@ -114,16 +132,19 @@ def remote_hosts(net_log: Path) -> dict[str, str]:
             log = json.loads(text.rstrip().rstrip(",") + "]}")
         except json.JSONDecodeError as error:
             raise CheckError(f"unreadable network log: {error}") from error
-    # Connecting a UDP socket sends nothing. Chromium does it to Google's DNS address to see
-    # whether the system has an IPv6 route, so it counts only if the socket sent something.
     events = log.get("events", [])
     types = log.get("constants", {}).get("logEventTypes", {})
-    if "UDP_CONNECT" not in types or "UDP_BYTES_SENT" not in types:
-        raise CheckError("the network log does not name its UDP events")
-    sent = {e["source"]["id"] for e in events if e["type"] == types["UDP_BYTES_SENT"]}
+    needed = {"UDP_CONNECT", "UDP_BYTES_SENT", "UDP_LOCAL_ADDRESS", "SOCKET_CONNECT"}
+    if not needed <= types.keys():
+        raise CheckError("the network log does not name its socket events")
+    silent = silent_udp(events, types)
     found: dict[str, str] = {}
     for event in events:
-        if event["type"] == types["UDP_CONNECT"] and event["source"]["id"] not in sent:
+        # The machine's own address, and addresses nothing was sent to.
+        if event["type"] == types["UDP_LOCAL_ADDRESS"] or (
+            event["type"] in (types["UDP_CONNECT"], types["SOCKET_CONNECT"])
+            and event["source"]["id"] in silent
+        ):
             continue
         params = event.get("params") or {}
         for key in HOST_KEYS:
