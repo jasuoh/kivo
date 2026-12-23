@@ -23,12 +23,8 @@ pub fn root_cache_path(xdg_data_home: Option<OsString>, home: Option<OsString>) 
 /// on a new, empty one then.
 pub fn migrate(root: &Path) -> io::Result<()> {
     let old = root.with_file_name(OLD_PROFILE_DIR);
-    // What every start creates (`initialize_with_profile`) and what the app saves. Any other
-    // folder at `root`, say with filter lists only, must not hide the old profile.
-    let has_profile = ["profile", "session.json"]
-        .iter()
-        .any(|name| root.join(name).exists());
-    if has_profile || old.symlink_metadata().is_err() {
+    // Any other folder at `root`, say with filter lists only, must not hide the old profile.
+    if has_profile(root) || old.symlink_metadata().is_err() {
         return Ok(());
     }
     if in_use(&old) {
@@ -40,6 +36,8 @@ pub fn migrate(root: &Path) -> io::Result<()> {
     match std::fs::rename(&old, root) {
         // Another launch moved it in the meantime.
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // Nothing to lose in the old folder.
+        Err(_) if !has_profile(&old) => return Ok(()),
         // An empty folder at `root` is replaced; one with files in it is not.
         Err(e) => {
             return Err(io::Error::other(format!(
@@ -63,6 +61,13 @@ pub fn migrate(root: &Path) -> io::Result<()> {
         let _ = std::fs::write(&hint, text.replace(&*from, &to));
     }
     Ok(())
+}
+
+/// Whether `dir` holds what every start creates (`initialize_with_profile`) or the app saves.
+fn has_profile(dir: &Path) -> bool {
+    ["profile", "session.json"]
+        .iter()
+        .any(|name| dir.join(name).exists())
 }
 
 /// Whether a running old version (binary `browser-app`) holds Chromium's lock on `profile`: a
@@ -159,6 +164,17 @@ mod tests {
         migrate(&new).unwrap();
         assert_eq!(read("session.json"), "mine");
         assert!(old.join("session.json").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_folder_without_a_profile_does_not_stop_the_start() {
+        let (base, old, new) = migration("nothing-old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(new.join("filters")).unwrap();
+        migrate(&new).unwrap();
+        assert!(old.exists() && new.join("filters").exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 
