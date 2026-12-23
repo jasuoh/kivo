@@ -278,7 +278,8 @@ pub fn delete_storage(storage: Option<&str>) -> io::Result<()> {
 }
 
 /// Sets whether `origin` may show notifications in `storage`; `None`: it has to ask. Chromium keeps
-/// its own copy of the answer in the profile, and this makes it follow the session's.
+/// its own copy of the answer in the profile, and this makes it follow the session's. It also counts
+/// prompts closed without an answer and then blocks the site for days, unseen: that starts again at 0.
 pub fn set_notifications(storage: Option<&str>, origin: &str, allowed: Option<bool>) {
     let origin = origin.to_owned();
     let value = match allowed {
@@ -294,6 +295,8 @@ pub fn set_notifications(storage: Option<&str>, origin: &str, allowed: Option<bo
                 let origin = CefString::from(origin.as_str());
                 let kind = ContentSettingTypes::NOTIFICATIONS;
                 context.set_content_setting(Some(&origin), Some(&origin), kind, value);
+                let count = ContentSettingTypes::PERMISSION_AUTOBLOCKER_DATA;
+                context.set_website_setting(Some(&origin), Some(&origin), count, None);
             }
         }),
     );

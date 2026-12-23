@@ -158,8 +158,9 @@ the browser.** Therefore:
   - Notifications (#150): "Let <origin> show notifications?" (Block / Allow), for the page's own origin
     only, with the rules of the prompt above. Block and Allow are always remembered, in the same list;
     Escape refuses until the page goes. Chromium keeps its own copy of the answer in the profile:
-    `kivo_webview::set_notifications` makes it follow the session, when a tab gets to a site and when the
-    user removes the site. The desktop shows the notifications, with the site's address added by Chromium.
+    `kivo_webview::set_notifications` makes it follow the session, right after each commit of a page and when
+    the user removes the site. That also resets Chromium's count of prompts without an answer, which would
+    block the site for days without a trace in Kivo. The desktop shows the notifications, with the site's address added by Chromium.
     A page of an allowed site is never discarded. A click reaches the page, but a page cannot bring its
     tab to the front.
   - A window that Chromium opens by itself (its settings, after "Settings" in a notification) is closed

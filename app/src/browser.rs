@@ -1072,12 +1072,10 @@ impl Browser {
                     self.protected.navigated(tab_id, url);
                     // A page can ask while its successor loads.
                     let before = self.committed.get(tab_id).map(String::as_str);
-                    let origin = kivo_model::origin(url);
-                    if kivo_model::is_web_url(url)
-                        && before.is_none_or(|before| kivo_model::origin(before) != origin)
-                    {
-                        // Chromium's copy can be out of step: after a crash, or from a version
-                        // that refused every site.
+                    if kivo_model::is_web_url(url) {
+                        // Chromium's copy can be out of step: after a crash, from a version that
+                        // refused every site, or after prompts that got no answer.
+                        let origin = kivo_model::origin(url);
                         let allowed = self.state.site_notifications(tab_id, &origin);
                         let storage = self.state.storage_of_tab(tab_id);
                         kivo_webview::set_notifications(storage, &origin, allowed);

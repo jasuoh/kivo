@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Checks notifications of pages (#150) in the real browser.
 
-Run under Xvfb on a session bus of its own, with a built binary (needs `xdotool`, `dbus-monitor` and
-xdg-desktop-portal with its GTK backend):
+Run under Xvfb on a session bus of its own, with a built binary (needs `xdotool`, xdg-desktop-portal
+with its GTK backend, and python3-dbus and python3-gi for `notification_daemon.py`, the desktop here):
 
     xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python3 \\
         scripts/check_notifications.py target/debug/kivo -- --no-sandbox
 
 The script answers the prompt like a user and checks: a site an older version refused can ask again;
-Escape refuses until the page is reloaded; Block counts for good, until the site is removed in the
+Escape refuses until the page is reloaded, however often; Block counts for good, until the site is removed in the
 settings; Allow hands the page's notifications to the desktop, also from a tab in the background,
-which is not discarded; and a page has no push messages, which would come through Google.
+which is not discarded; "Settings" in a notification leaves no window of Chromium open; and a page has
+no push messages, which would come through Google.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
-`--no-sandbox`). Standard library only; never contacts anything but 127.0.0.1.
+`--no-sandbox`). Never contacts anything but 127.0.0.1.
 """
 
 import argparse
@@ -40,6 +41,7 @@ const act = {
   n: () => { say('asking'); Notification.requestPermission().then(p => say('asked', p)) },
   p: () => say('permission', Notification.permission),
   r: () => location.reload(),
+  s: () => new Notification('Settings'),
   t: () => setInterval(() => new Notification('Tick ' + document.hidden, {body: 'from the page'}), 1000),
 };
 onkeydown = e => act[e.key]?.();
@@ -66,6 +68,20 @@ def answer(button: str, shot=None) -> str:
     return said("asked")[-1]
 
 
+def windows() -> list[str]:
+    found = subprocess.run(["xdotool", "search", "--name", "Chromium$"], capture_output=True, text=True)
+    return found.stdout.split()
+
+
+def daemon() -> list[str]:
+    """The command of the desktop's side; its packages belong to the system's Python."""
+    for python in [sys.executable, "/usr/bin/python3", "/usr/bin/python3.12"]:
+        if shutil.which(python) and not subprocess.run(
+                [python, "-c", "import dbus; from gi.repository import GLib"], capture_output=True).returncode:
+            return [python, str(Path(__file__).with_name("notification_daemon.py"))]
+    raise CheckError("python3-dbus and python3-gi are missing")
+
+
 def run(session: Path, bus: Path, shots: Path | None) -> None:
     def shot(name: str) -> None:
         if shots:
@@ -83,7 +99,20 @@ def run(session: Path, bus: Path, shots: Path | None) -> None:
     check("Escape refuses", answer("Escape", shot) == "default")
     click(700, 600)
     check("the page cannot ask again", answered("asked", "n") == "default" and not prompt_bottom())
+    # Chromium blocks a site for days after the third refusal without an answer.
+    for _ in range(3):
+        answered("asked", "n")
     reload()
+    for _ in range(3):
+        answer("Escape")
+        click(700, 600)
+        reload()
+    for _ in range(5):
+        key("n")
+        prompt(True)
+        reload()
+        prompt(False)
+    check("but after a reload, however often it was refused", True)
     check("Block refuses", answer("Block") == "denied")
     reload()
     check("also after a reload, without a prompt",
@@ -102,14 +131,19 @@ def run(session: Path, bus: Path, shots: Path | None) -> None:
 
     ready = len(said("ready"))
     key("t")
-    wait("the desktop got no notification", lambda: "Tick false" in bus.read_text(errors="replace"))
+    wait("the desktop got no notification", lambda: "Tick false" in bus.read_text())
     check("the desktop gets the page's notifications", True)
     key("ctrl+Tab", 4)
     bus_size = bus.stat().st_size
     wait("a page in the background shows none",
-         lambda: "Tick true" in bus.read_bytes()[bus_size:].decode(errors="replace"))
+         lambda: "Tick true" in bus.read_text()[bus_size:])
     key("ctrl+Tab", 1)
     check("also from a tab in the background, which is not discarded", len(said("ready")) == ready)
+
+    key("s")
+    wait("the button was not pressed", lambda: "pressed settings" in bus.read_text())
+    time.sleep(2)
+    check('"Settings" in a notification leaves no window open', not windows())
 
 
 def main() -> int:
@@ -140,7 +174,8 @@ def main() -> int:
             {"activeSpaceId": "s", "compact": False, "spaces": [space],
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
         with bus.open("wb") as out:
-            monitor = subprocess.Popen(["dbus-monitor", "--session"], stdout=out)
+            monitor = subprocess.Popen(daemon(), stdout=out)
+        wait("the desktop does not start", lambda: "ready" in bus.read_text())
         env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), KIVO_DISCARD_AFTER_SECS="1")
         with log.open("wb") as stderr:
             browser = subprocess.Popen([args.binary, *args.extra], env=env, stdout=stderr,
