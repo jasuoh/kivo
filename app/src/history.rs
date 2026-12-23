@@ -23,7 +23,7 @@ pub fn open(path: &Path) -> History {
              records in memory only",
             path.display()
         );
-        History::default()
+        History::unreadable()
     })
 }
 
@@ -153,9 +153,19 @@ mod tests {
         let mut history = History::open(&dir.join("history.jsonl"), NOW).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let mut state = State::default();
-        let command = Command::ClearBrowsingData;
-        let effect = state.apply(command.clone()).unwrap();
-        assert!(on_effect(&mut history, &command, &effect, NOW).is_err());
+        let mut clear = |history: &mut History, command: Command| {
+            let effect = state.apply(command.clone()).unwrap();
+            on_effect(history, &command, &effect, NOW)
+        };
+        let range = HistoryRange::All;
+        assert!(clear(&mut history, Command::ClearBrowsingData).is_err());
+        // Nothing is left in memory, but the file still has it.
+        assert!(clear(&mut history, Command::ClearHistory { range }).is_err());
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(clear(&mut history, Command::ClearHistory { range }).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut unread = History::unreadable();
+        assert!(clear(&mut unread, Command::ClearHistory { range }).is_err());
     }
 
     #[test]

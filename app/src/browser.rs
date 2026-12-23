@@ -1,7 +1,7 @@
 //! The window's root view: owns the `State` (single source of truth), the chrome and one
 //! webview per open tab. Chrome commands go through `State::apply` and their `Effect`s run on
 //! the webviews; webview events update the model; every change re-renders the chrome and saves
-//! the session (debounced). Contract: `docs/contracts/bridge.md`.
+//! the session (shortly after a change). Contract: `docs/contracts/bridge.md`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -23,8 +23,9 @@ use crate::filters::FilterLists;
 use crate::session::Session;
 use crate::tabs::{
     Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
-    discarded_tabs, fullscreen_on_screen, navigation_pending, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, tabs_to_open,
+    discarded_tabs, ends_download_page, fullscreen_on_screen, navigation_pending,
+    opened_only_to_download, page_may_close, record_page_event, reopen_url, retain_open_tabs,
+    revived_tab, session_state, should_discard, space_keeps_storage, tabs_to_open,
     tabs_with_new_storage, track_hidden, visible_tabs,
 };
 
@@ -39,6 +40,15 @@ const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct Page {
     view: Entity<WebView>,
+    _events: Subscription,
+}
+
+/// The page of a closed tab whose download still runs ([`Browser::close_download_tab`]).
+struct DownloadPage {
+    space_id: String,
+    storage: Option<String>,
+    /// Dropping it closes the browser, which cancels the download.
+    _view: Entity<WebView>,
     _events: Subscription,
 }
 
@@ -83,7 +93,7 @@ pub struct Browser {
     downloads: Downloads,
     /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
     /// its browser stays until the download ends, because it would take the download with it.
-    download_pages: HashMap<u32, Entity<WebView>>,
+    download_pages: HashMap<u32, DownloadPage>,
     filter_lists: FilterLists,
     /// The day the filter lists in use were downloaded, if known.
     filters_date: Option<String>,
@@ -171,7 +181,7 @@ impl Browser {
                         .unwrap_or_default(),
                 },
             );
-        // The last changes are written on quit, without waiting for the debounce. Closing the
+        // The last changes are written on quit, without waiting for [`SAVE_DELAY`]. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
             this.save_now();
@@ -282,14 +292,27 @@ impl Browser {
             .find(|(_, p)| browser.is_some() && p.view.read(cx).page().id() == browser)
             .map(|(id, _)| id.clone())
             .filter(|id| {
-                !self.committed.contains_key(id)
-                    && page_may_close(&self.state, &self.opened_by_page, id)
+                opened_only_to_download(&self.state, &self.committed, &self.opened_by_page, id)
             })
         else {
             return;
         };
-        if let Some(page) = self.pages.get(&tab_id) {
-            self.download_pages.insert(download, page.view.clone());
+        if let (Some(page), Some(space)) = (self.pages.get(&tab_id), self.state.space_of(&tab_id)) {
+            let view = page.view.clone();
+            view.read(cx).page().set_hidden(true);
+            // Its opener can still navigate it: a page never runs without a tab.
+            let events = cx.subscribe(&view, move |this, _, event: &Event, _| {
+                if ends_download_page(event) {
+                    this.download_pages.remove(&download);
+                }
+            });
+            let page = DownloadPage {
+                space_id: space.id.clone(),
+                storage: self.state.storage_of_space(space).map(str::to_owned),
+                _view: view,
+                _events: events,
+            };
+            self.download_pages.insert(download, page);
         }
         self.close_page_tab(&tab_id, window, cx);
         self.sync(window, cx);
@@ -588,9 +611,12 @@ impl Browser {
     }
 
     /// After a command that may have changed which storage tabs use (#10): closes the pages that
-    /// are in the wrong one (`sync` opens the visible ones again), then deletes the storages no
+    /// are in the wrong one, with their downloads (`sync` opens the visible ones again), then deletes the storages no
     /// space uses any more. Returns the tabs of those pages.
     fn storage_changed(&mut self, before: &State, cx: &mut Context<Self>) -> Vec<String> {
+        let state = &self.state;
+        self.download_pages
+            .retain(|_, p| space_keeps_storage(state, &p.space_id, p.storage.as_deref()));
         let tabs = tabs_with_new_storage(before, &self.state);
         for id in &tabs {
             self.pages.remove(id);
@@ -760,9 +786,11 @@ impl Browser {
                     return;
                 };
                 tab.loading = false;
+                // Not a typed target that has not committed: another site's page crashed.
+                let url = self.committed.get(tab_id).unwrap_or(&tab.url);
                 let notice = format!(
                     "The page {} crashed. Reload it to go on.",
-                    kivo_model::origin(&tab.url)
+                    kivo_model::origin(url)
                 );
                 self.notify_user(notice, cx);
             }

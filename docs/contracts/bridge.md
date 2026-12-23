@@ -143,7 +143,9 @@ the browser.** Therefore:
     exists only for finished files whose type does not run code and that have no execute bit,
     otherwise only "Show in folder". The list is kept in memory only.
     A tab a page opened only to download (`target="_blank"`: its page never commits) closes when
-    the download starts; its page stays alive, unseen, until the download ends.
+    the download starts; its page stays alive, unseen, until the download ends. If that page does
+    anything else (its opener navigates it), or its space or storage is deleted, it is closed and
+    the download cancelled.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
 - **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF

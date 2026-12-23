@@ -56,12 +56,24 @@ pub struct History {
     path: Option<PathBuf>,
     /// Lines in the file that a later line replaced.
     replaced: usize,
+    /// The file still holds visits that were deleted here (a rewrite failed), or visits that
+    /// could not be read ([`History::unreadable`]).
+    stale: bool,
     /// The visit each tab's last commit recorded (space, URL, time): only that visit takes the
     /// tab's title, so a title from a page that is being left never lands on another URL.
     recorded: HashMap<String, (String, String, u64)>,
 }
 
 impl History {
+    /// Memory only, next to a file that could not be read: deleting visits reports an error,
+    /// because the file keeps them.
+    pub fn unreadable() -> History {
+        History {
+            stale: true,
+            ..History::default()
+        }
+    }
+
     /// Reads the history at `path`; a missing file is an empty history. Lines that do not parse
     /// or whose URL is not `http(s)` are skipped, visits older than [`MAX_HISTORY_AGE_SECS`] and
     /// beyond [`MAX_HISTORY_VISITS`] are dropped, and the file is rewritten if anything was.
@@ -98,6 +110,7 @@ impl History {
             visits,
             path: Some(path.to_owned()),
             replaced: 0,
+            stale: false,
             recorded: HashMap::new(),
         };
         history.prune(now, MAX_HISTORY_VISITS);
@@ -192,7 +205,7 @@ impl History {
         }
         visit.title = tab.title.clone();
         let visit = visit.clone();
-        if self.replaced >= MAX_REPLACED_LINES {
+        if self.path.is_some() && self.replaced >= MAX_REPLACED_LINES {
             return self.rewrite();
         }
         self.replaced += 1;
@@ -204,7 +217,7 @@ impl History {
         let before = self.visits.len();
         self.visits
             .retain(|v| v.space != space_id || since.is_some_and(|since| v.at < since));
-        if self.visits.len() == before {
+        if self.visits.len() == before && !self.stale {
             return Ok(());
         }
         self.rewrite()
@@ -295,8 +308,12 @@ impl History {
 
     fn rewrite(&mut self) -> io::Result<()> {
         let Some(path) = &self.path else {
-            return Ok(());
+            return match self.stale {
+                true => Err(io::Error::other("the history file could not be read")),
+                false => Ok(()),
+            };
         };
+        self.stale = true;
         let mut text = Vec::new();
         for visit in &self.visits {
             text.extend(serde_json::to_vec(visit)?);
@@ -304,6 +321,7 @@ impl History {
         }
         write_atomic(path, &text)?;
         self.replaced = 0;
+        self.stale = false;
         Ok(())
     }
 }

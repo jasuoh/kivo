@@ -30,7 +30,8 @@ click "Allow"; the real risk is a page that starts downloads on its own or in a 
 - A download belongs to its tab: closing the tab (or deleting its space) cancels it, and the list
   says so. A hidden tab with a running download is not discarded. A link that opens a new tab only
   to download (`target="_blank"`) leaves no empty tab: it closes at once and its page stays alive,
-  unseen, until the download ends.
+  unseen, until the download ends, the page does anything else (its opener navigates it) or its
+  space or site data is deleted.
 - A running download is written to `<name>.part` next to its final name and moved there (exclusive
   create, then rename; never over an existing file) only when complete. Cancel, failure and quit
   delete the `.part` file; if the move fails the `.part` file is kept and the download shows as
