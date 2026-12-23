@@ -9,15 +9,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Window, div,
-    prelude::*,
+    AnyView, Context, Entity, Focusable as _, IntoElement, PathPromptOptions, Render, Subscription,
+    Window, div, prelude::*,
 };
 use kivo_chrome::{
     Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
-use kivo_webview::{DownloadEvent, Event, JsDialog, WebView};
+use kivo_webview::{DownloadEvent, Event, FileChooser, JsDialog, WebView};
 
 use crate::filters::FilterLists;
 use crate::session::Session;
@@ -26,7 +26,7 @@ use crate::tabs::{
     discarded_tabs, ends_download_page, fullscreen_on_screen, navigation_pending,
     opened_only_to_download, opener_is_open, page_may_close, record_page_event, reopen_url,
     retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
-    tabs_to_open, tabs_with_new_storage, track_hidden, visible_tabs,
+    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -91,6 +91,9 @@ pub struct Browser {
     history: Rc<RefCell<History>>,
     /// A write of the session is due ([`SAVE_DELAY`]).
     save_scheduled: bool,
+    /// The open system file dialog, one at a time: the tab whose page asked, and where the choice
+    /// goes (`None` once that page is gone).
+    choosing: Option<(String, Option<FileChooser>)>,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
     /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
@@ -208,6 +211,7 @@ impl Browser {
             session,
             history,
             save_scheduled: false,
+            choosing: None,
             downloads: Downloads::default(),
             download_pages: HashMap::new(),
             filter_lists,
@@ -427,7 +431,8 @@ impl Browser {
                 let keep = Keep {
                     audio: page.played_audio(),
                     fullscreen: self.fullscreen.contains(*id),
-                    dialog: self.dialogs.contains_key(*id),
+                    dialog: self.dialogs.contains_key(*id)
+                        || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id),
                     typed: page.typed(),
                     downloading: page.downloading(),
                 };
@@ -766,6 +771,10 @@ impl Browser {
                 }
                 return;
             }
+            Event::FileChooser(chooser) => {
+                self.choose_files(tab_id, chooser, cx);
+                return;
+            }
             Event::DialogReset => {
                 self.dismiss_dialog(tab_id, cx);
                 return;
@@ -833,6 +842,40 @@ impl Browser {
         self.sync(window, cx);
     }
 
+    /// Opens the system's file dialog for a file field of the tab's page. Nothing is chosen
+    /// (dropping `chooser`) if the tab is not on screen or a file dialog is open already.
+    fn choose_files(&mut self, tab_id: &str, chooser: &FileChooser, cx: &mut Context<Self>) {
+        if self.choosing.is_some() || !visible_tabs(&self.state).iter().any(|id| id == tab_id) {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: chooser.multiple,
+            prompt: Some(upload_label(&chooser.page_url).into()),
+        });
+        self.choosing = Some((tab_id.to_owned(), Some(chooser.clone())));
+        cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            this.update(cx, |this, cx| {
+                let chooser = this.choosing.take().and_then(|(_, chooser)| chooser);
+                match (picked, chooser) {
+                    (Ok(Ok(Some(paths))), Some(chooser)) => chooser.choose(&paths),
+                    (Ok(Err(error)), _) => {
+                        eprintln!("app: no file dialog: {error}");
+                        let notice = "The file dialog could not be opened. \
+                                      Kivo needs xdg-desktop-portal for it.";
+                        this.notify_user(notice, cx);
+                    }
+                    // Cancelled, or the page is gone.
+                    _ => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Cancels the tab's pending dialog, if any (dropping it answers Cancel / Stay), and hides
     /// it in the chrome.
     fn dismiss_dialog(&mut self, tab_id: &str, cx: &mut Context<Self>) {
@@ -846,6 +889,10 @@ impl Browser {
     /// Drops what the browser knew about a tab's page (its webview is gone).
     fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.dismiss_dialog(tab_id, cx);
+        // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
+        if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
+            *chooser = None;
+        }
         self.protected.forget(tab_id);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);

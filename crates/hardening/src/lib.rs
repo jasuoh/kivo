@@ -262,6 +262,13 @@ pub fn switches() -> Vec<Switch> {
                      breaks calls without a proxy.",
         },
         Switch {
+            name: "disable-blink-features",
+            value: Some("FileSystemAccessLocal".into()),
+            reason: "No `showOpenFilePicker`, `showSaveFilePicker` or `showDirectoryPicker`: they \
+                     hand a page lasting access to files and folders, also to write. Sites use \
+                     the plain file field instead, which gives them a copy of the chosen files.",
+        },
+        Switch {
             name: "disable-features",
             value: Some(disabled.join(",")),
             reason: "Turns off the features listed by `disabled_features()`. `app` merges this \

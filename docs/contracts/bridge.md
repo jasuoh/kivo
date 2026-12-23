@@ -130,7 +130,11 @@ the browser.** Therefore:
     nothing from the answer: its EME request fails as without a CDM. Allow is stored per
     profile (`protectedContent`) and takes effect at the next start; the command bar turns it
     off again, which removes the CDM at the next start.
-  - File choosers: only after a user gesture, in a dialog the chrome owns.
+  - File choosers: only after a user gesture (one chooser or download per gesture, within 5 s),
+    from a tab on screen, one at a time. The app opens the system's file dialog
+    (xdg-desktop-portal), never CEF's; its button names the main frame's origin from CEF
+    ("Upload to https://…"). The page gets only the files the user chose, never folders, and
+    cannot open a save dialog (the File System Access pickers are off, `docs/privacy.md`). If the page goes away first, the choice goes nowhere.
   - Downloads (#100, decision 0007): one download per user gesture (mouse or key press sent to
     the page, or a user navigation), within 5 s; a second download from the same gesture or any
     download without one is refused in `CanDownload`, and the chrome shows a non-modal notice
@@ -282,7 +286,8 @@ From CEF callbacks, applied to the tab with `State::tab_mut`: address change (co
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
-dropped the pending dialog), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
+dropped the pending dialog), `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
+nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `Crashed` (the renderer died: a toast; the page is never reloaded on its
 own) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust

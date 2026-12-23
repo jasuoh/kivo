@@ -261,7 +261,7 @@ wrap_download_handler! {
             if ENABLED.get().is_none() {
                 return 0;
             }
-            if lock(&self.gesture).allow_download(Instant::now()) {
+            if lock(&self.gesture).allow(Instant::now()) {
                 return 1;
             }
             let origin = page_origin(browser);

@@ -92,6 +92,22 @@ pub fn dialog_request(
     }
 }
 
+/// The confirm button of the system's file dialog: names the site that gets the files, the only
+/// text of ours that dialog shows. A long host keeps its end, which says whose it is.
+pub fn upload_label(page_url: &str) -> String {
+    const MAX: usize = 60;
+    let origin = origin(page_url);
+    if !origin.starts_with("http") {
+        return "Upload".to_owned();
+    }
+    let chars = origin.chars().count();
+    if chars <= MAX {
+        return format!("Upload to {origin}");
+    }
+    let end: String = origin.chars().skip(chars - MAX).collect();
+    format!("Upload to \u{2026}{end}")
+}
+
 /// Drops the entries of tabs that are no longer in `state` (closed, or moved out by a
 /// restore). For pending dialogs, dropping one cancels it.
 pub fn retain_open_tabs<T>(map: &mut HashMap<String, T>, state: &State) {
@@ -460,6 +476,22 @@ mod tests {
         }
         let ids = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
         (state, ids)
+    }
+
+    #[test]
+    fn the_upload_button_names_the_site() {
+        assert_eq!(
+            upload_label("https://user@files.example/a?b"),
+            "Upload to https://files.example"
+        );
+        assert_eq!(upload_label("about:blank"), "Upload");
+        assert_eq!(upload_label(""), "Upload");
+        let long = upload_label(&format!("https://bank.{}evil.example/", "a.".repeat(60)));
+        assert!(long.starts_with("Upload to \u{2026}") && long.ends_with(".evil.example"));
+        assert_eq!(
+            long.chars().count(),
+            "Upload to \u{2026}".chars().count() + 60
+        );
     }
 
     #[test]

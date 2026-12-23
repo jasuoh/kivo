@@ -40,6 +40,14 @@ fn required_switches_are_present() {
 }
 
 #[test]
+fn pages_get_no_lasting_access_to_files() {
+    assert_eq!(
+        switch_value("disable-blink-features").as_deref(),
+        Some("FileSystemAccessLocal")
+    );
+}
+
+#[test]
 fn webrtc_hides_local_ip_addresses() {
     assert_eq!(
         switch_value("webrtc-ip-handling-policy").as_deref(),
