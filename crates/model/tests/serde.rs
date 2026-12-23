@@ -32,6 +32,7 @@ fn contract_example() -> State {
             blocked_on_active_tab: 12,
         },
         protected_content: false,
+        glass: true,
     }
 }
 

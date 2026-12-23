@@ -17,6 +17,10 @@ pub struct State {
     /// Google's Widevine CDM. Off by default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected_content: bool,
+    /// The desktop shows faintly through the window ground. On by default; written to the
+    /// session only when off.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub glass: bool,
 }
 
 /// A space: its own pinned tabs, tabs, active tab and split view.
@@ -205,6 +209,10 @@ pub enum Command {
     },
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {
+        enabled: bool,
+    },
+    /// Turn the see-through window ground on or off; takes effect at once.
+    SetGlass {
         enabled: bool,
     },
     ContentBounds {

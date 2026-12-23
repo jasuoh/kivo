@@ -12,12 +12,20 @@ ink_2 = "#b4b5bb"
 ink_3 = "#8b8d94"
 fill_hover = "#ffffff0f"
 fill_active = "#ffffff1c"
+# The active pinned tile: a stronger fill and a hairline edge.
+pinned_active = "#ffffff2b"
+pinned_edge = "#ffffff33"
 line = "#ffffff14"
 card = "#17181b"
 overlay = "#1d1e22"
 # Focus ring: the space colour mixed with white by this share of white.
 focus_white = 0.4
 danger = "#f0766a"
+# Glass: the opacity of the window ground, and the lighter inks that keep 4.5:1 contrast on it
+# over a white desktop.
+glass_opacity = 0.85
+glass_ink_2 = "#d2d3d9"
+glass_ink_3 = "#c0c2c9"
 shadow = "#00000059"
 # The "new space" colour cycle (each must be "#rrggbb").
 space_palette = [
@@ -48,8 +56,9 @@ icon_button = 28.0
 icon = 16.0
 favicon = 16.0
 card_margin = 8.0
-pinned_columns = 3
-pinned_tile_height = 40.0
+pinned_columns = 4
+pinned_tile_height = 44.0
+pinned_icon = 20.0
 pinned_gap = 6.0
 command_bar_width = 560.0
 # Distance of the command bar from the top of the card, as a share of the card height.

@@ -32,7 +32,8 @@
 | `ink_2` | `#b4b5bb` | tab titles, icons at rest |
 | `ink_3` | `#8b8d94` | hints, captions, URLs (≥ 4.5:1 on the ground) |
 | `fill_hover` | white 6 % | hover on rows and icon buttons, pinned tiles at rest |
-| `fill_active` | white 11 % | active tab, selected suggestion, letter tiles |
+| `fill_active` | white 11 % | active tab row, selected suggestion, letter tiles |
+| `pinned_active`, `pinned_edge` | white 17 %, white 20 % | the active pinned tile: fill and 1 px inner edge |
 | `line` | white 8 % | the only divider and the card/overlay edge; 1 px |
 | `card` | `#17181b` | content card (behind the page) |
 | `overlay` | `#1d1e22` | command bar, toast |
@@ -40,6 +41,14 @@
 | `danger` | `#f0766a` | error toast marker only |
 | `shadow` | black 35 % | the one shadow level of the card and the command bar |
 | `space_palette` | teal `#4f9d8a`, amber `#d0894b`, blue `#5b8def`, rose `#c46b8f`, olive `#8a9a5b`, violet `#9a7fe0`, sky `#5aa9c9`, ochre `#c9a04a` | the "new space" cycle; users may pick any `#rrggbb` |
+
+**Glass** (`State::glass`, on by default; "Turn off window transparency" in the command bar):
+the window ground is drawn at `glass_opacity` (0.85), so the desktop shows faintly around the
+card and in the sidebar. `ink_2` and `ink_3` become `glass_ink_2` (`#d2d3d9`) and `glass_ink_3`
+(`#c0c2c9`), which keep 4.5:1 even over a white desktop (tested in `theme.rs`). The desktop is
+blurred only where the Wayland compositor offers it; on X11 it shows through sharp, and without
+a compositor the ground looks solid. The card, the command bar, dialogs and the compact sidebar
+overlay stay opaque: pages never let the desktop through.
 
 Saturated colour covers under 5 % of the chrome's pixels: the ground tint, the space icon and
 the focus ring.
@@ -73,8 +82,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   The card is the slot of the web view; its inner bounds are sent as `ContentBounds`.
 - Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 10 (cards, pinned
   tiles), `overlay` 12 (command bar, toast).
-- Pinned tabs: a `pinned_columns` (3) column grid of `pinned_tile_height` 40 px tiles,
-  `pinned_gap` 6 px, favicon centred.
+- Pinned tabs: a `pinned_columns` (4) column grid of `pinned_tile_height` 44 px tiles,
+  `pinned_gap` 6 px, a `pinned_icon` (20 px) favicon centred. The tab's title shows as a tooltip
+  while the pointer rests on a tile.
 - Command bar: `command_bar_width` 560 px, centred over the card, its top at
   `command_bar_top` (18 %) of the card height, at most `command_bar_rows` (8) suggestions.
   Order: what was typed, open tabs, bookmarks, history (at most 3 each of the last two), then
@@ -127,6 +137,6 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
 
 ## Anti-patterns
 
-Purple gradients, glassmorphism stacks, neumorphic shadows, coloured active pills, emoji icons,
+Purple gradients, glassmorphism stacks (glass is one layer: the window ground), neumorphic shadows, coloured active pills, emoji icons,
 uppercase section labels, more than one shadow level per surface, downloaded fonts, animations
 on keyboard actions, colours or sizes written into components.

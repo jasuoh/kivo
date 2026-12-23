@@ -180,8 +180,9 @@ the browser.** Therefore:
 ## State (model → chrome)
 
 `kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
-`shield` (`enabled`, `blocked_on_active_tab`) and `protected_content` (bool, saved only when
-true). Each `Space` has `id`, `name`, `color`
+`shield` (`enabled`, `blocked_on_active_tab`), `protected_content` (bool, saved only when
+true) and `glass` (bool, default `true`, saved only when false: the desktop shows faintly
+through the window ground). Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 and `history` (bool, default `true`; whether the space records history). `bookmarks` and
@@ -221,6 +222,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `SetHistory` | `enabled` | history on or off for the active space |
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
+| `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 ## Effects (app → webviews)

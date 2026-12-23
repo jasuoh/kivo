@@ -10,8 +10,8 @@ use gpui::{
     Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
     DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderImage, Role,
-    SharedString, Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, img,
-    percentage, point, prelude::*, px, relative, svg,
+    SharedString, Stateful, Subscription, Transformation, Window, WindowBackgroundAppearance,
+    canvas, div, ease_out_quint, img, percentage, point, prelude::*, px, relative, svg,
 };
 use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
 use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
@@ -56,6 +56,8 @@ pub struct Chrome {
     peek: Peek,
     /// Whether the drag in progress (if any) is a tab, not the split view divider.
     tab_drag: bool,
+    /// The `State::glass` the window's background was last set to.
+    glass_shown: Option<bool>,
     /// JavaScript dialogs, tab-modal: drawn over their tab's slot only.
     dialogs: Dialogs,
     dialog_ui: HashMap<String, DialogUi>,
@@ -158,6 +160,31 @@ impl Render for TabPreview {
             .font_family(t.font.family.clone())
             .text_size(px(t.font.row))
             .text_color(self.look.ink)
+            .child(div().truncate().child(self.label.clone()))
+    }
+}
+
+/// The name of a pinned tab, shown while the pointer rests on its tile.
+struct PinTooltip {
+    label: SharedString,
+    theme: Theme,
+}
+
+impl Render for PinTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .debug_selector(|| "pin-tooltip".into())
+            .max_w(px(t.size.sidebar_width))
+            .px(px(t.size.sidebar_padding))
+            .py(px(4.))
+            .rounded(px(t.radius.small))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(t.color.line)
+            .font_family(t.font.family.clone())
+            .text_size(px(t.font.caption))
+            .text_color(t.color.ink)
             .child(div().truncate().child(self.label.clone()))
     }
 }
@@ -307,6 +334,7 @@ impl Chrome {
                 generation: 0,
             },
             tab_drag: false,
+            glass_shown: None,
             dialogs: Dialogs::default(),
             dialog_ui: HashMap::new(),
             focus_dialog: None,
@@ -1154,10 +1182,11 @@ struct Look {
 impl Chrome {
     fn look(&self) -> Look {
         let c = &self.theme.color;
+        let glass = self.state.glass;
         Look {
             ink: c.ink.into(),
-            ink_2: c.ink_2.into(),
-            ink_3: c.ink_3.into(),
+            ink_2: if glass { c.glass_ink_2 } else { c.ink_2 }.into(),
+            ink_3: if glass { c.glass_ink_3 } else { c.ink_3 }.into(),
             hover: c.fill_hover.into(),
             active: c.fill_active.into(),
             line: c.line.into(),
@@ -1208,10 +1237,10 @@ impl Chrome {
         self.favicons.get(url).cloned().flatten()
     }
 
-    fn favicon(&self, tab: &Tab, id: ElementId, cx: &App) -> gpui::AnyElement {
+    fn favicon(&self, tab: &Tab, size: f32, id: ElementId, cx: &App) -> gpui::AnyElement {
         let t = &self.theme;
         let look = self.look();
-        let size = px(t.size.favicon);
+        let size = px(size);
         if tab.loading {
             let color = if cx.reduce_motion() {
                 look.ink_3
@@ -1276,7 +1305,12 @@ impl Chrome {
         let close_size = t.size.icon_button - 6.0;
         let icon = t.size.icon - 2.0;
         let handle = self.handle(format!("tab:{}", tab.id), cx);
-        let favicon = self.favicon(tab, ElementId::Name(format!("spin-{}", tab.id).into()), cx);
+        let favicon = self.favicon(
+            tab,
+            t.size.favicon,
+            ElementId::Name(format!("spin-{}", tab.id).into()),
+            cx,
+        );
         let (activate_id, close_id, key_id) = (tab.id.clone(), tab.id.clone(), tab.id.clone());
         let (own_id, space_id) = (tab.id.clone(), self.state.active_space_id.clone());
         let row = div().id(ElementId::Name(format!("tab-{}", tab.id).into()));
@@ -1393,8 +1427,16 @@ impl Chrome {
             let handle = self.handle(format!("tab:{}", tab.id), cx);
             let tab_id = tab.id.clone();
             let (own_id, space_id) = (tab.id.clone(), space.id.clone());
-            let label = plain(&self.tab_label(tab), t.size.title_max_chars);
-            let favicon = self.favicon(tab, ElementId::Name(format!("spin-{}", tab.id).into()), cx);
+            let label = match plain(&self.tab_label(tab), t.size.title_max_chars) {
+                title if title.is_empty() => SharedString::from("New tab"),
+                title => title.into(),
+            };
+            let favicon = self.favicon(
+                tab,
+                t.size.pinned_icon,
+                ElementId::Name(format!("spin-{}", tab.id).into()),
+                cx,
+            );
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             grid = grid.child(
                 self.draggable(tile, tab, cx)
@@ -1408,15 +1450,35 @@ impl Chrome {
                     .track_focus(&handle)
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .aria_label(label)
+                    .aria_label(label.clone())
                     .w(px(tile_w))
                     .h(px(t.size.pinned_tile_height))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(t.radius.card))
-                    .bg(if active { look.active } else { look.hover })
-                    .hover(move |s| s.bg(look.active))
+                    .bg(if active {
+                        t.color.pinned_active.into()
+                    } else {
+                        look.hover
+                    })
+                    .when(!active, |d| d.hover(move |s| s.bg(look.active)))
+                    .when(active, |d| {
+                        d.shadow(vec![BoxShadow {
+                            color: t.color.pinned_edge.into(),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(1.),
+                            inset: true,
+                        }])
+                    })
+                    .tooltip({
+                        let (label, theme) = (label.clone(), t.clone());
+                        move |_, cx| {
+                            let (label, theme) = (label.clone(), theme.clone());
+                            cx.new(|_| PinTooltip { label, theme }).into()
+                        }
+                    })
                     .border(px(look.ring_width))
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |s| s.border_color(look.ring))
@@ -2780,6 +2842,15 @@ impl Render for Chrome {
         if !cx.has_active_drag() {
             self.tab_drag = false;
         }
+        if self.glass_shown != Some(self.state.glass) {
+            self.glass_shown = Some(self.state.glass);
+            // Blurred where the desktop supports it (Wayland protocols), else see-through.
+            window.set_background_appearance(if self.state.glass {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
+        }
         let overlay = self.sidebar_overlay(window, cx);
         if let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
@@ -2798,6 +2869,11 @@ impl Render for Chrome {
         }
         let t = &self.theme;
         let (from, to) = (self.fade.from, self.fade.to);
+        let opacity = if self.state.glass {
+            t.color.glass_opacity
+        } else {
+            1.0
+        };
         let fade = Animation::new(Duration::from_millis(t.motion.space_fade_ms))
             .with_easing(ease_out_quint());
         let root = div()
@@ -2820,7 +2896,7 @@ impl Render for Chrome {
             .child(self.card(cx))
             .children(overlay);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
-            el.bg(Hsla::from(mix(from.into(), to.into(), delta)))
+            el.bg(Hsla::from(mix(from.into(), to.into(), delta)).opacity(opacity))
         })
     }
 }
