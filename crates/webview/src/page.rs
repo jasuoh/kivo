@@ -20,6 +20,7 @@ use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::hints::Hint;
 use crate::keys;
 use crate::log::address;
+use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -84,6 +85,11 @@ pub enum Event {
     /// A new document replaced the one that was searched: its matches are gone. If Chromium finds
     /// the text there too, a new [`Event::FindResult`] follows.
     FindReset,
+    /// The user right-clicked, or pressed the menu key, and the page has no menu of its own: draw
+    /// one, if the page still has the keyboard focus.
+    ContextMenu(ContextMenu),
+    /// What an open context menu was opened on is gone: close it.
+    ContextMenuReset,
     /// The user pressed Ctrl+F and the page did not use it.
     FindRequested,
     /// The user pressed a key of Vim mode that the browser has to carry out.
@@ -233,7 +239,7 @@ pub(crate) struct Shared {
     /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
     hidden: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
-    typed: AtomicBool,
+    pub(crate) typed: AtomicBool,
     /// A search is active in the current document.
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
@@ -244,6 +250,7 @@ pub(crate) struct Shared {
     pub(crate) step_after: Mutex<Option<(String, bool)>>,
     /// What Vim mode asked the page.
     pub(crate) asking: Mutex<Asking>,
+    pub(crate) menu: Mutex<MenuGate>,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
@@ -281,7 +288,7 @@ impl std::fmt::Debug for Page {
 }
 
 impl Page {
-    fn new_shared(width: i32, height: i32, scale: f32) -> Arc<Shared> {
+    pub(crate) fn new_shared(width: i32, height: i32, scale: f32) -> Arc<Shared> {
         let (tx, rx) = unbounded();
         Arc::new(Shared {
             browser: Mutex::new(None),
@@ -303,6 +310,7 @@ impl Page {
             on_match: AtomicBool::new(false),
             step_after: Mutex::default(),
             asking: Mutex::default(),
+            menu: Mutex::default(),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -413,13 +421,18 @@ impl Page {
     /// popups and links opened from the DevTools UI are refused (Trust: pages and tools never
     /// open windows without the chrome).
     pub fn open_dev_tools(&self) {
+        self.show_dev_tools(None);
+    }
+
+    /// DevTools, with the element at `inspect` (in view pixels) selected.
+    pub(crate) fn show_dev_tools(&self, inspect: Option<&Point>) {
         if let Some(host) = self.host() {
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::CHROME,
                 ..Default::default()
             };
             let mut client = DevToolsClient::new();
-            host.show_dev_tools(Some(&window_info), Some(&mut client), None, None);
+            host.show_dev_tools(Some(&window_info), Some(&mut client), None, inspect);
         }
     }
 
@@ -494,6 +507,9 @@ impl Page {
 
     pub(crate) fn set_focus(&self, focused: bool) {
         self.0.focused.store(focused, Ordering::SeqCst);
+        if !focused {
+            self.note_input(false);
+        }
         if let Some(host) = self.host() {
             host.set_focus(focused.into());
         }
@@ -534,6 +550,7 @@ impl Page {
             self.note_gesture();
             // The click moves the selection.
             self.0.on_match.store(false, Ordering::SeqCst);
+            self.note_input(button == MouseButtonType::RIGHT);
         }
         if let Some(host) = self.host() {
             host.send_mouse_click_event(
@@ -545,12 +562,18 @@ impl Page {
         }
     }
 
+    /// The user did something with this page, or left it; `asks`: it asks for a context menu.
+    pub(crate) fn note_input(&self, asks: bool) {
+        lock(&self.0.menu).input(asks);
+    }
+
     /// The view's size in logical pixels.
     pub(crate) fn view_size(&self) -> (i32, i32) {
         self.0.view_size()
     }
 
     pub(crate) fn wheel(&self, x: i32, y: i32, dx: i32, dy: i32, modifiers: u32) {
+        self.note_input(false);
         if let Some(host) = self.host() {
             host.send_mouse_wheel_event(Some(&MouseEvent { x, y, modifiers }), dx, dy);
         }
@@ -560,6 +583,7 @@ impl Page {
     pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
         if down {
             self.note_gesture();
+            self.note_input(keys::is_context_menu(windows_key_code, modifiers));
         }
         if down && keys::key_edits_text(windows_key_code, modifiers) {
             self.0.typed.store(true, Ordering::SeqCst);
@@ -807,7 +831,7 @@ wrap_client! {
             Some(PageDownloads::new(self.shared.gesture.clone()))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            Some(NoContextMenu::new())
+            Some(PageContextMenu::new(self.shared.clone()))
         }
         fn drag_handler(&self) -> Option<DragHandler> {
             Some(NoDropIntoPage::new())
@@ -1208,7 +1232,12 @@ wrap_load_handler! {
             // Every frame, iframes in other processes included: the shield's cosmetic CSS for
             // its own URL (`shield::cosmetic_script` says why in the page's main world).
             let Some(frame) = frame else { return };
-            if frame.is_main() == 1 {
+            let id = CefString::from(&frame.identifier()).to_string();
+            let main = frame.is_main() == 1;
+            if lock(&self.shared.menu).new_document(main, &id) {
+                self.shared.send(Event::ContextMenuReset);
+            }
+            if main {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
                 self.shared.send_msg(Msg::NewDocument);
@@ -1225,7 +1254,6 @@ wrap_load_handler! {
                 let count = lock(&self.shared.blocked).committed();
                 self.shared.send(Event::BlockedCount(count));
             } else {
-                let id = CefString::from(&frame.identifier()).to_string();
                 lock(&self.shared.blocked).frame_committed(&id);
             }
             let url = CefString::from(&frame.url()).to_string();
@@ -1788,39 +1816,6 @@ wrap_dialog_handler! {
                 load: self.shared.load.load(Ordering::SeqCst),
                 reply: Arc::new(ChooserReply(Mutex::new(Some(callback.clone())))),
             }));
-            1
-        }
-    }
-}
-
-wrap_context_menu_handler! {
-    struct NoContextMenu;
-
-    impl ContextMenuHandler {
-        fn on_before_context_menu(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _params: Option<&mut ContextMenuParams>,
-            model: Option<&mut MenuModel>,
-        ) {
-            // The chrome draws context menus (not in M1): CEF shows none.
-            if let Some(model) = model {
-                model.clear();
-            }
-        }
-
-        fn run_context_menu(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _params: Option<&mut ContextMenuParams>,
-            _model: Option<&mut MenuModel>,
-            callback: Option<&mut RunContextMenuCallback>,
-        ) -> i32 {
-            if let Some(callback) = callback {
-                callback.cancel();
-            }
             1
         }
     }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod find_bar;
+mod page_menu;
 mod settings;
 mod vim;
 
@@ -32,6 +33,8 @@ use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
+use page_menu::PageMenu;
+pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
 use settings::{Settings, shows_a_page};
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
@@ -92,6 +95,8 @@ pub struct Chrome {
     hints: HashMap<String, Vec<Hint>>,
     /// The list of Vim keys, while it is open.
     vim_help: Option<VimHelp>,
+    /// The open context menu of a page.
+    page_menu: Option<PageMenu>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -404,6 +409,7 @@ impl Chrome {
             vim_insert: HashSet::new(),
             hints: HashMap::new(),
             vim_help: None,
+            page_menu: None,
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -1146,11 +1152,15 @@ impl Chrome {
         if key == "escape" && self.fullscreen {
             self.answer_confirm(false, window, cx);
             self.close_command_bar(window, cx);
+            self.finish_page_menu(None, cx);
             cx.emit(ExitFullscreen);
             return true;
         }
         if self.confirm.is_some() {
             self.on_confirm_key(key, window, cx);
+            return true;
+        }
+        if self.on_page_menu_key(k, cx) {
             return true;
         }
         if self.bar.is_none() && self.on_vim_help_key(k, window, cx) {
@@ -3373,6 +3383,7 @@ impl Render for Chrome {
         }
         let overlay = self.sidebar_overlay(window, cx);
         self.release_hidden_find(window, cx);
+        self.close_stale_page_menu(cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
         } else if self.bar.is_none()
@@ -3420,6 +3431,7 @@ impl Render for Chrome {
             .child(self.card(cx))
             .child(div().absolute().track_focus(&self.resting))
             .children(overlay)
+            .children(self.page_menu_view(cx))
             .children(onboarding)
             .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {

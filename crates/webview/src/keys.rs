@@ -61,6 +61,19 @@ pub fn is_find(windows_key_code: i32, modifiers: u32) -> bool {
     windows_key_code == F && modifiers & (CONTROL | COMMAND) != 0 && modifiers & (SHIFT | ALT) == 0
 }
 
+/// The menu key, `VK_APPS`.
+const MENU: i32 = 0x5D;
+
+/// Whether a key press asks for the context menu: the menu key or Shift+F10.
+pub fn is_context_menu(windows_key_code: i32, modifiers: u32) -> bool {
+    const F10: i32 = 0x79;
+    match modifiers & (SHIFT | CONTROL | ALT | COMMAND) {
+        0 => windows_key_code == MENU,
+        SHIFT => windows_key_code == F10,
+        _ => false,
+    }
+}
+
 /// CEF modifier flags for `modifiers`.
 pub fn cef_modifiers(modifiers: &Modifiers) -> u32 {
     let mut flags = 0;
@@ -94,6 +107,7 @@ pub fn windows_key_code(key: &str) -> Option<i32> {
         "up" => 0x26,
         "right" => 0x27,
         "down" => 0x28,
+        "menu" => MENU,
         "insert" => 0x2D,
         "delete" => 0x2E,
         ";" | ":" => 0xBA,

@@ -12,6 +12,7 @@ mod downloads;
 mod filter_update;
 mod filters;
 mod history;
+mod menu;
 mod session;
 mod tabs;
 

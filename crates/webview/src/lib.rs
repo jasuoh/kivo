@@ -14,6 +14,7 @@ mod find;
 mod hints;
 pub mod keys;
 mod log;
+mod menu;
 mod page;
 pub mod policy;
 mod profile;
@@ -28,6 +29,7 @@ pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downlo
 pub use fetch::fetch;
 pub use hints::Hint;
 pub use kivo_hardening::ComponentOptIns;
+pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,

@@ -103,6 +103,10 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   letters already typed in `ink_3`). They stay inside the card and take no clicks. No animation.
 - Vim mode keys (`?`): a panel as wide as the command bar, centred over the card on a `shadow` scrim;
   keys in `ink`, what they do in `ink_2`. No animation.
+- Context menu of a page: at the pointer, inside the window, at least as wide as the sidebar, on `overlay` with
+  a `line` edge, `radius.overlay` and the card's shadow. Entries are `icon_button` high (`row`), without
+  icons; a `line` separates link, image, text, navigation and "Inspect element" (Developer mode only).
+  Pointer and arrow keys share one `fill_active` highlight. No animation.
 - Outdated build notice: at the bottom of the sidebar, above the space switcher, under a 1 px
   `line`: a title (`caption`, medium, `ink`), one sentence (`small`, `ink_2`) and a close button.
   No colour, no animation; dismissed, it stays away until the browser restarts.
@@ -155,6 +159,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
 - Vim mode (off by default, turned on in the command bar): the key table is in
   `docs/superpowers/specs/2026-12-23-vim-mode-design.md`, and `?` shows it. Esc, `?` or a click beside
   the panel closes it. Link hints go away with Esc, scrolling, a click or a new page.
+- Context menu (right click, menu key, Shift+F10): ↑/↓ or Tab choose, Enter or Space runs, Esc, scrolling or a
+  click outside closes; a shortcut closes it and works.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
   is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
   first-run screen Enter always starts browsing.
