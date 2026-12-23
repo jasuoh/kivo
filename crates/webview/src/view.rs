@@ -19,7 +19,7 @@ use gpui::{
     GlobalElementId, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
     LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     Render, RenderImage, ScrollDelta, ScrollEvent, Style, Subscription, Task, UTF16Selection,
-    Window, div, prelude::*, px, relative, size,
+    Window, div, point, prelude::*, px, relative, size,
 };
 
 use crate::ask::{Answer, Question};
@@ -142,7 +142,10 @@ impl WebView {
                     self.vim(cx, Vim::loaded);
                 }
             }
-            Msg::NewDocument => self.vim(cx, |vim| vim.new_document(Instant::now())),
+            Msg::NewDocument => {
+                cx.emit(Event::ContextMenuReset);
+                self.vim(cx, |vim| vim.new_document(Instant::now()));
+            }
             Msg::NoAnswer => self.page.answered(),
             Msg::Answer { id, answer } => {
                 self.page.answered();
@@ -266,6 +269,11 @@ impl WebView {
             cx.drop_image(old, Some(window));
         }
         cx.notify();
+    }
+
+    /// Where a place in the page (logical pixels of the view) is in the window.
+    pub fn window_position(&self, x: i32, y: i32) -> Point<Pixels> {
+        self.bounds.origin + point(px(x as f32), px(y as f32))
     }
 
     fn local(&self, position: Point<Pixels>) -> (i32, i32) {

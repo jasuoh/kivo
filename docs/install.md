@@ -46,8 +46,7 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - No video calls: camera, microphone, location and notifications are refused for every site.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
-- The context menu (right click), uploading a whole folder and dropping files into a page do not
-  work yet.
+- Uploading a whole folder and dropping files into a page do not work yet.
 - The file dialog for uploads shows all files, also when a site takes only some types. Files
   whose names are not valid UTF-8 cannot be uploaded.
 - The interface is in English.

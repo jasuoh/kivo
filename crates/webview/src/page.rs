@@ -19,6 +19,7 @@ use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::keys;
 use crate::log::address;
+use crate::menu::{ContextMenu, PageContextMenu};
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -83,6 +84,11 @@ pub enum Event {
     /// A new document replaced the one that was searched: its matches are gone. If Chromium finds
     /// the text there too, a new [`Event::FindResult`] follows.
     FindReset,
+    /// The user right-clicked, or pressed the menu key, and the page has no menu of its own: draw
+    /// one, if the page still has the keyboard focus.
+    ContextMenu(ContextMenu),
+    /// What an open context menu was opened on is gone: close it.
+    ContextMenuReset,
     /// The user pressed Ctrl+F and the page did not use it.
     FindRequested,
     /// The user pressed a key of Vim mode that the browser has to carry out.
@@ -230,7 +236,7 @@ pub(crate) struct Shared {
     /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
     hidden: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
-    typed: AtomicBool,
+    pub(crate) typed: AtomicBool,
     /// A search is active in the current document.
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
@@ -241,13 +247,15 @@ pub(crate) struct Shared {
     pub(crate) step_after: Mutex<Option<(String, bool)>>,
     /// What Vim mode asked the page.
     pub(crate) asking: Mutex<Asking>,
+    /// The user's last input asked for a context menu, and none came yet.
+    pub(crate) menu_wanted: AtomicBool,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
     /// the opener's frame.
     opener: Mutex<Option<(UnboundedSender<Msg>, String, String)>>,
     /// The id of the main frame's current page load ([`eme::next_load_id`]).
-    load: AtomicU64,
+    pub(crate) load: AtomicU64,
     /// The page load that last reported a Widevine request: one report per load.
     eme_reported: AtomicU64,
     /// The URL the main frame is loading, empty once loading ended ([`policy::sign_in_allowed`]).
@@ -263,7 +271,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn text(s: Option<&CefString>) -> String {
+pub(crate) fn text(s: Option<&CefString>) -> String {
     s.map(|s| s.to_string()).unwrap_or_default()
 }
 
@@ -278,7 +286,7 @@ impl std::fmt::Debug for Page {
 }
 
 impl Page {
-    fn new_shared(width: i32, height: i32, scale: f32) -> Arc<Shared> {
+    pub(crate) fn new_shared(width: i32, height: i32, scale: f32) -> Arc<Shared> {
         let (tx, rx) = unbounded();
         Arc::new(Shared {
             browser: Mutex::new(None),
@@ -300,6 +308,7 @@ impl Page {
             on_match: AtomicBool::new(false),
             step_after: Mutex::default(),
             asking: Mutex::default(),
+            menu_wanted: AtomicBool::new(false),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -410,13 +419,18 @@ impl Page {
     /// popups and links opened from the DevTools UI are refused (Trust: pages and tools never
     /// open windows without the chrome).
     pub fn open_dev_tools(&self) {
+        self.show_dev_tools(None);
+    }
+
+    /// DevTools, with the element at `inspect` (in view pixels) selected.
+    pub(crate) fn show_dev_tools(&self, inspect: Option<&Point>) {
         if let Some(host) = self.host() {
             let window_info = WindowInfo {
                 runtime_style: RuntimeStyle::CHROME,
                 ..Default::default()
             };
             let mut client = DevToolsClient::new();
-            host.show_dev_tools(Some(&window_info), Some(&mut client), None, None);
+            host.show_dev_tools(Some(&window_info), Some(&mut client), None, inspect);
         }
     }
 
@@ -531,6 +545,8 @@ impl Page {
             self.note_gesture();
             // The click moves the selection.
             self.0.on_match.store(false, Ordering::SeqCst);
+            let menu = button == MouseButtonType::RIGHT;
+            self.0.menu_wanted.store(menu, Ordering::SeqCst);
         }
         if let Some(host) = self.host() {
             host.send_mouse_click_event(
@@ -557,6 +573,8 @@ impl Page {
     pub(crate) fn key(&self, windows_key_code: i32, down: bool, modifiers: u32) {
         if down {
             self.note_gesture();
+            let menu = keys::is_context_menu(windows_key_code, modifiers);
+            self.0.menu_wanted.store(menu, Ordering::SeqCst);
         }
         if down && keys::key_edits_text(windows_key_code, modifiers) {
             self.0.typed.store(true, Ordering::SeqCst);
@@ -804,7 +822,7 @@ wrap_client! {
             Some(PageDownloads::new(self.shared.gesture.clone()))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            Some(NoContextMenu::new())
+            Some(PageContextMenu::new(self.shared.clone()))
         }
         fn drag_handler(&self) -> Option<DragHandler> {
             Some(NoDropIntoPage::new())
@@ -1785,39 +1803,6 @@ wrap_dialog_handler! {
                 load: self.shared.load.load(Ordering::SeqCst),
                 reply: Arc::new(ChooserReply(Mutex::new(Some(callback.clone())))),
             }));
-            1
-        }
-    }
-}
-
-wrap_context_menu_handler! {
-    struct NoContextMenu;
-
-    impl ContextMenuHandler {
-        fn on_before_context_menu(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _params: Option<&mut ContextMenuParams>,
-            model: Option<&mut MenuModel>,
-        ) {
-            // The chrome draws context menus (not in M1): CEF shows none.
-            if let Some(model) = model {
-                model.clear();
-            }
-        }
-
-        fn run_context_menu(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _params: Option<&mut ContextMenuParams>,
-            _model: Option<&mut MenuModel>,
-            callback: Option<&mut RunContextMenuCallback>,
-        ) -> i32 {
-            if let Some(callback) = callback {
-                callback.cancel();
-            }
             1
         }
     }

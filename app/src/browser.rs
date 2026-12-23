@@ -14,15 +14,18 @@ use gpui::{
 };
 use kivo_chrome::{
     BarMode, Chrome, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, ProtectedContentReply, Theme, VimLabel, without_userinfo,
+    FindKind, PageMenuAction, PageMenuReply, ProtectedContentReply, Theme, VimLabel,
+    without_userinfo,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
 use kivo_webview::{
-    DownloadEvent, Event, FileChooser, JsDialog, SignIn, VimAction, VimMode, WebView,
+    ContextMenu, DownloadEvent, Edit, Event, FileChooser, JsDialog, SignIn, VimAction, VimMode,
+    WebView,
 };
 
 use crate::filters::FilterLists;
+use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
@@ -94,6 +97,8 @@ pub struct Browser {
     /// The dialog each tab's page waits on; the chrome draws it. Dropping one unanswered
     /// cancels it.
     dialogs: HashMap<String, Dialog>,
+    /// The open context menu and the tab whose page it belongs to.
+    menu: Option<(String, ContextMenu)>,
     /// "Play protected content on <origin>?" prompts and the page loads that asked (#89).
     protected: ProtectedContentPrompts,
     shield_enabled: bool,
@@ -115,7 +120,7 @@ pub struct Browser {
     filters_date: Option<String>,
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl Browser {
@@ -218,6 +223,17 @@ impl Browser {
                 }
             },
         );
+        // The context menu of a page closed.
+        let menu = cx.subscribe_in(
+            &chrome,
+            window,
+            |this, _, reply: &PageMenuReply, window, cx| {
+                let menu = this.menu.take().filter(|(tab, _)| *tab == reply.tab_id);
+                if let (Some((tab_id, menu)), Some(action)) = (menu, reply.action) {
+                    this.on_menu_action(&tab_id, &menu, action, window, cx);
+                }
+            },
+        );
         // The last changes are written on quit, without waiting for [`SAVE_DELAY`]. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -239,6 +255,7 @@ impl Browser {
             fullscreen: HashSet::new(),
             fullscreen_shown: Vec::new(),
             dialogs: HashMap::new(),
+            menu: None,
             protected: ProtectedContentPrompts::default(),
             session,
             history,
@@ -256,6 +273,7 @@ impl Browser {
                 protected,
                 download_actions,
                 find,
+                menu,
                 quit,
             ],
         };
@@ -785,12 +803,17 @@ impl Browser {
                 }
             }
             Event::OpenInNewTab(url) => {
-                if let Some(new_id) = self.state.open_page_tab(tab_id, url, false) {
-                    let url = url.clone();
-                    self.open_page(&new_id, &url, window, cx);
-                    self.with_page(&new_id, cx, |p| p.set_opened_by_page());
-                    self.opened_by_page.insert(new_id, tab_id.to_owned());
-                }
+                self.open_link(tab_id, url, window, cx);
+                return;
+            }
+            Event::ContextMenu(menu) => {
+                self.open_menu(tab_id, menu, window, cx);
+                return;
+            }
+            Event::ContextMenuReset => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.close_page_menu(tab_id, cx));
+                return;
             }
             Event::BlockedCount(count) => {
                 self.blocked.insert(tab_id.to_owned(), *count);
@@ -883,6 +906,8 @@ impl Browser {
                 self.close_page_tab(tab_id, window, cx);
             }
             Event::Crashed => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.close_page_menu(tab_id, cx));
                 self.dismiss_sign_in(tab_id, window, cx);
                 // Never reloaded automatically: it could crash again at once.
                 let Some(tab) = self.state.tab_mut(tab_id) else {
@@ -967,6 +992,89 @@ impl Browser {
             }
         }
         self.sync(window, cx);
+    }
+
+    /// Opens `url` from the page of `tab_id` in a new tab behind it, in the same space.
+    fn open_link(&mut self, tab_id: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(new_id) = self.state.open_page_tab(tab_id, url, false) {
+            self.open_page(&new_id, url, window, cx);
+            self.with_page(&new_id, cx, |p| p.set_opened_by_page());
+            self.opened_by_page.insert(new_id, tab_id.to_owned());
+        }
+        self.sync(window, cx);
+    }
+
+    /// Shows the context menu for the page of `tab_id`. Late answers count for nothing: the page
+    /// must still have the keyboard focus, since the menu takes the keys.
+    fn open_menu(
+        &mut self,
+        tab_id: &str,
+        menu: &ContextMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.pages.get(tab_id) else {
+            return;
+        };
+        if !page.view.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let at = page.view.read(cx).window_position(menu.x, menu.y);
+        let items = menu_items(&menu.target, &self.state);
+        let opened = self.chrome.update(cx, |chrome, cx| {
+            chrome.open_page_menu(tab_id, at, items, cx)
+        });
+        if opened {
+            self.menu = Some((tab_id.to_owned(), menu.clone()));
+        }
+    }
+
+    /// The user chose an entry of the context menu of `tab_id`'s page.
+    fn on_menu_action(
+        &mut self,
+        tab_id: &str,
+        menu: &ContextMenu,
+        action: PageMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The commands below work on the active tab: in split view it may be the other one.
+        if !self.state_active(tab_id) {
+            let tab_id = tab_id.to_owned();
+            self.on_command(Command::ActivateTab { tab_id }, window, cx);
+        }
+        let target = &menu.target;
+        let command = match action {
+            PageMenuAction::OpenLink | PageMenuAction::OpenImage => {
+                let link = action == PageMenuAction::OpenLink;
+                let url = if link { &target.link } else { &target.image };
+                if let Some(url) = url {
+                    self.open_link(tab_id, url, window, cx);
+                }
+                return;
+            }
+            PageMenuAction::CopyLink | PageMenuAction::CopyImage => {
+                let link = action == PageMenuAction::CopyLink;
+                let url = if link { &target.link } else { &target.image };
+                if let Some(url) = url {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                }
+                return;
+            }
+            PageMenuAction::Cut => return menu.edit(Edit::Cut),
+            PageMenuAction::Copy => return menu.edit(Edit::Copy),
+            PageMenuAction::Paste => return menu.edit(Edit::Paste),
+            PageMenuAction::SelectAll => return menu.edit(Edit::SelectAll),
+            PageMenuAction::Inspect => return menu.inspect(),
+            // Always a search, also for text that looks like an address.
+            PageMenuAction::Search => Command::NewTab {
+                input: Some(self.state.search_engine.search_url(&target.selection)),
+            },
+            PageMenuAction::Back => Command::GoBack,
+            PageMenuAction::Forward => Command::GoForward,
+            PageMenuAction::Reload => Command::Reload,
+        };
+        self.on_command(command, window, cx);
     }
 
     /// Opens the system's file dialog for a file field of the tab's page. Nothing is chosen
@@ -1089,8 +1197,10 @@ impl Browser {
     /// Drops what the browser knew about a tab's page (its webview is gone).
     fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.dismiss_dialog(tab_id, cx);
-        self.chrome
-            .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
+        self.chrome.update(cx, |chrome, cx| {
+            chrome.clear_find_result(tab_id, cx);
+            chrome.close_page_menu(tab_id, cx);
+        });
         // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
             *chooser = None;

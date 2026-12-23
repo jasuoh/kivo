@@ -67,3 +67,7 @@ jobs:
       - name: Sign-in prompt (against a local server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_sign_in.py target/debug/kivo
+      - name: Context menu (against a local server)
+        run: |
+          sudo apt-get install -y --no-install-recommends xclip
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_context_menu.py target/debug/kivo

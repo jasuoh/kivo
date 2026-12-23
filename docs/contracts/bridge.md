@@ -236,8 +236,20 @@ the browser.** Therefore:
     when a new document commits. Pinned tabs are discarded like the others.
 - **External protocols** (`mailto:`, `magnet:`, …) are never handed to the operating system in
   M1.
-- **Context menus** are drawn by the chrome; page-supplied text is plain text and actions on
-  links follow the page-URL rule above.
+- **Context menus (#143)** are drawn by the chrome, never by CEF. A page that handles `contextmenu`
+  itself keeps its own menu; script cannot open ours. Page-supplied text is plain text (the selection
+  at most 1000 characters, 30 in the menu) and never contains a selection that may not be copied (a
+  password). Links and images are offered only if their address follows the page-URL rule; they open in
+  a new tab behind the page, like a middle click. Searching for the selection is always a search, also if
+  it looks like an address.
+  - It opens only for the user's last input to the page (right click, menu key, Shift+F10) and only while
+    that page has the keyboard focus: a page that answers late gets no menu under the next click.
+  - It never opens over a dialog, sign-in or question on screen, nor over the command bar, the settings or
+    the Vim keys, and closes when one of them appears, when its page navigates or crashes, or when
+    its tab is no longer shown. The input delay of the protected content prompt starts again when it closes.
+  - The page keeps the focus but gets no key while the menu is open, nor the click or the wheel that
+    closes it. Cut, copy, paste and select all act on the frame it was opened in, and only while that
+    still has the same document: another page never gets the clipboard.
 - **Drag and drop.** Data dragged out of a page onto the chrome is untrusted (URLs follow the
   page-URL rule, text is never executed). Chrome-internal data (tab ids) is never dropped into
   a page.
@@ -326,6 +338,9 @@ kind }` with `Search { text, forward, step }` (`step`: the next or previous matc
 an empty text: end) or
 `Close`, and the app calls `Page::find` and `Page::stop_finding`.
 
+The context menu is not a `Command` either: the app opens it with `Chrome::open_page_menu` and the chrome
+answers once with `PageMenuReply { tab_id, action }`, without an action if it was closed.
+
 ## Effects (app → webviews)
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
@@ -345,7 +360,7 @@ shown) and deletes the storages no space uses any more.
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
-requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
+requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `FindRequested`

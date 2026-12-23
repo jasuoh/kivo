@@ -10,7 +10,8 @@ use gpui::{
 };
 use kivo_chrome::{
     Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, VimLabel, in_memory,
+    FindKind, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply,
+    ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use kivo_model::Split;
 use kivo_model::downloads::{Download, DownloadState};
@@ -2247,4 +2248,232 @@ async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
     assert!(stale(&mut h, &state));
     assert!(!shown(&mut h, "vim-help"));
     assert!(!stale(&mut h, &state));
+}
+
+fn menu_item(action: PageMenuAction) -> PageMenuItem {
+    PageMenuItem {
+        action,
+        label: format!("{action:?}"),
+    }
+}
+
+/// Opens a page's context menu with "Open link", "Back" and "Reload" at `at`; whether it opened,
+/// and the answers from then on.
+fn open_menu(
+    h: &mut Harness<'_>,
+    tab: &str,
+    at: Point<Pixels>,
+) -> (bool, Rc<RefCell<Vec<PageMenuReply>>>) {
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let (log, chrome) = (replies.clone(), h.chrome.clone());
+    let opened = h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, reply: &PageMenuReply, _| {
+            log.borrow_mut().push(reply.clone())
+        })
+        .detach();
+        let items = [
+            PageMenuAction::OpenLink,
+            PageMenuAction::Back,
+            PageMenuAction::Reload,
+        ];
+        let items = items.map(menu_item).to_vec();
+        chrome.update(cx, |chrome, cx| chrome.open_page_menu(tab, at, items, cx))
+    });
+    h.cx.run_until_parked();
+    (opened, replies)
+}
+
+fn menu_shown(h: &mut Harness<'_>) -> bool {
+    h.cx.run_until_parked();
+    h.cx.debug_bounds("page-menu").is_some()
+}
+
+fn menu_reply(tab_id: &str, action: Option<PageMenuAction>) -> PageMenuReply {
+    let tab_id = tab_id.into();
+    PageMenuReply { tab_id, action }
+}
+
+#[gpui::test]
+async fn the_page_menu_answers_a_click_on_an_entry(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let at = point(px(400.), px(200.));
+    let (opened, replies) = open_menu(&mut h, &id, at);
+    assert!(opened);
+    let menu = h.cx.debug_bounds("page-menu").expect("menu drawn");
+    assert_eq!(menu.origin, at);
+    click(&mut h, "page-menu-1".into());
+    assert_eq!(
+        *replies.borrow(),
+        [menu_reply(&id, Some(PageMenuAction::Back))]
+    );
+    assert!(!menu_shown(&mut h));
+}
+
+#[gpui::test]
+async fn the_page_menu_stays_in_the_window(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let window = h.cx.update(|window, _| window.viewport_size());
+    let corner = point(window.width - px(4.), window.height - px(4.));
+    open_menu(&mut h, &id, corner);
+    let menu = h.cx.debug_bounds("page-menu").unwrap();
+    assert!(menu.right() <= corner.x && menu.bottom() <= corner.y);
+}
+
+#[gpui::test]
+async fn the_page_menu_works_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let at = point(px(400.), px(200.));
+    // Nothing is chosen before an arrow key: Enter alone does nothing.
+    let (_, replies) = open_menu(&mut h, &id, at);
+    h.cx.simulate_keystrokes("enter a");
+    assert_eq!(*replies.borrow(), []);
+    h.cx.simulate_keystrokes("down down enter");
+    assert_eq!(
+        *replies.borrow(),
+        [menu_reply(&id, Some(PageMenuAction::Back))]
+    );
+    // Up starts at the end, and both directions go around.
+    let (_, replies) = open_menu(&mut h, &id, at);
+    h.cx.simulate_keystrokes("up down up space");
+    assert_eq!(
+        *replies.borrow(),
+        [menu_reply(&id, Some(PageMenuAction::Reload))]
+    );
+    let (_, replies) = open_menu(&mut h, &id, at);
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*replies.borrow(), [menu_reply(&id, None)]);
+    assert!(!menu_shown(&mut h));
+}
+
+#[gpui::test]
+async fn a_shortcut_closes_the_page_menu_and_works(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let (_, replies) = open_menu(&mut h, &ids[1], point(px(400.), px(200.)));
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert!(!menu_shown(&mut h));
+    assert_eq!(*replies.borrow(), [menu_reply(&ids[1], None)]);
+    assert_eq!(h.user_commands(), [activate(&ids[0])]);
+}
+
+#[gpui::test]
+async fn the_page_menu_takes_the_first_click_outside(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let at = point(px(400.), px(200.));
+    let new_tab = h.cx.debug_bounds("new-tab").unwrap().center();
+    for button in [MouseButton::Left, MouseButton::Right] {
+        let (_, replies) = open_menu(&mut h, &id, at);
+        h.cx.simulate_mouse_down(new_tab, button, Modifiers::none());
+        h.cx.simulate_mouse_up(new_tab, button, Modifiers::none());
+        assert!(!menu_shown(&mut h), "{button:?}");
+        assert_eq!(*replies.borrow(), [menu_reply(&id, None)]);
+        assert!(!h.bar_open(), "the click went through");
+    }
+    // The release of the click that opened it does not close it.
+    open_menu(&mut h, &id, at);
+    h.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    assert!(menu_shown(&mut h));
+}
+
+#[gpui::test]
+async fn scrolling_closes_the_page_menu(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let at = point(px(400.), px(200.));
+    // Beside the menu, and on it, where the pointer is when it opens.
+    for position in [point(px(700.), px(500.)), at] {
+        let (_, replies) = open_menu(&mut h, &id, at);
+        h.cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..Default::default()
+        });
+        assert!(!menu_shown(&mut h), "{position:?}");
+        assert_eq!(*replies.borrow(), [menu_reply(&id, None)]);
+    }
+}
+
+#[gpui::test]
+async fn the_page_menu_never_opens_over_the_chromes_own_questions(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let at = point(px(400.), px(200.));
+    assert!(!open_menu(&mut h, &ids[0], at).0, "a tab not on screen");
+    h.cx.simulate_keystrokes("ctrl-l");
+    assert!(!open_menu(&mut h, &ids[1], at).0, "the command bar");
+    h.cx.simulate_keystrokes("escape ctrl-,");
+    assert!(!open_menu(&mut h, &ids[1], at).0, "the settings");
+    h.cx.simulate_keystrokes("ctrl-,");
+    show(&mut h, &ids[1], dialog(DialogKind::Confirm, "Sure?"));
+    assert!(!open_menu(&mut h, &ids[1], at).0, "a dialog");
+    h.cx.simulate_keystrokes("escape");
+    let chrome = h.chrome.clone();
+    h.cx.update(|window, cx| chrome.update(cx, |c, cx| c.show_vim_help(window, cx)));
+    assert!(!open_menu(&mut h, &ids[1], at).0, "the Vim keys");
+    h.cx.simulate_keystrokes("escape");
+    assert!(open_menu(&mut h, &ids[1], at).0);
+}
+
+#[gpui::test]
+async fn a_dialog_or_another_tab_closes_the_page_menu(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let at = point(px(400.), px(200.));
+    let (_, answers) = open_menu(&mut h, &ids[1], at);
+    let dialogs = replies(&mut h);
+    show(&mut h, &ids[1], dialog(DialogKind::Prompt, "Name?"));
+    assert!(!menu_shown(&mut h));
+    assert_eq!(*answers.borrow(), [menu_reply(&ids[1], None)]);
+    // The keys are the dialog's.
+    h.cx.simulate_input("Grace");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(dialogs.borrow()[0].input, "Grace");
+
+    let (_, answers) = open_menu(&mut h, &ids[1], at);
+    let mut state = h.state.borrow().clone();
+    state.apply(activate(&ids[0])).unwrap();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    assert!(!menu_shown(&mut h));
+    assert_eq!(*answers.borrow(), [menu_reply(&ids[1], None)]);
+}
+
+#[gpui::test]
+async fn escape_closes_the_page_menu_and_leaves_fullscreen(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let exits = count_exits(&mut h);
+    h.chrome.update(h.cx, |c, cx| c.set_fullscreen(true, cx));
+    open_menu(&mut h, &id, point(px(400.), px(200.)));
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*exits.borrow(), 1);
+    assert!(!menu_shown(&mut h));
+}
+
+#[gpui::test]
+async fn a_closed_page_menu_starts_the_prompts_input_delay_again(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let answers = Rc::new(RefCell::new(0));
+    let (log, chrome) = (answers.clone(), h.chrome.clone());
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, _: &ProtectedContentReply, _| {
+            *log.borrow_mut() += 1
+        })
+        .detach()
+    });
+    let prompts = [(id.clone(), "https://a.example".to_owned())].into();
+    h.chrome
+        .update(h.cx, |c, cx| c.set_protected_content_prompts(prompts, cx));
+    h.cx.run_until_parked();
+    // It appeared under the menu, long ago.
+    open_menu(&mut h, &id, point(px(400.), px(400.)));
+    std::thread::sleep(PROMPT_INPUT_DELAY + Duration::from_millis(50));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*answers.borrow(), 0);
 }
