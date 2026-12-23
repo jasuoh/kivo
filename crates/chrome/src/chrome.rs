@@ -9,11 +9,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod settings;
 
 use gpui::{
-    Animation, AnimationExt, AnyView, App, Bounds, BoxShadow, Context, CursorStyle, Div,
-    DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, RenderImage, Role,
-    SharedString, Stateful, Subscription, Transformation, Window, canvas, div, ease_out_quint, img,
-    percentage, point, prelude::*, px, relative, svg,
+    Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
+    CursorStyle, Div, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window, canvas, div,
+    ease_out_quint, img, percentage, point, prelude::*, px, relative, svg,
 };
 use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
 use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
@@ -73,8 +73,7 @@ pub struct Chrome {
     confirm: Option<Confirm>,
     /// The settings page or the first-run screen (#11).
     settings: Option<Settings>,
-    /// Just closed: gives the focus back at the next frame.
-    closed_settings: Option<Settings>,
+    window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
     /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
@@ -351,7 +350,7 @@ impl Chrome {
             focus_dialog: None,
             confirm: None,
             settings,
-            closed_settings: None,
+            window: own_window,
             favicons,
             openers: HashMap::new(),
             history: Rc::default(),
@@ -3068,9 +3067,6 @@ impl Render for Chrome {
             && let Some(settings) = &mut self.settings
         {
             settings.hold_focus(window, cx);
-        }
-        if let Some(settings) = self.closed_settings.take() {
-            settings.release_focus(&self.focus, window, cx);
         }
         let onboarding = self
             .state

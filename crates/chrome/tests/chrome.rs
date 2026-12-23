@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, MouseExitEvent,
-    Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    AppContext as _, Bounds, Entity, FocusHandle, Focusable as _, Modifiers, MouseButton,
+    MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use kivo_chrome::{
     Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -1584,4 +1584,62 @@ async fn a_covered_protected_content_prompt_waits(cx: &mut TestAppContext) {
     // Its input delay starts again: a click right after closing the settings does not count.
     click(&mut h, "protected-content-allow".into());
     assert!(shown(&mut h, "protected-content"));
+}
+
+/// Two tabs, the page of the active one focused as the app does it, then the settings.
+async fn settings_over_a_focused_page(cx: &mut TestAppContext) -> (Harness<'_>, FocusHandle) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let page = h.cx.update(|window, cx| {
+        let page = cx.focus_handle();
+        window.focus(&page, cx);
+        page
+    });
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(shown(&mut h, "settings"));
+    assert!(!h.cx.update(|window, _| page.is_focused(window)));
+    (h, page)
+}
+
+#[gpui::test]
+async fn leaving_the_settings_for_a_tab_frees_the_focus_before_the_app_acts(
+    cx: &mut TestAppContext,
+) {
+    let (h, page) = settings_over_a_focused_page(cx).await;
+    // The app moves the focus on from a page it hides, so that page must have it by then.
+    let had_focus = Rc::new(RefCell::new(Vec::new()));
+    let (log, probe, chrome) = (had_focus.clone(), page.clone(), h.chrome.clone());
+    h.cx.update(|window, cx| {
+        window
+            .subscribe(&chrome, cx, move |_, command: &Command, window, _| {
+                if matches!(command, Command::ActivateTab { .. }) {
+                    log.borrow_mut().push(probe.is_focused(window));
+                }
+            })
+            .detach();
+    });
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(*had_focus.borrow(), [true]);
+}
+
+#[gpui::test]
+async fn a_dialog_that_opened_under_the_settings_gets_the_focus_after_them(
+    cx: &mut TestAppContext,
+) {
+    let (mut h, _) = settings_over_a_focused_page(cx).await;
+    let id = tab_ids(&h)[1].clone();
+    show_with(&mut h, &id, dialog(DialogKind::Confirm, "Sure?"), false);
+    h.cx.run_until_parked();
+    assert!(!dialog_focused(&mut h, &id));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(dialog_focused(&mut h, &id));
+}
+
+#[gpui::test]
+async fn ctrl_w_closes_the_settings_not_the_tab_behind_them(cx: &mut TestAppContext) {
+    let (mut h, page) = settings_over_a_focused_page(cx).await;
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert!(!shown(&mut h, "settings"));
+    assert_eq!(h.user_commands(), []);
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
 }

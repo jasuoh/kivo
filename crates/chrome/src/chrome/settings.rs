@@ -115,11 +115,28 @@ impl Chrome {
         }
     }
 
+    /// Closes the settings or the first-run screen and gives the focus back, before the app gets a
+    /// command sent after this: the app moves the focus on from a page it hides.
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if let Some(settings) = self.settings.take() {
-            self.closed_settings = Some(settings);
-            cx.notify();
-        }
+        let Some(settings) = self.settings.take() else {
+            return;
+        };
+        let (this, window) = (cx.entity().downgrade(), self.window);
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        settings.release_focus(&this.focus, window, cx);
+                        // As when the command bar closes: a page may wait on its dialog.
+                        if let Some(tab) = active_tab(&this.state).map(|t| t.id.clone()) {
+                            this.focus_dialog_of(&tab, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .ok();
+        });
+        cx.notify();
     }
 
     /// A key while the settings or the first-run screen are open. Returns whether it was used;
@@ -136,6 +153,11 @@ impl Chrome {
         let first_run = settings.first_run;
         let m = &k.modifiers;
         if m.control || m.alt || m.platform {
+            // The tab behind the settings is not what the user means to close.
+            if !first_run && m.secondary(cx) && !m.alt && !m.shift && k.key == "w" {
+                self.close_settings(cx);
+                return true;
+            }
             return first_run;
         }
         let current = settings.focused(window).unwrap_or(settings.current);

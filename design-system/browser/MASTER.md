@@ -129,7 +129,7 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   where it was. Clicking outside closes it.
 - Every control has an accessible role and name (GPUI AccessKit: `role`, `aria_label`).
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
-  is saved at once), Space or Enter flips the switch or presses a button, Esc closes. On the
+  is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
   first-run screen Enter always starts browsing.
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
