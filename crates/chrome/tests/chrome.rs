@@ -1445,6 +1445,25 @@ async fn the_downloads_panel_offers_cancel_open_and_folder_by_state(cx: &mut Tes
     );
 }
 
+#[gpui::test]
+async fn four_pinned_tabs_share_one_row_and_show_their_name(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.org", "b.org", "c.org", "d.org", "e.org"]);
+    let space = &mut state.spaces[0];
+    space.pinned = std::mem::take(&mut space.tabs);
+    let mut h = open(state, cx).await;
+    let tiles: Vec<_> = (0..5)
+        .map(|i| h.bounds(format!("pinned-{i}").leak()))
+        .collect();
+    assert!(tiles[..4].iter().all(|t| t.top() == tiles[0].top()));
+    assert!(tiles[4].top() > tiles[3].bottom());
+
+    assert!(h.cx.debug_bounds("pin-tooltip").is_none());
+    h.cx.simulate_mouse_move(tiles[1].center(), None, Modifiers::none());
+    h.cx.executor().advance_clock(Duration::from_secs(2));
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds("pin-tooltip").is_some());
+}
+
 fn first_run() -> State {
     State {
         onboarding: true,

@@ -200,8 +200,9 @@ the browser.** Therefore:
 
 `kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
 `shield` (`enabled`, `blocked_on_active_tab`), `protected_content` and `security_updates`
-(bools, saved only when true), `shared_storage`, `onboarding` (the first-run screen is open; true
-only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
+(bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
+shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
+open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
 hides developer-only UI) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
 `google`), the last three also omitted at their defaults. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
@@ -246,6 +247,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `SetHistory` | `enabled` | history on or off for the active space |
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
+| `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
 | `SetSearchEngine` | `engine` | where the next search goes |

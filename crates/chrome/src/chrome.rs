@@ -12,8 +12,9 @@ use gpui::{
     Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
     CursorStyle, Div, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window, canvas, div,
-    ease_out_quint, img, percentage, point, prelude::*, px, relative, svg,
+    RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window,
+    WindowBackgroundAppearance, canvas, div, ease_out_quint, img, percentage, point, prelude::*,
+    px, relative, svg,
 };
 use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
 use kivo_model::{Command, History, Icon, Space, Split, State, Tab};
@@ -64,6 +65,8 @@ pub struct Chrome {
     peek: Peek,
     /// Whether the drag in progress (if any) is a tab, not the split view divider.
     tab_drag: bool,
+    /// The `State::glass` the window's background was last set to.
+    glass_shown: Option<bool>,
     /// JavaScript dialogs, tab-modal: drawn over their tab's slot only.
     dialogs: Dialogs,
     dialog_ui: HashMap<String, DialogUi>,
@@ -195,6 +198,31 @@ impl Render for TabPreview {
             .font_family(t.font.family.clone())
             .text_size(px(t.font.row))
             .text_color(self.look.ink)
+            .child(div().truncate().child(self.label.clone()))
+    }
+}
+
+/// The name of a pinned tab, shown while the pointer rests on its tile.
+struct PinTooltip {
+    label: SharedString,
+    theme: Theme,
+}
+
+impl Render for PinTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        div()
+            .debug_selector(|| "pin-tooltip".into())
+            .max_w(px(t.size.sidebar_width))
+            .px(px(t.size.sidebar_padding))
+            .py(px(4.))
+            .rounded(px(t.radius.small))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(t.color.line)
+            .font_family(t.font.family.clone())
+            .text_size(px(t.font.caption))
+            .text_color(t.color.ink)
             .child(div().truncate().child(self.label.clone()))
     }
 }
@@ -347,6 +375,7 @@ impl Chrome {
                 generation: 0,
             },
             tab_drag: false,
+            glass_shown: None,
             dialogs: Dialogs::default(),
             dialog_ui: HashMap::new(),
             focus_dialog: None,
@@ -1282,6 +1311,7 @@ struct Look {
 }
 
 impl Chrome {
+    /// The look of opaque surfaces: card, command bar, dialogs, toast.
     fn look(&self) -> Look {
         let c = &self.theme.color;
         Look {
@@ -1296,6 +1326,39 @@ impl Chrome {
         }
     }
 
+    /// Whether the desktop shows through the sidebar: the compact overlay has a solid ground.
+    fn sidebar_on_glass(&self) -> bool {
+        self.state.glass && !self.state.compact
+    }
+
+    /// The look of what sits on the window ground (the sidebar): lighter inks on glass.
+    fn ground_look(&self) -> Look {
+        let mut look = self.look();
+        if self.sidebar_on_glass() {
+            look.ink_2 = self.theme.color.glass_ink_2.into();
+            look.ink_3 = self.theme.color.glass_ink_3.into();
+        }
+        look
+    }
+
+    /// The opacity of the window ground.
+    fn ground_opacity(&self) -> f32 {
+        if self.state.glass {
+            self.theme.color.glass_opacity
+        } else {
+            1.0
+        }
+    }
+
+    /// A space's icon on the window ground; on glass the lighter focus colour stays visible.
+    fn space_icon(&self, color: &str) -> Hsla {
+        if self.sidebar_on_glass() {
+            self.theme.focus(color)
+        } else {
+            self.theme.space(color)
+        }
+    }
+
     /// A square icon-only button with a focus ring, accessible name and hover fill.
     fn icon_button(
         &mut self,
@@ -1305,7 +1368,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = &self.theme;
-        let look = self.look();
+        let look = self.ground_look();
         let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         let handle = self.handle(key, cx);
         div()
@@ -1338,10 +1401,10 @@ impl Chrome {
         self.favicons.get(url).cloned().flatten()
     }
 
-    fn favicon(&self, tab: &Tab, id: ElementId, cx: &App) -> gpui::AnyElement {
+    fn favicon(&self, tab: &Tab, size: f32, id: ElementId, cx: &App) -> gpui::AnyElement {
         let t = &self.theme;
-        let look = self.look();
-        let size = px(t.size.favicon);
+        let look = self.ground_look();
+        let size = px(size);
         if tab.loading {
             let color = if cx.reduce_motion() {
                 look.ink_3
@@ -1394,7 +1457,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let title = plain(&self.tab_label(tab), t.size.title_max_chars);
         let title = if title.is_empty() {
             "New tab".to_owned()
@@ -1406,7 +1469,12 @@ impl Chrome {
         let close_size = t.size.icon_button - 6.0;
         let icon = t.size.icon - 2.0;
         let handle = self.handle(format!("tab:{}", tab.id), cx);
-        let favicon = self.favicon(tab, ElementId::Name(format!("spin-{}", tab.id).into()), cx);
+        let favicon = self.favicon(
+            tab,
+            t.size.favicon,
+            ElementId::Name(format!("spin-{}", tab.id).into()),
+            cx,
+        );
         let (activate_id, close_id, key_id) = (tab.id.clone(), tab.id.clone(), tab.id.clone());
         let (own_id, space_id) = (tab.id.clone(), self.state.active_space_id.clone());
         let row = div().id(ElementId::Name(format!("tab-{}", tab.id).into()));
@@ -1504,7 +1572,7 @@ impl Chrome {
 
     fn pinned_grid(&mut self, space: &Space, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let cols = t.size.pinned_columns as f32;
         let inner = t.size.sidebar_width - 2.0 * t.size.sidebar_padding;
         let tile_w = (inner - (cols - 1.0) * t.size.pinned_gap) / cols;
@@ -1523,8 +1591,16 @@ impl Chrome {
             let handle = self.handle(format!("tab:{}", tab.id), cx);
             let tab_id = tab.id.clone();
             let (own_id, space_id) = (tab.id.clone(), space.id.clone());
-            let label = plain(&self.tab_label(tab), t.size.title_max_chars);
-            let favicon = self.favicon(tab, ElementId::Name(format!("spin-{}", tab.id).into()), cx);
+            let label = match plain(&self.tab_label(tab), t.size.title_max_chars) {
+                title if title.is_empty() => SharedString::from("New tab"),
+                title => title.into(),
+            };
+            let favicon = self.favicon(
+                tab,
+                t.size.pinned_icon,
+                ElementId::Name(format!("spin-{}", tab.id).into()),
+                cx,
+            );
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             grid = grid.child(
                 self.draggable(tile, tab, cx)
@@ -1538,15 +1614,35 @@ impl Chrome {
                     .track_focus(&handle)
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .aria_label(label)
+                    .aria_label(label.clone())
                     .w(px(tile_w))
                     .h(px(t.size.pinned_tile_height))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(t.radius.card))
-                    .bg(if active { look.active } else { look.hover })
-                    .hover(move |s| s.bg(look.active))
+                    .bg(if active {
+                        t.color.pinned_active.into()
+                    } else {
+                        look.hover
+                    })
+                    .when(!active, |d| d.hover(move |s| s.bg(look.active)))
+                    .when(active, |d| {
+                        d.shadow(vec![BoxShadow {
+                            color: t.color.pinned_edge.into(),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(1.),
+                            inset: true,
+                        }])
+                    })
+                    .tooltip({
+                        let (label, theme) = (label.clone(), t.clone());
+                        move |_, cx| {
+                            let (label, theme) = (label.clone(), theme.clone());
+                            cx.new(|_| PinTooltip { label, theme }).into()
+                        }
+                    })
                     .border(px(look.ring_width))
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |s| s.border_color(look.ring))
@@ -1566,7 +1662,7 @@ impl Chrome {
 
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let space = active_space(&self.state).clone();
         let shield = self.state.shield.clone();
 
@@ -1715,7 +1811,7 @@ impl Chrome {
                 svg()
                     .path(icon_path(space.icon))
                     .size(px(t.size.icon - 2.0))
-                    .text_color(t.space(&space.color)),
+                    .text_color(self.space_icon(&space.color)),
             )
             .child(div().truncate().child(plain(&space.name, 60)));
 
@@ -1769,7 +1865,7 @@ impl Chrome {
                             .path(icon_path(s.icon))
                             .size(px(t.size.icon))
                             .text_color(if active {
-                                t.space(&s.color)
+                                self.space_icon(&s.color)
                             } else {
                                 look.ink_3
                             }),
@@ -1850,7 +1946,7 @@ impl Chrome {
         const TITLE: &str = "Kivo needs an update";
         const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let dismiss = self
             .icon_button("build-outdated-dismiss", "icons/close.svg", "Dismiss", cx)
             .debug_selector(|| "build-outdated-dismiss".into())
@@ -1902,7 +1998,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = &self.theme;
-        let look = self.look();
+        let look = self.ground_look();
         let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         let handle = self.handle(key.clone(), cx);
         div()
@@ -1930,7 +2026,7 @@ impl Chrome {
     /// running; cancel while running, open (harmless types only) and show in folder when done.
     fn downloads_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let mut list = div()
             .id("downloads")
             .debug_selector(|| "downloads".into())
@@ -3076,6 +3172,16 @@ impl Render for Chrome {
         if !cx.has_active_drag() {
             self.tab_drag = false;
         }
+        if self.glass_shown != Some(self.state.glass) {
+            self.glass_shown = Some(self.state.glass);
+            window.set_background_appearance(if self.state.glass {
+                WindowBackgroundAppearance::Blurred
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
+            #[cfg(target_os = "linux")]
+            crate::blur::set(window, self.state.glass);
+        }
         let overlay = self.sidebar_overlay(window, cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
@@ -3110,6 +3216,7 @@ impl Render for Chrome {
         }
         let t = &self.theme;
         let (from, to) = (self.fade.from, self.fade.to);
+        let opacity = self.ground_opacity();
         let fade = Animation::new(Duration::from_millis(t.motion.space_fade_ms))
             .with_easing(ease_out_quint());
         let root = div()
@@ -3134,7 +3241,7 @@ impl Render for Chrome {
             .children(onboarding)
             .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
-            el.bg(Hsla::from(mix(from.into(), to.into(), delta)))
+            el.bg(Hsla::from(mix(from.into(), to.into(), delta)).opacity(opacity))
         })
     }
 }
@@ -3190,6 +3297,38 @@ mod tests {
             "https://example.org/"
         );
         assert_eq!(without_userinfo("about:blank"), "about:blank");
+    }
+
+    #[gpui::test]
+    fn glass_reaches_the_window_ground_only(cx: &mut TestAppContext) {
+        let (chrome, cx) = cx.add_window_view(|window, cx| {
+            Chrome::new(State::default(), Theme::default(), window, cx)
+        });
+        chrome.update(cx, |chrome, cx| {
+            let c = chrome.theme.color.clone();
+            assert_eq!(chrome.ground_opacity(), c.glass_opacity);
+            assert_eq!(chrome.ground_look().ink_3, c.glass_ink_3.into());
+            // Opaque surfaces keep their inks, and the compact overlay its solid ground.
+            assert_eq!(chrome.look().ink_3, c.ink_3.into());
+            assert_eq!(chrome.current_ground().a, 1.0);
+            assert_eq!(chrome.glass_shown, Some(true));
+            let color = active_space(&chrome.state).color.clone();
+            assert_eq!(chrome.space_icon(&color), chrome.theme.focus(&color));
+
+            let mut state = chrome.state.clone();
+            state.compact = true;
+            chrome.set_state(state.clone(), cx);
+            assert_eq!(chrome.ground_look().ink_3, c.ink_3.into());
+
+            state.compact = false;
+            state.glass = false;
+            chrome.set_state(state, cx);
+            assert_eq!(chrome.ground_opacity(), 1.0);
+            assert_eq!(chrome.ground_look().ink_3, c.ink_3.into());
+            assert_eq!(chrome.space_icon(&color), chrome.theme.space(&color));
+        });
+        cx.run_until_parked();
+        chrome.read_with(cx, |chrome, _| assert_eq!(chrome.glass_shown, Some(false)));
     }
 
     fn one_tab(url: &str) -> State {

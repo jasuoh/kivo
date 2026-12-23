@@ -30,11 +30,16 @@ pub struct Colors {
     pub ink_3: Rgba,
     pub fill_hover: Rgba,
     pub fill_active: Rgba,
+    pub pinned_active: Rgba,
+    pub pinned_edge: Rgba,
     pub line: Rgba,
     pub card: Rgba,
     pub overlay: Rgba,
     pub focus_white: f32,
     pub danger: Rgba,
+    pub glass_opacity: f32,
+    pub glass_ink_2: Rgba,
+    pub glass_ink_3: Rgba,
     pub shadow: Rgba,
     pub space_palette: Vec<String>,
 }
@@ -63,6 +68,7 @@ pub struct Sizes {
     pub card_margin: f32,
     pub pinned_columns: usize,
     pub pinned_tile_height: f32,
+    pub pinned_icon: f32,
     pub pinned_gap: f32,
     pub command_bar_width: f32,
     pub command_bar_top: f32,
@@ -121,6 +127,7 @@ impl Theme {
         for (name, v) in [
             ("ground_tint", c.ground_tint),
             ("focus_white", c.focus_white),
+            ("glass_opacity", c.glass_opacity),
         ] {
             if !(0.0..=1.0).contains(&v) {
                 return Err(ThemeError(format!("color.{name} must be in 0..=1")));
@@ -147,6 +154,7 @@ impl Theme {
             ("size.icon", s.icon),
             ("size.favicon", s.favicon),
             ("size.pinned_tile_height", s.pinned_tile_height),
+            ("size.pinned_icon", s.pinned_icon),
             ("size.command_bar_width", s.command_bar_width),
             ("size.compact_edge", s.compact_edge),
         ];
@@ -314,6 +322,43 @@ mod tests {
         let tinted = Rgba::from(theme.ground("#ffffff"));
         let expected = 0x0e as f32 / 255.0 * 0.86 + 0.14;
         assert!((tinted.r - expected).abs() < 1e-3, "{tinted:?}");
+    }
+
+    /// WCAG contrast ratio of two opaque colours.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let luminance = |c: Rgba| {
+            let linear = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn glass_text_stays_readable_over_a_white_desktop() {
+        let theme = Theme::default();
+        let c = &theme.color;
+        for space in &c.space_palette {
+            let ground = Rgba::from(theme.ground(space));
+            let seen = mix(gpui::rgb(0xffffff), ground, c.glass_opacity);
+            for ink in [c.ink, c.glass_ink_2, c.glass_ink_3] {
+                let ratio = contrast(ink, seen);
+                assert!(ratio >= 4.5, "{ink:?} on {space}: {ratio:.2}");
+            }
+            let over = |fill: Rgba, below: Rgba| mix(below, Rgba { a: 1.0, ..fill }, fill.a);
+            // The space icon on the active switcher button (icons need 3:1).
+            let icon = contrast(theme.focus(space).into(), over(c.fill_active, seen));
+            assert!(icon >= 3.0, "space icon {space}: {icon:.2}");
+            // The letter tile on the active pinned tile.
+            let letter = contrast(c.ink, over(c.fill_active, over(c.pinned_active, seen)));
+            assert!(letter >= 4.5, "letter {space}: {letter:.2}");
+        }
     }
 
     #[test]

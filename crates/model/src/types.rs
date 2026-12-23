@@ -19,6 +19,10 @@ pub struct State {
     /// Google's Widevine CDM. Off by default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected_content: bool,
+    /// The desktop shows faintly through the window ground. On by default; written to the
+    /// session only when off.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub glass: bool,
     /// The user turned on security updates (#29): the browser fetches the current CRLSet and
     /// certificate data from Google. Off by default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -250,6 +254,10 @@ pub enum Command {
     OpenSettings,
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {
+        enabled: bool,
+    },
+    /// Turn the see-through window ground on or off; takes effect at once.
+    SetGlass {
         enabled: bool,
     },
     /// Turn security updates (CRLSet, certificate data) on or off (#29). Off stops new requests at

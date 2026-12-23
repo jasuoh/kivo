@@ -3,6 +3,8 @@
 //! it never talks to CEF (`docs/contracts/bridge.md`).
 
 mod assets;
+#[cfg(target_os = "linux")]
+mod blur;
 mod chrome;
 mod confirm;
 pub mod dialog;
