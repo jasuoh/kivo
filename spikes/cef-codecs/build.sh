@@ -6,7 +6,8 @@
 #   spikes/cef-codecs/build.sh fetch   # sources and system packages (asks for sudo at the end)
 #   spikes/cef-codecs/build.sh build   # hours
 #   spikes/cef-codecs/build.sh test    # a minute; needs ffmpeg and xvfb (fetch installs them)
-# WORK_DIR (default ~/kivo-cef) holds everything, no spaces in its path. Every step can be repeated.
+# WORK_DIR (default ~/kivo-cef) holds everything: a new or empty folder, no spaces in its path.
+# Every step can be repeated.
 # The result is for local tests only. Do not publish it: no codec licence covers it.
 set -euo pipefail
 
@@ -21,6 +22,7 @@ release=$src/out/Release_GN_x64
 free=$src/out/ffmpeg_free
 result=$work/result
 fetched=$work/fetched-$cef_commit
+ours=$work/created-by-kivo-build
 
 # HEVC is off: codec support would switch it on, and its patents are licensed separately.
 # Test settings: no PGO, ThinLTO or symbols, to save hours and memory. A release build needs them back.
@@ -44,14 +46,19 @@ automate() {
 fetch() {
   [ "$(id -u)" != 0 ] || fail "run as a normal user, not as root"
   case $work in *[[:space:]]*) fail "WORK_DIR must not contain spaces: $work" ;; esac
-  mkdir -p "$work"
+  local ram_gb disk_gb
+  ram_gb=$(awk '/^MemTotal/ {print int($2 / 1000 / 1000)}' /proc/meminfo)
+  [ "$ram_gb" -ge 16 ] || fail "$ram_gb GB RAM, CEF asks for at least 16 (WSL: raise memory in .wslconfig)"
+  # Only a folder this script started is ever cleaned up, never one with someone's own files.
+  if [ ! -f "$ours" ]; then
+    mkdir -p "$work"
+    [ -z "$(ls -A "$work")" ] || fail "$work has other files in it: set WORK_DIR to a new folder"
+    touch "$ours"
+  fi
   # Without history automate-git.py takes any existing checkout as complete, even one that broke off
   # half way, so an unfinished one is downloaded again.
   [ -f "$fetched" ] || rm -rf "$work/chromium"
-  local ram_gb disk_gb
-  ram_gb=$(awk '/^MemTotal/ {print int($2 / 1000 / 1000)}' /proc/meminfo)
   disk_gb=$(df --output=avail -BG "$work" | tail -1 | tr -dc 0-9)
-  [ "$ram_gb" -ge 16 ] || fail "$ram_gb GB RAM, CEF asks for at least 16 (WSL: raise memory in .wslconfig)"
   # Only until the checkout is complete, which itself uses most of that space.
   [ -f "$fetched" ] || [ "$disk_gb" -ge 200 ] || fail "$disk_gb GB free in $work, CEF asks for 200"
 

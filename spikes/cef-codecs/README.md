@@ -15,7 +15,7 @@ spikes/cef-codecs/build.sh build   # the long part
 spikes/cef-codecs/build.sh test    # prints two lines
 ```
 
-Everything goes to `~/kivo-cef` (change it with `WORK_DIR`); delete that folder to undo it. After an
+Everything goes to `~/kivo-cef` (set `WORK_DIR` to another new, empty folder if you like); delete that folder to undo it. After an
 interruption run the same step again; `fetch` then downloads Chromium from the start, `build` goes on
 where it stopped.
 
