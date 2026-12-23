@@ -9,7 +9,7 @@
 GPUI blurs the desktop behind a window only on its Wayland backend, and Kivo is built for X11
 (XWayland in a Wayland session). To get the soft glass look on KDE, a native Wayland build was
 tried in a container with KDE Plasma 5.27. It started and was blurred, but copy and paste between
-pages and other programs failed, and on GNOME the window has no title bar.
+pages and other programs failed. On GNOME the window is expected to have no title bar (not tried).
 
 ## Decision
 

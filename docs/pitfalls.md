@@ -54,8 +54,8 @@ Format:
 - **Cause:** such requests belong to no browser, so CEF never asks the handlers of the `CefClient`.
 - **Fix:** #140 adds a resource request handler to the request context
   (`crates/webview/src/storage.rs`).
-- **Prevent:** `scripts/check_filter_update.py` checks a service worker, in the shared storage and in
-  a separate one.
+- **Prevent:** `scripts/check_filter_update.py` checks a service worker in the shared storage. Spaces
+  with their own storage were checked by hand only (#148 adds them).
 
 ## 2026-12-23 – A Google API key from the environment reached Chromium
 
@@ -63,8 +63,8 @@ Format:
   `docs/privacy.md` said it is removed.
 - **Cause:** the list of variables to remove was used only in a test, never at the start.
 - **Fix:** #140 removes them first thing in `main`.
-- **Prevent:** check a privacy promise in the running browser (`/proc/<pid>/environ`, the network
-  log), not only the list behind it. #148 plans a script for that.
+- **Prevent:** check a privacy promise in the running browser (`/proc/<pid>/environ` of the
+  child processes, the network log), not only the list behind it. #148 plans a script for that.
 
 ## 2026-12-23 – Closing the empty tab of a download cancelled the download
 

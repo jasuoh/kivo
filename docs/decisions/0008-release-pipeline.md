@@ -26,4 +26,4 @@ draft from the result ([`workflow.md`](../workflow.md#releasing)).
 Releasing is tag, wait, check, publish. Checksums catch broken downloads but do not prove who
 built the file: signed artifacts and a signed update manifest (minisign; the key is an owner
 secret outside the repository) follow in later slices of #17, together with AppImage/Flatpak,
-the CEF update bot and auto-update. The artifact name changes once the product name is decided.
+the CEF update bot and auto-update.

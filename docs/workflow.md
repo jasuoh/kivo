@@ -237,12 +237,14 @@ results into the PR:
 | Rust code | lint and test commands of `AGENTS.md`, section 2 |
 | Anything that can cause a request, a new switch or preference, startup | `cargo build -p kivo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
 | `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
-| Packaging, dependencies, CEF | `make release`, which also checks the size budget |
+| Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |
 | Dependencies | `cargo audit` |
-| Markdown, YAML | `npx markdownlint-cli2`, `yamllint --strict .` |
+| Markdown, YAML | `npx markdownlint-cli2@0.24.0`, `pipx run yamllint==1.38.0 --strict .` |
+| `Dockerfile`, `Makefile`, other files | the steps of `docker.yml` and `ci.yml` |
 
 GitHub's standard runners are free for public repositories, so this should end once the repository is
-public. Run `ci`, `app`, `docker`, `audit` and `release` once then; `release` has never run on GitHub.
+public. Check then that all workflows pass. `release` has never run on GitHub: it starts only with a
+pushed `v*` tag, so its first run is the first release.
 
 ## Updating CEF
 
