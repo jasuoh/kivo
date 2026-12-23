@@ -17,6 +17,7 @@ futures = "0.3.34"
 gpui = "=0.3.0"
 # `RenderImage` frames are `image::Frame`s; same versions gpui uses.
 image = { version = "0.25.10", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
 # Messages of the DevTools protocol (`ask.rs`); same version as in the model.
 serde_json = "1.0.157"
 smallvec = "1.16.6"

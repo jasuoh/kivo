@@ -34,7 +34,7 @@ use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
 use settings::{Settings, shows_a_page};
 use vim::VimHelp;
-pub use vim::VimLabel;
+pub use vim::{Hint, VimLabel};
 
 /// The browser chrome. Render it as the window's root view, feed it every new
 /// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
@@ -86,6 +86,8 @@ pub struct Chrome {
     finds: HashMap<String, Find>,
     /// Tabs whose page is in insert mode ([`Chrome::set_vim_label`]).
     vim_insert: HashSet<String>,
+    /// Link hints over a page, by tab id ([`Chrome::set_hints`]).
+    hints: HashMap<String, Vec<Hint>>,
     /// The list of Vim keys, while it is open.
     vim_help: Option<VimHelp>,
     window: AnyWindowHandle,
@@ -395,6 +397,7 @@ impl Chrome {
             settings,
             finds: HashMap::new(),
             vim_insert: HashSet::new(),
+            hints: HashMap::new(),
             vim_help: None,
             window: own_window,
             favicons,
@@ -571,6 +574,7 @@ impl Chrome {
         self.dialog_ui.retain(|id, _| tab_ids.contains(id));
         self.finds.retain(|id, _| tab_ids.contains(id));
         self.vim_insert.retain(|id| tab_ids.contains(id));
+        self.hints.retain(|id, _| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
         // A popup shows its opener's origin only until it commits another URL.
         let state = &self.state;
@@ -2267,6 +2271,7 @@ impl Chrome {
                         .when(!is_active, |d| d.opacity(0.7))
                         .child(self.placeholder(tab.as_ref())),
                 })
+                .children(self.hints_view(tab_id))
                 .children(self.vim_label_view(tab_id))
                 .children(self.find_overlay(tab_id, cx))
                 .children(self.dialog_overlay(tab_id, cx))
@@ -2397,6 +2402,9 @@ impl Chrome {
             .then(|| self.settings_view(cx))
             .flatten();
         // In split view each slot draws its own tab's Vim label, find bar and dialog.
+        let hints = tab
+            .filter(|_| split.is_none())
+            .and_then(|tab| self.hints_view(&tab.id));
         let (vim, find, dialog) = match (&split, tab) {
             (None, Some(tab)) => (
                 self.vim_label_view(&tab.id),
@@ -2455,6 +2463,7 @@ impl Chrome {
                         .size_full(),
                     )
                     .child(body)
+                    .children(hints)
                     .children(vim)
                     .children(find)
                     .when_some(dialog, |d, dialog| d.child(dialog))

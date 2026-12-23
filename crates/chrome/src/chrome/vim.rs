@@ -5,10 +5,15 @@
 use super::*;
 
 /// The keys of the mode, as the help shows them.
-const KEYS: [(&str, &str); 18] = [
+const KEYS: [(&str, &str); 20] = [
     ("j  k  h  l", "Scroll down, up, left, right"),
     ("d  u", "Half a page down, up"),
     ("gg  G", "Top, bottom of the page"),
+    (
+        "f",
+        "Show a label on every link, button and field; type it to click",
+    ),
+    ("F", "The same, but a link opens in a new tab"),
     ("/", "Find in page"),
     ("n  N", "Next, previous match"),
     ("J  K", "Previous, next tab"),
@@ -30,6 +35,17 @@ const KEYS: [(&str, &str); 18] = [
 pub enum VimLabel {
     Normal,
     Insert,
+}
+
+/// The label of something clickable in the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    pub label: String,
+    /// How many of its letters are typed.
+    pub typed: usize,
+    /// Its corner, in logical pixels of the page.
+    pub x: i32,
+    pub y: i32,
 }
 
 /// The open list of keys.
@@ -88,6 +104,49 @@ impl Chrome {
             .text_color(look.ink_2)
             .child(text);
         Some(label.into_any_element())
+    }
+
+    /// Shows link hints over the page of `tab_id`; none removes them.
+    pub fn set_hints(&mut self, tab_id: &str, hints: Vec<Hint>, cx: &mut Context<Self>) {
+        if hints.is_empty() {
+            self.hints.remove(tab_id);
+        } else {
+            self.hints.insert(tab_id.to_owned(), hints);
+        }
+        cx.notify();
+    }
+
+    /// The hints, clipped to the slot of `tab_id`. They take no clicks from the page.
+    pub(super) fn hints_view(&self, tab_id: &str) -> Option<gpui::AnyElement> {
+        let hints = self.hints.get(tab_id)?;
+        let t = &self.theme;
+        let look = self.look();
+        let label = |hint: &Hint| {
+            let (typed, rest) = hint.label.split_at(hint.typed.min(hint.label.len()));
+            let selector = format!("hint-{}", hint.label);
+            div()
+                .debug_selector(|| selector)
+                .absolute()
+                .left(px(hint.x as f32))
+                .top(px(hint.y as f32))
+                .flex()
+                .px(px(3.))
+                .rounded(px(t.radius.small))
+                .bg(t.color.overlay)
+                .border_1()
+                .border_color(look.line)
+                .text_size(px(t.font.small))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.ink)
+                .child(div().text_color(look.ink_3).child(typed.to_uppercase()))
+                .child(rest.to_uppercase())
+        };
+        let layer = div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .children(hints.iter().map(label));
+        Some(layer.into_any_element())
     }
 
     /// Shows the keys of Vim mode over the page until Escape, `?` or a click beside them.
@@ -234,7 +293,7 @@ mod tests {
             .iter()
             .flat_map(|(keys, _)| keys.split_whitespace())
             .collect();
-        for key in "j k h l d u gg G / n N J K H L r x t X yy o : i Esc ?".split(' ') {
+        for key in "j k h l d u gg G f F / n N J K H L r x t X yy o : i Esc ?".split(' ') {
             assert!(listed.contains(&key), "{key}");
         }
     }

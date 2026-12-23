@@ -32,6 +32,10 @@ pub enum VimAction {
     HalfPage(i8),
     Top,
     Bottom,
+    /// Labels on everything clickable; `new_tab` opens a link in a new tab.
+    Hints {
+        new_tab: bool,
+    },
     Find,
     FindNext {
         forward: bool,
@@ -115,6 +119,8 @@ fn meaning(key: &Keystroke) -> Option<Meaning> {
         "u" => HalfPage(-1),
         "g" => return Some(Meaning::Twice(Top)),
         "G" => Bottom,
+        "f" => Hints { new_tab: false },
+        "F" => Hints { new_tab: true },
         "/" => Find,
         "n" => FindNext { forward: true },
         "N" => FindNext { forward: false },
@@ -264,11 +270,11 @@ impl Vim {
     /// Text of an input method reached the page, which reports no keys for it.
     pub(crate) fn text(&mut self, now: Instant) -> Vec<Step> {
         self.last_key = Some(now);
+        self.guessed |= !self.insert;
         if self.queue.is_empty() {
             return Vec::new();
         }
         self.asked = None;
-        self.guessed = true;
         self.flush()
     }
 
@@ -308,6 +314,7 @@ impl Vim {
 
     fn end_insert(&mut self) -> Step {
         self.insert = false;
+        self.guessed = false;
         Step::Mode(VimMode::Normal)
     }
 
@@ -484,6 +491,8 @@ mod tests {
             ("u", A::HalfPage(-1)),
             ("gg", A::Top),
             ("G", A::Bottom),
+            ("f", A::Hints { new_tab: false }),
+            ("F", A::Hints { new_tab: true }),
             ("/", A::Find),
             ("n", A::FindNext { forward: true }),
             ("N", A::FindNext { forward: false }),
@@ -599,6 +608,21 @@ mod tests {
         d.wait(5000);
         assert_eq!(d.vim.text(d.now), []);
         assert_eq!(d.vim.new_document(d.now), [], "still typing");
+        // Nobody knows whether the first letter of a word, "ê" perhaps, went into a field.
+        let mut d = Driver::new();
+        assert_eq!(d.vim.text(d.now), []);
+        assert_eq!(d.vim.new_document(d.now), [Mode(VimMode::Insert)]);
+    }
+
+    #[test]
+    fn insert_that_the_user_left_does_not_come_back_with_the_next_document() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("a"));
+        d.vim.timeout(id);
+        assert_eq!(d.vim.new_document(d.now), [Mode(VimMode::Insert)]);
+        d.press(named("escape"));
+        assert_eq!(d.vim.mode(), VimMode::Normal);
+        assert_eq!(d.vim.new_document(d.now), []);
     }
 
     #[test]

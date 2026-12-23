@@ -10,7 +10,7 @@ use gpui::{
 };
 use kivo_chrome::{
     Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, VimLabel, in_memory,
+    FindKind, Hint, PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use kivo_model::Split;
 use kivo_model::downloads::{Download, DownloadState};
@@ -2065,4 +2065,56 @@ async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
     assert!(stale(&mut h, &state));
     assert!(!shown(&mut h, "vim-help"));
     assert!(!stale(&mut h, &state));
+}
+
+#[gpui::test]
+async fn hints_are_drawn_inside_the_card_and_never_take_clicks(cx: &mut TestAppContext) {
+    let (mut h, ids) = open_with_vim(&["a.example", "b.example"], cx).await;
+    let hint = |label: &str, x, y| Hint {
+        label: label.into(),
+        typed: 0,
+        x,
+        y,
+    };
+    let (x, y, width, _) = card(&h);
+    let set = |h: &mut Harness<'_>, id: &str, hints| {
+        h.chrome.update(h.cx, |c, cx| c.set_hints(id, hints, cx))
+    };
+    set(&mut h, &ids[0], vec![hint("a", 5, 5)]);
+    assert!(!shown(&mut h, "hint-a"), "another tab's");
+    let hints = vec![hint("s", 40, 30), hint("d", width as i32 - 4, 30)];
+    set(&mut h, &ids[1], hints);
+    assert!(shown(&mut h, "hint-s"));
+    let bounds = h.cx.debug_bounds("hint-s").unwrap();
+    assert_eq!(f32::from(bounds.left()), x + 40.);
+    assert_eq!(f32::from(bounds.top()), y + 30.);
+    // A click on a label is a click on what is under it.
+    let clicked = Rc::new(RefCell::new(0));
+    let count = clicked.clone();
+    let id = ids[1].clone();
+    h.chrome.update(h.cx, |chrome, cx| {
+        let page = cx.new(|_| ClickCounter(count));
+        chrome.set_views([(id, page.into())].into(), cx)
+    });
+    h.cx.run_until_parked();
+    h.cx.simulate_click(bounds.center(), Modifiers::none());
+    assert_eq!(*clicked.borrow(), 1);
+    set(&mut h, &ids[1], Vec::new());
+    assert!(!shown(&mut h, "hint-s"));
+}
+
+struct ClickCounter(Rc<RefCell<u32>>);
+
+impl gpui::Render for ClickCounter {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, Styled as _};
+        let clicked = self.0.clone();
+        gpui::div()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, _| *clicked.borrow_mut() += 1)
+    }
 }

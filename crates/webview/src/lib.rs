@@ -11,6 +11,7 @@ mod download;
 mod eme;
 mod fetch;
 mod find;
+mod hints;
 pub mod keys;
 mod log;
 mod page;
@@ -25,6 +26,7 @@ mod vim;
 pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use fetch::fetch;
+pub use hints::Hint;
 pub use kivo_hardening::ComponentOptIns;
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup};
 pub use runtime::{
