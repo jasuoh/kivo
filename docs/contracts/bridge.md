@@ -62,6 +62,13 @@ the browser.** Therefore:
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
   stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+- **Filter lists are downloaded only for the user's command (#82, decision 0003).** Nothing but
+  `UpdateFilterLists` from the command bar starts it: no page, no timer, no start-up. The addresses
+  are fixed in the app (`app/src/filter_update.rs`); an `!#include` in a list can only name another
+  `.txt` file in the same folder. The requests are `https` only, follow no redirect, use no cache
+  and neither send nor store cookies. The files are untrusted: at most 20 MB each, 40 MB and 40
+  files together, 60 s per file, no new file after 5 minutes, and each must look like a filter
+  list. If one fails, the lists in use stay. A second update while one runs is refused.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
@@ -233,13 +240,15 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
+| `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 ## Effects (app → webviews)
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
 those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab_id`),
-`ContentBounds`, `SendState` (only re-render) and `ClearHistory { space_id, range }` (the app
+`ContentBounds`, `SendState` (only re-render), `UpdateFilterLists` (the app owns the lists; no
+state changes, and it tells the chrome when they were last updated with `set_filter_lists`) and `ClearHistory { space_id, range }` (the app
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
 draws the webview of each visible tab in its content card (split view: one per half, sized by
 `ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.

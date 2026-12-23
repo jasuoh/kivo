@@ -19,6 +19,7 @@ use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
 use kivo_webview::{DownloadEvent, Event, JsDialog, WebView};
 
+use crate::filters::FilterLists;
 use crate::session::Session;
 use crate::tabs::{
     Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
@@ -76,6 +77,11 @@ pub struct Browser {
     save_generation: u64,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
+    filter_lists: FilterLists,
+    /// The day the filter lists in use were downloaded, if known.
+    filters_date: Option<String>,
+    /// "Update filter lists" is running: a second one is refused (#82).
+    updating_filters: bool,
     _subscriptions: [Subscription; 6],
 }
 
@@ -86,6 +92,8 @@ impl Browser {
         state: State,
         session: Session,
         history: History,
+        filter_lists: FilterLists,
+        filters_date: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -182,6 +190,9 @@ impl Browser {
             history,
             save_generation: 0,
             downloads: Downloads::default(),
+            filter_lists,
+            filters_date,
+            updating_filters: false,
             _subscriptions: [
                 commands,
                 exit_fullscreen,
@@ -192,6 +203,7 @@ impl Browser {
             ],
         };
         this.sync(window, cx);
+        this.show_filter_lists(cx);
         this.start_discard_timer(window, cx);
         this.listen_for_relaunches(window, cx);
         this.listen_for_downloads(window, cx);
@@ -381,6 +393,10 @@ impl Browser {
                 self.focus_tab(&tab_id, window, cx);
             }
             Effect::ClearHistory { .. } => {}
+            Effect::UpdateFilterLists => {
+                self.update_filter_lists(cx);
+                return;
+            }
             Effect::Closed { tab_ids } => {
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
@@ -401,6 +417,65 @@ impl Browser {
         {
             self.focus_tab(&active, window, cx);
         }
+    }
+
+    /// Downloads the filter lists and blocks with them from the next request on, without a
+    /// restart. Runs only for the user's command (decision 0003), one at a time. If it fails, the
+    /// lists in use stay.
+    fn update_filter_lists(&mut self, cx: &mut Context<Self>) {
+        if self.updating_filters {
+            self.notify_user("The filter lists are already being updated.", cx);
+            return;
+        }
+        self.updating_filters = true;
+        self.show_filter_lists(cx);
+        self.notify_user("Updating the filter lists\u{2026}", cx);
+        let lists = self.filter_lists.clone();
+        // Compiling the lists takes a moment: not on the UI thread.
+        let update = cx
+            .background_executor()
+            .spawn(async move { crate::filter_update::update(&lists).await });
+        cx.spawn(async move |this, cx| {
+            let result = update.await;
+            this.update(cx, |this, cx| {
+                this.updating_filters = false;
+                match result {
+                    Ok(mut loaded) => {
+                        // The user may have turned the shield off.
+                        loaded.shield.set_enabled(this.shield_enabled);
+                        kivo_webview::set_shield(loaded.shield);
+                        this.filters_date = loaded.date;
+                        this.notify_user("Filter lists updated.", cx);
+                    }
+                    Err(error) => {
+                        eprintln!("shield: filter lists not updated: {error}");
+                        let notice = format!(
+                            "Filter lists not updated, the current ones stay in use ({error})."
+                        );
+                        this.notify_user(notice, cx);
+                    }
+                }
+                this.show_filter_lists(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Tells the command bar when the filter lists were last updated.
+    fn show_filter_lists(&self, cx: &mut Context<Self>) {
+        let status = match &self.filters_date {
+            _ if self.updating_filters => "Updating\u{2026}".to_owned(),
+            Some(date) => format!("Last updated {date}"),
+            None => String::new(),
+        };
+        self.chrome
+            .update(cx, |chrome, cx| chrome.set_filter_lists(status, cx));
+    }
+
+    fn notify_user(&self, notice: impl Into<String>, cx: &mut Context<Self>) {
+        self.chrome
+            .update(cx, |chrome, cx| chrome.show_error(notice, cx));
     }
 
     /// After a command that may have changed which storage tabs use (#10): closes the pages that

@@ -891,3 +891,14 @@ fn history_is_on_by_default_and_switches_per_space() {
     new_space(&mut state, "Work");
     assert!(active(&state).history);
 }
+
+#[test]
+fn updating_the_filter_lists_changes_no_state() {
+    let mut state = State::default();
+    let before = state.clone();
+    assert_eq!(
+        state.apply(Command::UpdateFilterLists),
+        Ok(Effect::UpdateFilterLists)
+    );
+    assert_eq!(state, before);
+}

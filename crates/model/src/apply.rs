@@ -40,6 +40,8 @@ pub enum Effect {
         space_id: String,
         range: HistoryRange,
     },
+    /// Download the filter lists (the app owns them); no state changes.
+    UpdateFilterLists,
     /// Lay the content views out in this rectangle (logical pixels, relative to the window).
     ContentBounds {
         x: f64,
@@ -343,6 +345,7 @@ impl State {
                 self.glass = enabled;
                 Ok(Effect::SendState)
             }
+            Command::UpdateFilterLists => Ok(Effect::UpdateFilterLists),
             Command::GoBack => Ok(Effect::GoBack {
                 tab_id: self.active_tab_id()?,
             }),
