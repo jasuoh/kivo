@@ -10,9 +10,11 @@ pub const LEFT_MOUSE: u32 = 1 << 4;
 pub const MIDDLE_MOUSE: u32 = 1 << 5;
 pub const RIGHT_MOUSE: u32 = 1 << 6;
 pub const COMMAND: u32 = 1 << 7;
+/// A wheel event that scrolls at once by exactly its pixels, like a touchpad.
+pub const PRECISE_SCROLL: u32 = 1 << 14;
 
 /// Shortcuts the chrome owns (Trust: "the chrome sees input first"): command bar, new / close /
-/// switch tab, compact mode, settings, DevTools. `ctrl` means Control, or Command on macOS. The chrome's
+/// reopen / switch tab, compact mode, settings, DevTools. `ctrl` means Control, or Command on macOS. The chrome's
 /// keystroke interceptor catches them first; the webview refuses them again as a second line.
 pub const RESERVED: &[&str] = &[
     "ctrl-l",
@@ -30,6 +32,7 @@ pub const RESERVED: &[&str] = &[
     "ctrl-8",
     "ctrl-9",
     "ctrl-shift-i",
+    "ctrl-shift-t",
     "f12",
 ];
 
@@ -49,6 +52,13 @@ pub fn is_reserved(keystroke: &Keystroke) -> bool {
     }
     name.push_str(&keystroke.key);
     RESERVED.contains(&name.as_str())
+}
+
+/// Ctrl+F (or Command+F) as a CEF key event: find in page, unless the page uses it. It is not
+/// reserved, so web editors keep their own search.
+pub fn is_find(windows_key_code: i32, modifiers: u32) -> bool {
+    const F: i32 = 0x46;
+    windows_key_code == F && modifiers & (CONTROL | COMMAND) != 0 && modifiers & (SHIFT | ALT) == 0
 }
 
 /// CEF modifier flags for `modifiers`.
@@ -193,6 +203,7 @@ mod tests {
                 "ctrl-8",
                 "ctrl-9",
                 "ctrl-shift-i",
+                "ctrl-shift-t",
                 "f12",
             ]
         );
@@ -204,11 +215,11 @@ mod tests {
             "l",
             "shift-l",
             "ctrl-a",
+            "ctrl-f",
             "ctrl-c",
             "ctrl-v",
             "ctrl-z",
             "ctrl-0",
-            "ctrl-shift-t",
             "ctrl-i",
             "alt-l",
             "ctrl-alt-l",
@@ -260,6 +271,17 @@ mod tests {
         ] {
             assert!(!key_edits_text(code(key), 0), "{key}");
         }
+    }
+
+    #[test]
+    fn only_plain_ctrl_f_finds() {
+        let f = windows_key_code("f").unwrap();
+        assert!(is_find(f, CONTROL));
+        assert!(is_find(f, COMMAND));
+        for modifiers in [0, SHIFT, ALT, CONTROL | SHIFT, CONTROL | ALT] {
+            assert!(!is_find(f, modifiers), "{modifiers}");
+        }
+        assert!(!is_find(windows_key_code("g").unwrap(), CONTROL));
     }
 
     #[test]

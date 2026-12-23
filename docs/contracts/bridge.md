@@ -39,8 +39,11 @@ the browser.** Therefore:
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
-  (command bar, new/close/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
+  (command bar, new/close/reopen/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
+  Ctrl+F is not reserved: a focused page gets it first, so web editors keep their own search. Only if
+  the page did not use it (CEF's `OnKeyEvent`, which script-made events never reach) does the find bar
+  open, and only for the active tab whose page still has the keyboard focus.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
   `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`kivo_model::resolve_input`).
@@ -86,6 +89,12 @@ the browser.** Therefore:
   the webview, clamped to the card.
 - **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
   `focus()` or autofocus never takes focus from an open chrome overlay.
+- **Find in page is the chrome's.** The search text goes to CEF's own find, never into a script, and
+  the page only sees that it is scrolled: until CEF 160 by one wheel event per search or step (it can
+  tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
+  (matches, current match). The text belongs to its tab: in memory only, gone with the tab or when
+  history or browsing data is cleared. A page that navigates does not take the
+  keyboard focus from the find bar.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
   fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering
   today, so there is none to release). Keyboard lock never takes effect:
@@ -223,7 +232,10 @@ hides developer-only UI) and `search_engine` (`duckDuckGo`, `startpage`, `brave`
 space's own logins and site data; `None`: it uses `shared_storage`, which is `None` for the
 engine's default storage). `bookmarks`, `history`, `storage` and `shared_storage` are omitted from
 the JSON at their defaults. A storage id that is damaged or used twice is replaced on load. The app owns it; the chrome renders from a read-only
-view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
+view of it and re-renders after every change. `closed` holds the last 25 tabs the user closed (`http(s)`
+only) for `ReopenTab`: in memory only, never in the session file. A tab a page closed, or that closed for
+its download, is not kept. `ClearHistory` (any range) and `DeleteSpace` drop the space's entries,
+`ClearSiteData` those of every space with the same logins, `ClearBrowsingData` all. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
 0.2–0.8. Split view is **visible** only while the space's `active_tab_id` is the split's
 left or right tab; activating any other tab shows that tab alone and keeps `split` stored, so
@@ -244,6 +256,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `Navigate` | `input` | URL if it parses as one (scheme added if missing), else a search, in the active tab (new tab if none) |
 | `NewTab` | `input?` | open a tab in the active space and make it active |
 | `ActivateTab` / `CloseTab` | `tab_id` | |
+| `ReopenTab` | — | open the active space's last closed tab again at its old place; without one, `NothingToReopen` |
 | `MoveTab` | `tab_id`, `to_space_id`, `index`, `pinned` | reorder, pin/unpin, move between spaces; `index` counts within the target list (`pinned` or `tabs`) and is clamped |
 | `NewSpace` | `name`, `color` (`#rrggbb`), `icon`, `isolated` | create and activate; `isolated` gives it its own logins, fixed from then on |
 | `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error; its storage is deleted when no other space uses it |
@@ -268,6 +281,10 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
+Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
+kind }` with `Search { text, forward }` (the same text again: next or previous match; empty: end) or
+`Close`, and the app calls `Page::find` and `Page::stop_finding`.
+
 ## Effects (app → webviews)
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
@@ -290,7 +307,8 @@ request count from `shield` (`BlockedCount`: distinct URLs on the current page),
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
 dropped the pending dialog), `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
-load, unique across webviews), `Crashed` (the renderer died: a toast; the page is never reloaded on its
+load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `FindRequested`
+(Ctrl+F the page did not use), `Crashed` (the renderer died: a toast; the page is never reloaded on its
 own) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the

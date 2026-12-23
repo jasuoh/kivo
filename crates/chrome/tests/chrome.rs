@@ -9,8 +9,8 @@ use gpui::{
     MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
 };
 use kivo_chrome::{
-    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
+    Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
+    FindKind, PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
 };
 use kivo_model::Split;
 use kivo_model::downloads::{Download, DownloadState};
@@ -219,6 +219,30 @@ async fn ctrl_w_while_the_bar_is_open_closes_tab_and_bar(cx: &mut TestAppContext
     h.cx.simulate_keystrokes("ctrl-w");
     assert!(!h.bar_open());
     assert_eq!(h.user_commands(), [Command::CloseTab { tab_id: active }]);
+}
+
+#[gpui::test]
+async fn ctrl_shift_t_reopens_the_last_closed_tab(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-w ctrl-l ctrl-shift-t");
+    assert!(!h.bar_open());
+    assert_eq!(h.user_commands().last(), Some(&Command::ReopenTab));
+    assert_eq!(h.state.borrow().spaces[0].tabs[1].url, "https://b.example/");
+    // The settings page must not hide it.
+    h.cx.simulate_keystrokes("ctrl-w ctrl-,");
+    assert!(
+        h.chrome
+            .read_with(h.cx, |chrome, _| chrome.is_settings_open())
+    );
+    h.cx.simulate_keystrokes("ctrl-shift-t");
+    assert!(
+        !h.chrome
+            .read_with(h.cx, |chrome, _| chrome.is_settings_open())
+    );
+    let sent = h.user_commands().len();
+    // Nothing left to reopen: the app answers with a notice.
+    h.cx.simulate_keystrokes("ctrl-shift-t");
+    assert_eq!(h.user_commands().len(), sent + 1);
 }
 
 /// The content card's rectangle as reported in `ContentBounds`.
@@ -1661,4 +1685,249 @@ async fn ctrl_w_closes_the_settings_not_the_tab_behind_them(cx: &mut TestAppCont
     assert!(!shown(&mut h, "settings"));
     assert_eq!(h.user_commands(), []);
     assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+fn search(tab_id: &str, text: &str, forward: bool) -> FindAction {
+    let text = text.into();
+    let kind = FindKind::Search { text, forward };
+    let tab_id = tab_id.into();
+    FindAction { tab_id, kind }
+}
+
+/// Opens a window whose [`FindAction`]s are collected; returns the tab ids too.
+async fn open_with_find<'a>(
+    urls: &[&str],
+    cx: &'a mut TestAppContext,
+) -> (Harness<'a>, Rc<RefCell<Vec<FindAction>>>, Vec<String>) {
+    let state = state_with_tabs(urls);
+    let ids = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    let h = open(state, cx).await;
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let log = actions.clone();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&h.chrome, move |_, action: &FindAction, _| {
+            log.borrow_mut().push(action.clone())
+        })
+        .detach()
+    });
+    (h, actions, ids)
+}
+
+fn find_bar_shown(h: &mut Harness<'_>) -> bool {
+    h.cx.run_until_parked();
+    h.cx.debug_bounds("find-bar").is_some()
+}
+
+fn find_status(h: &mut Harness<'_>, tab_id: &str) -> Option<String> {
+    h.chrome.read_with(h.cx, |c, cx| c.find_status(tab_id, cx))
+}
+
+#[gpui::test]
+async fn ctrl_f_with_chrome_focus_opens_the_find_bar(cx: &mut TestAppContext) {
+    let (mut h, _, _) = open_with_find(&["a.example"], cx).await;
+    assert!(!find_bar_shown(&mut h));
+    h.cx.simulate_keystrokes("ctrl-l ctrl-f");
+    assert!(!h.bar_open());
+    assert!(find_bar_shown(&mut h));
+    // At the top right of the card.
+    let (x, y, width, _) = card(&h);
+    let bar = h.cx.debug_bounds("find-bar").unwrap();
+    assert!(f32::from(bar.right()) <= x + width && f32::from(bar.left()) > x + width / 2.0);
+    assert!(f32::from(bar.top()) >= y && f32::from(bar.top()) < y + 32.0);
+}
+
+#[gpui::test]
+async fn ctrl_f_without_a_page_on_screen_does_nothing(cx: &mut TestAppContext) {
+    let (mut h, _, _) = open_with_find(&[], cx).await;
+    h.cx.simulate_keystrokes("ctrl-f");
+    assert!(!find_bar_shown(&mut h));
+    drop(h);
+    let (mut h, _, _) = open_with_find(&["a.example"], cx).await;
+    h.cx.simulate_keystrokes("ctrl-, ctrl-f ctrl-,");
+    assert!(!find_bar_shown(&mut h), "the settings covered the page");
+}
+
+#[gpui::test]
+async fn typing_searches_and_enter_steps(cx: &mut TestAppContext) {
+    let (h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    let id = &ids[0];
+    h.cx.simulate_keystrokes("ctrl-f enter");
+    assert_eq!(*actions.borrow(), [], "nothing to search");
+    h.cx.simulate_input("ab");
+    h.cx.simulate_keystrokes("enter shift-enter");
+    assert_eq!(
+        *actions.borrow(),
+        [
+            search(id, "a", true),
+            search(id, "ab", true),
+            search(id, "ab", true),
+            search(id, "ab", false),
+        ]
+    );
+    assert_eq!(h.user_commands(), []);
+}
+
+#[gpui::test]
+async fn escape_closes_and_returns_focus(cx: &mut TestAppContext) {
+    let (mut h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("a");
+    h.cx.simulate_keystrokes("escape");
+    assert!(!find_bar_shown(&mut h));
+    let close = FindAction {
+        tab_id: ids[0].clone(),
+        kind: FindKind::Close,
+    };
+    assert_eq!(actions.borrow().last(), Some(&close));
+    // Typing no longer searches, and the chrome has the keys again. The last text is offered.
+    let sent = actions.borrow().len();
+    h.cx.simulate_input("b");
+    assert_eq!(actions.borrow().len(), sent);
+    h.cx.simulate_keystrokes("ctrl-f");
+    assert!(find_bar_shown(&mut h));
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "a", true)));
+    // A click on the button closes it too.
+    click(&mut h, "find-close".into());
+    assert!(!find_bar_shown(&mut h));
+    assert_eq!(actions.borrow().last(), Some(&close));
+}
+
+#[gpui::test]
+async fn the_count_shows_active_of_total(cx: &mut TestAppContext) {
+    let (mut h, _, ids) = open_with_find(&["a.example"], cx).await;
+    let id = ids[0].clone();
+    let result = |h: &mut Harness<'_>, count, active| {
+        h.chrome
+            .update(h.cx, |c, cx| c.set_find_result(&id, count, active, cx))
+    };
+    result(&mut h, 1, 1);
+    assert_eq!(find_status(&mut h, &id), None, "no search");
+    h.cx.simulate_keystrokes("ctrl-f");
+    assert_eq!(find_status(&mut h, &id), None, "no text yet");
+    h.cx.simulate_input("a");
+    result(&mut h, 12, 3);
+    assert_eq!(find_status(&mut h, &id).as_deref(), Some("3 of 12"));
+    result(&mut h, 0, 0);
+    assert_eq!(find_status(&mut h, &id).as_deref(), Some("No matches"));
+    // The page went on to another document: its matches are gone, the text stays.
+    h.chrome.update(h.cx, |c, cx| c.clear_find_result(&id, cx));
+    assert_eq!(find_status(&mut h, &id), None);
+    assert!(find_bar_shown(&mut h));
+}
+
+#[gpui::test]
+async fn find_text_belongs_to_its_tab(cx: &mut TestAppContext) {
+    let (mut h, actions, ids) = open_with_find(&["a.example", "b.example"], cx).await;
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("secret");
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert!(!find_bar_shown(&mut h));
+    // Its field is off screen: keys must not go on into it, and shortcuts still work.
+    let sent = actions.borrow().len();
+    h.cx.simulate_input("x");
+    assert_eq!(actions.borrow().len(), sent);
+    h.cx.simulate_keystrokes("ctrl-f");
+    assert!(find_bar_shown(&mut h));
+    assert_eq!(
+        actions.borrow().len(),
+        sent,
+        "the other tab's text is empty"
+    );
+    h.cx.simulate_keystrokes("escape ctrl-tab");
+    assert!(find_bar_shown(&mut h));
+    h.cx.simulate_keystrokes("ctrl-f enter");
+    assert_eq!(
+        actions.borrow().last(),
+        Some(&search(&ids[1], "secret", true))
+    );
+    let json = serde_json::to_string(&*h.state.borrow()).unwrap();
+    assert!(!json.contains("secret"));
+    // Closing the tab forgets it.
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert!(!find_bar_shown(&mut h));
+    assert_eq!(find_status(&mut h, &ids[1]), None);
+}
+
+#[gpui::test]
+async fn split_view_finds_in_the_active_half(cx: &mut TestAppContext) {
+    let (h, _, ids) = open_with_find(&["a.example", "b.example"], cx).await;
+    let split = Some(Split {
+        left: ids[0].clone(),
+        right: ids[1].clone(),
+        ratio: 0.5,
+    });
+    h.chrome
+        .update(h.cx, |_, cx| cx.emit(Command::Split { split }));
+    h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("ctrl-shift-tab ctrl-f");
+    let left = h.cx.debug_bounds("split-left").unwrap();
+    let bar = h.cx.debug_bounds("find-bar").unwrap();
+    assert!(left.contains(&bar.center()), "{left:?} {bar:?}");
+}
+
+#[gpui::test]
+async fn in_split_view_the_find_keys_go_to_the_bar_with_the_focus(cx: &mut TestAppContext) {
+    let (h, actions, ids) = open_with_find(&["a.example", "b.example"], cx).await;
+    let split = Some(Split {
+        left: ids[0].clone(),
+        right: ids[1].clone(),
+        ratio: 0.5,
+    });
+    h.chrome
+        .update(h.cx, |_, cx| cx.emit(Command::Split { split }));
+    h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("r");
+    h.cx.simulate_keystrokes("ctrl-shift-tab ctrl-f");
+    // Ctrl+F stays in the bar that has the focus.
+    h.cx.simulate_input("s");
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[1], "s", true)));
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.open_find_in(&ids[0], window, cx));
+    h.cx.simulate_input("l");
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l", true)));
+    // Enter after Ctrl+Tab, which leaves both bars on screen.
+    h.cx.simulate_keystrokes("ctrl-tab shift-enter");
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l", false)));
+    // A click into the bar of the inactive half activates its tab.
+    let left = h.cx.debug_bounds("split-left").unwrap();
+    let field = gpui::point(left.right() - px(200.), left.top() + px(24.));
+    h.cx.simulate_click(field, Modifiers::none());
+    h.cx.run_until_parked();
+    assert_eq!(
+        h.state.borrow().spaces[0].active_tab_id.as_ref(),
+        Some(&ids[0])
+    );
+}
+
+#[gpui::test]
+async fn the_close_button_of_the_find_bar_has_keyboard_access(cx: &mut TestAppContext) {
+    let (mut h, _, _) = open_with_find(&["a.example"], cx).await;
+    for keys in ["ctrl-f tab escape", "ctrl-f shift-tab escape"] {
+        h.cx.simulate_keystrokes(keys);
+        assert!(!find_bar_shown(&mut h), "{keys}");
+    }
+    h.cx.simulate_keystrokes("ctrl-f tab tab");
+    h.cx.simulate_input("a");
+    let focused = h.cx.update(|window, cx| {
+        h.chrome
+            .read(cx)
+            .find_focused(window, cx)
+            .map(str::to_owned)
+    });
+    assert!(focused.is_some());
+}
+
+#[gpui::test]
+async fn clearing_browsing_data_forgets_the_search(cx: &mut TestAppContext) {
+    let (h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("s");
+    h.cx.simulate_keystrokes("escape ctrl-, shift-tab shift-tab enter tab enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), [Command::ClearBrowsingData]);
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "", true)));
+    let sent = actions.borrow().len();
+    h.cx.simulate_keystrokes("ctrl-, ctrl-f enter");
+    assert_eq!(actions.borrow().len(), sent, "nothing to search");
 }

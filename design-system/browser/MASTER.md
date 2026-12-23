@@ -92,6 +92,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   Order: what was typed, open tabs, bookmarks, history (at most 3 each of the last two), then
   actions. Tab, bookmark and history rows show their kind in words (`small`, `ink_3`) before
   the URL, next to their icon (arrow, star, clock).
+- Find bar: at the top right of the tab's slot, 8 px from its edges, 60 % of `command_bar_width`, on
+  `overlay` with a `line` edge and `radius.overlay`: the text (`row`), "3 of 12" or "No matches"
+  (`small`, `ink_3`) and a close button. No animation.
 - Outdated build notice: at the bottom of the sidebar, above the space switcher, under a 1 px
   `line`: a title (`caption`, medium, `ink`), one sentence (`small`, `ink_2`) and a close button.
   No colour, no animation; dismissed, it stays away until the browser restarts.
@@ -139,12 +142,14 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
 - Command bar: ↑/↓ (or Tab) choose a suggestion, Enter runs it, Esc closes; focus returns to
   where it was. Clicking outside closes it.
 - Every control has an accessible role and name (GPUI AccessKit: `role`, `aria_label`).
+- Find bar (Ctrl+F): typing searches, Enter and Shift+Enter go to the next and previous match, Esc
+  closes and gives the focus back to the page. The page gets Ctrl+F first, so it is not reserved.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
   is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
   first-run screen Enter always starts browsing.
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
-  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+, (settings), Ctrl+1..9 (space), Ctrl+Tab /
+  Ctrl+W (close tab), Ctrl+Shift+T (reopen closed tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+, (settings), Ctrl+1..9 (space), Ctrl+Tab /
   Ctrl+PgDn (next tab),
   Ctrl+Shift+Tab / Ctrl+PgUp (previous tab).
 

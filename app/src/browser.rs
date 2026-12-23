@@ -13,7 +13,8 @@ use gpui::{
     Window, div, prelude::*,
 };
 use kivo_chrome::{
-    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
+    Chrome, DialogReply, DownloadAction, ExitFullscreen, FindAction, FindKind,
+    ProtectedContentReply, Theme,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
@@ -25,8 +26,9 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
     discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
-    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, show_committed_url,
+    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
+    visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -104,7 +106,7 @@ pub struct Browser {
     filters_date: Option<String>,
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl Browser {
@@ -186,6 +188,22 @@ impl Browser {
                         .unwrap_or_default(),
                 },
             );
+        // The user searches in a page, or closed its find bar.
+        let find = cx.subscribe_in(
+            &chrome,
+            window,
+            |this, _, action: &FindAction, window, cx| match &action.kind {
+                FindKind::Search { text, forward } => {
+                    this.with_page(&action.tab_id, cx, |p| p.find(text, *forward))
+                }
+                FindKind::Close => {
+                    this.with_page(&action.tab_id, cx, |p| p.stop_finding());
+                    if visible_tabs(&this.state).contains(&action.tab_id) {
+                        this.focus_tab(&action.tab_id, window, cx);
+                    }
+                }
+            },
+        );
         // The last changes are written on quit, without waiting for [`SAVE_DELAY`]. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -223,6 +241,7 @@ impl Browser {
                 replies,
                 protected,
                 download_actions,
+                find,
                 quit,
             ],
         };
@@ -474,6 +493,9 @@ impl Browser {
             });
             return;
         }
+        if let Command::CloseTab { tab_id } = &command {
+            show_committed_url(&mut self.state, &self.committed, tab_id);
+        }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
         let mut active_closed = false;
@@ -714,7 +736,7 @@ impl Browser {
                             self.focus_tab(&new_id, window, cx);
                         }
                         None => {
-                            let _ = self.state.apply(Command::CloseTab { tab_id: new_id });
+                            let _ = self.state.close_tab(&new_id);
                         }
                     },
                     None => popup.close(),
@@ -826,6 +848,29 @@ impl Browser {
                     return;
                 }
             }
+            Event::FindResult { count, active } => {
+                self.chrome.update(cx, |chrome, cx| {
+                    chrome.set_find_result(tab_id, *count, *active, cx)
+                });
+                return;
+            }
+            Event::FindReset => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
+                return;
+            }
+            Event::FindRequested => {
+                // Late answers count for nothing: the page must still have the keyboard focus.
+                let focused = self
+                    .pages
+                    .get(tab_id)
+                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+                if focused {
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.open_find_in(tab_id, window, cx));
+                }
+                return;
+            }
             Event::Tooltip(_) | Event::StatusMessage(_) => return,
             event => {
                 if let Event::AddressChanged(url) = event {
@@ -903,6 +948,8 @@ impl Browser {
     /// Drops what the browser knew about a tab's page (its webview is gone).
     fn forget(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.dismiss_dialog(tab_id, cx);
+        self.chrome
+            .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
         // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
             *chooser = None;
@@ -962,7 +1009,10 @@ impl Browser {
             .pages
             .iter()
             .any(|(id, p)| !visible.contains(id) && p.view.focus_handle(cx).is_focused(window));
-        if hidden_focused {
+        // Nor does the find bar of a hidden tab.
+        let find_focused = self.chrome.read(cx).find_focused(window, cx);
+        let find_hidden = find_focused.is_some_and(|id| !visible.iter().any(|v| v == id));
+        if hidden_focused || find_hidden {
             match visible.iter().find(|id| self.state_active(id)) {
                 Some(id) => self.focus_tab(&id.clone(), window, cx),
                 None => window.focus(&self.chrome.focus_handle(cx), cx),

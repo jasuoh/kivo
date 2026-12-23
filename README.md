@@ -51,10 +51,12 @@ no telemetry.
 |---|---|
 | Ctrl+L | Open the command bar |
 | Ctrl+T, Ctrl+W | New tab, close tab |
+| Ctrl+Shift+T | Reopen the last closed tab |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next tab, previous tab |
 | Ctrl+1 to Ctrl+9 | Switch space |
 | Ctrl+S | Hide or show the sidebar; hidden, it slides in from the left edge |
 | Ctrl+D | Bookmark the page |
+| Ctrl+F | Find in page; Enter and Shift+Enter go to the next and previous match |
 | Ctrl+, | Settings |
 | F12 or Ctrl+Shift+I | DevTools |
 

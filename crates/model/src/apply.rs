@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::fmt;
 
 use crate::input::{SearchEngine, loadable_url, origin, resolve_input};
-use crate::types::{Bookmark, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab};
+use crate::types::{
+    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
+};
 
 /// What the app has to do after [`State::apply`] succeeded.
 ///
@@ -62,6 +64,7 @@ pub enum ModelError {
     InvalidSplit(String),
     InvalidBounds,
     NotBookmarkable,
+    NothingToReopen,
 }
 
 impl fmt::Display for ModelError {
@@ -75,6 +78,7 @@ impl fmt::Display for ModelError {
             Self::InvalidSplit(why) => write!(f, "Invalid split view: {why}."),
             Self::InvalidBounds => write!(f, "Content bounds must be finite and not negative."),
             Self::NotBookmarkable => write!(f, "Only web pages can be bookmarked."),
+            Self::NothingToReopen => write!(f, "No closed tab to reopen."),
         }
     }
 }
@@ -83,6 +87,9 @@ impl std::error::Error for ModelError {}
 
 /// Colour of the default space, and of restored spaces whose colour is invalid.
 pub(crate) const DEFAULT_COLOR: &str = "#7c6cf2";
+
+/// At most this many closed tabs are kept, over all spaces.
+const MAX_CLOSED: usize = 25;
 
 impl Default for State {
     /// One space "Personal" with no tabs.
@@ -115,6 +122,7 @@ impl Default for State {
             onboarding: false,
             developer_mode: false,
             search_engine: SearchEngine::default(),
+            closed: Vec::new(),
         }
     }
 }
@@ -156,14 +164,40 @@ impl State {
                 Ok(Effect::SendState)
             }
             Command::CloseTab { tab_id } => {
-                let si = self.space_of_tab(&tab_id)?;
-                let space = &mut self.spaces[si];
-                let pos = take_tab(space, &tab_id)
-                    .map(|(_, pos)| pos)
-                    .unwrap_or_default();
-                after_removal(space, &tab_id, pos);
-                Ok(Effect::Closed {
-                    tab_ids: vec![tab_id],
+                let closed = self.closed_tab(&tab_id);
+                let effect = self.close_tab(&tab_id)?;
+                self.closed.extend(closed);
+                if self.closed.len() > MAX_CLOSED {
+                    self.closed.remove(0);
+                }
+                Ok(effect)
+            }
+            Command::ReopenTab => {
+                let i = self
+                    .closed
+                    .iter()
+                    .rposition(|c| c.space_id == self.active_space_id)
+                    .ok_or(ModelError::NothingToReopen)?;
+                let closed = self.closed.remove(i);
+                let tab_id = new_id();
+                let space = self.active_space_mut();
+                let list = if closed.pinned {
+                    &mut space.pinned
+                } else {
+                    &mut space.tabs
+                };
+                let tab = Tab {
+                    id: tab_id.clone(),
+                    url: closed.url.clone(),
+                    title: closed.title,
+                    favicon: None,
+                    loading: false,
+                };
+                list.insert(closed.index.min(list.len()), tab);
+                space.active_tab_id = Some(tab_id.clone());
+                Ok(Effect::Load {
+                    tab_id,
+                    url: closed.url,
                 })
             }
             Command::MoveTab {
@@ -250,6 +284,7 @@ impl State {
                     return Err(ModelError::LastSpace);
                 }
                 let space = self.spaces.remove(si);
+                self.closed.retain(|c| c.space_id != space_id);
                 if self.active_space_id == space_id {
                     self.active_space_id = self.spaces[si.min(self.spaces.len() - 1)].id.clone();
                 }
@@ -329,12 +364,23 @@ impl State {
                 self.active_space_mut().history = enabled;
                 Ok(Effect::SendState)
             }
-            Command::ClearHistory { range } => Ok(Effect::ClearHistory {
-                space_id: self.active_space_id.clone(),
-                range,
-            }),
+            Command::ClearHistory { range } => {
+                let space_id = self.active_space_id.clone();
+                // Closed tabs have no time: any range forgets them all.
+                self.closed.retain(|c| c.space_id != space_id);
+                Ok(Effect::ClearHistory { space_id, range })
+            }
             Command::ClearSiteData { space_id } => {
                 let si = self.space_index(&space_id)?;
+                let shared = self.spaces[si].storage.is_none();
+                let spaces = &self.spaces;
+                self.closed.retain(|c| {
+                    c.space_id != space_id
+                        && !(shared
+                            && spaces
+                                .iter()
+                                .any(|s| s.id == c.space_id && s.storage.is_none()))
+                });
                 // A new, empty storage: the app deletes one that no space uses any more.
                 match &mut self.spaces[si].storage {
                     Some(own) => *own = new_id(),
@@ -343,6 +389,7 @@ impl State {
                 Ok(Effect::SendState)
             }
             Command::ClearBrowsingData => {
+                self.closed.clear();
                 for own in self.spaces.iter_mut().filter_map(|s| s.storage.as_mut()) {
                     *own = new_id();
                 }
@@ -406,6 +453,42 @@ impl State {
                 })
             }
         }
+    }
+
+    /// Closes a tab without keeping it for [`Command::ReopenTab`]: for tabs the user did not
+    /// close. A page must not fill that list, and the tab of a download must not come back.
+    pub fn close_tab(&mut self, tab_id: &str) -> Result<Effect, ModelError> {
+        let si = self.space_of_tab(tab_id)?;
+        let space = &mut self.spaces[si];
+        let pos = take_tab(space, tab_id)
+            .map(|(_, pos)| pos)
+            .unwrap_or_default();
+        after_removal(space, tab_id, pos);
+        Ok(Effect::Closed {
+            tab_ids: vec![tab_id.to_owned()],
+        })
+    }
+
+    /// What to keep of an open tab when the user closes it; `None` if it shows no web page.
+    fn closed_tab(&self, tab_id: &str) -> Option<ClosedTab> {
+        let space = self.space_of(tab_id)?;
+        let place = |list: &[Tab]| list.iter().position(|t| t.id == tab_id);
+        let (index, pinned) = match place(&space.pinned) {
+            Some(index) => (index, true),
+            None => (place(&space.tabs)?, false),
+        };
+        let tab = if pinned {
+            &space.pinned[index]
+        } else {
+            &space.tabs[index]
+        };
+        crate::input::is_web_url(&tab.url).then(|| ClosedTab {
+            space_id: space.id.clone(),
+            index,
+            pinned,
+            url: tab.url.clone(),
+            title: tab.title.clone(),
+        })
     }
 
     /// Whether the space has a bookmark for `url`.
