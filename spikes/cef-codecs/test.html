@@ -1,0 +1,26 @@
+<script>
+// build.sh puts `clips` (base64) in front. One line per run: what the browser claims, what it decodes.
+const claims = type => (MediaSource.isTypeSupported(type) ? 'claimed' : 'unclaimed');
+const bytes = name => Uint8Array.from(atob(clips[name]), c => c.charCodeAt(0));
+const audio = name =>
+  new OfflineAudioContext(1, 44100, 44100).decodeAudioData(bytes(name).buffer).then(b => b.length > 0, () => false);
+const video = (name, type) =>
+  new Promise(done => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.onended = () => done(v.webkitDecodedFrameCount > 0);
+    v.onerror = () => done(false);
+    v.src = URL.createObjectURL(new Blob([bytes(name)], { type }));
+    v.play().catch(() => done(false));
+  });
+const say = decoded => (decoded ? 'decoded' : 'failed');
+(async () => {
+  const line = [
+    `h264=${claims('video/mp4; codecs="avc1.640028"')}/${say(await video('h264', 'video/mp4'))}`,
+    `aac=${claims('audio/mp4; codecs="mp4a.40.2"')}/${say(await audio('aac'))}`,
+    `vp9=${claims('video/webm; codecs="vp9"')}/${say(await video('vp9', 'video/webm'))}`,
+    `opus=${claims('audio/webm; codecs="opus"')}/${say(await audio('opus'))}`,
+  ];
+  console.log('CODECS ' + line.join(' '));
+})();
+</script>
