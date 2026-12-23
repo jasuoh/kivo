@@ -3063,13 +3063,13 @@ impl Render for Chrome {
         }
         if self.glass_shown != Some(self.state.glass) {
             self.glass_shown = Some(self.state.glass);
-            // GPUI blurs only on its Wayland backend; on X11, the one we build, the desktop
-            // shows through sharp.
             window.set_background_appearance(if self.state.glass {
                 WindowBackgroundAppearance::Blurred
             } else {
                 WindowBackgroundAppearance::Opaque
             });
+            #[cfg(target_os = "linux")]
+            crate::blur::set(window, self.state.glass);
         }
         let overlay = self.sidebar_overlay(window, cx);
         if let Some(confirm) = &mut self.confirm {

@@ -3251,11 +3251,13 @@ dependencies = [
  "gpui_platform",
  "image",
  "kivo-model",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
  "unicode-segmentation",
  "url",
+ "x11rb",
 ]
 
 [[package]]

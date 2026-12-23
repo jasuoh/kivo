@@ -46,9 +46,9 @@
 the window ground is drawn at `glass_opacity` (0.87), so the desktop shows faintly around the
 card and in the sidebar. In the sidebar `ink_2` and `ink_3` become `glass_ink_2` (`#d2d3d9`) and
 `glass_ink_3` (`#c0c2c9`), and space icons take the lighter focus colour: for the built-in palette
-text keeps 4.5:1 and icons 3:1 even over a white desktop (tested in `theme.rs`). The desktop is not
-blurred: GPUI blurs only on its Wayland backend, and we build the X11 one. Without a compositor
-the ground looks solid. The card, the command bar, dialogs and the compact sidebar overlay stay
+text keeps 4.5:1 and icons 3:1 even over a white desktop (tested in `theme.rs`). KDE Plasma
+blurs the desktop behind the window (`blur.rs` asks for it, also under XWayland); elsewhere it
+shows through sharp, and without a compositor the ground looks solid. The card, the command bar, dialogs and the compact sidebar overlay stay
 opaque: pages never let the desktop through.
 
 Saturated colour covers under 5 % of the chrome's pixels: the ground tint, the space icon and

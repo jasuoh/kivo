@@ -20,6 +20,12 @@ unicode-segmentation = "1.14"
 # Dialog origins (WHATWG parsing, as model and webview do); already in the tree.
 url = "2.5.9"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The blur hint behind the window (`blur.rs`); GPUI's X11 backend does not set it. Both are
+# already in the tree through GPUI.
+raw-window-handle = "0.6.2"
+x11rb = "0.13.2"
+
 [dev-dependencies]
 # Reads GPUI's a11y tree dump in tests; already in the tree (kivo-model).
 serde_json = "1.0.157"
