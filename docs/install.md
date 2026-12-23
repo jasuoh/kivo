@@ -43,9 +43,8 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - No video calls: camera, microphone, location and notifications are refused for every site.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
-- Sites cannot use the camera, microphone, screen, location or notifications: every request is
-  refused. File uploads, sign-in boxes of the server (HTTP authentication) and the context menu
-  (right click) do not work yet either.
+- File uploads, sign-in boxes of the server (HTTP authentication) and the context menu (right
+  click) do not work yet.
 - The interface is in English.
 - Closing a tab cancels the downloads it started.
 - Behind the sidebar the desktop shows through; only KDE Plasma blurs it. "Turn off window
