@@ -45,6 +45,8 @@ struct Page {
 
 /// The page of a closed tab whose download still runs ([`Browser::close_download_tab`]).
 struct DownloadPage {
+    /// The tab whose page opened it.
+    opener: String,
     space_id: String,
     storage: Option<String>,
     /// Dropping it closes the browser, which cancels the download.
@@ -300,13 +302,19 @@ impl Browser {
         if let (Some(page), Some(space)) = (self.pages.get(&tab_id), self.state.space_of(&tab_id)) {
             let view = page.view.clone();
             view.read(cx).page().set_hidden(true);
-            // Its opener can still navigate it: a page never runs without a tab.
+            // Its opener can still navigate or script it: it ends with the first event that shows
+            // it does more, and at the latest with its opener's tab (`sync`).
             let events = cx.subscribe(&view, move |this, _, event: &Event, _| {
                 if ends_download_page(event) {
                     this.download_pages.remove(&download);
                 }
             });
             let page = DownloadPage {
+                opener: self
+                    .opened_by_page
+                    .get(&tab_id)
+                    .cloned()
+                    .unwrap_or_default(),
                 space_id: space.id.clone(),
                 storage: self.state.storage_of_space(space).map(str::to_owned),
                 _view: view,
@@ -687,7 +695,9 @@ impl Browser {
                     Some(new_id) => match popup.adopt() {
                         Some(page) => {
                             if url == "about:blank" {
-                                // Its opener can write it: show the opener's origin (Spoofing).
+                                // Its opener can write it: it shows a page although CEF reports
+                                // no commit, under the opener's origin (Spoofing).
+                                self.committed.insert(new_id.clone(), url.clone());
                                 self.chrome.update(cx, |chrome, cx| {
                                     chrome.set_opener(&new_id, tab_id, opener_url, cx)
                                 });
@@ -866,6 +876,9 @@ impl Browser {
         // A dialog whose tab is gone is cancelled (dropping it answers Cancel / Stay).
         retain_open_tabs(&mut self.dialogs, &self.state);
         retain_open_tabs(&mut self.committed, &self.state);
+        let state = &self.state;
+        self.download_pages
+            .retain(|_, p| state.space_of(&p.opener).is_some());
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
             if let Some(url) = reopen_url(&self.state, &self.committed, &id) {

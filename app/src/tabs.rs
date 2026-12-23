@@ -127,22 +127,20 @@ pub fn page_may_close(
 }
 
 /// Whether a download that starts in `tab_id` leaves it empty: a page opened the tab at the file
-/// (`target="_blank"`) and nothing committed in it. A tab opened at `about:blank` stays: its
-/// opener can have written content into it without a commit.
+/// (`target="_blank"`) and nothing committed in it. A popup opened at `about:blank` counts as
+/// committed from the start (its opener can have written content into it) and stays.
 pub fn opened_only_to_download(
     state: &State,
     committed: &HashMap<String, String>,
     opened_by_page: &HashMap<String, String>,
     tab_id: &str,
 ) -> bool {
-    page_may_close(state, opened_by_page, tab_id)
-        && !committed.contains_key(tab_id)
-        && reopen_url(state, committed, tab_id).is_some_and(|url| url != "about:blank")
+    page_may_close(state, opened_by_page, tab_id) && !committed.contains_key(tab_id)
 }
 
 /// Whether an event of a page kept without a tab for its download ends that page: it does more
-/// than download (its opener navigated or wrote it, or it opens something), and no page may run
-/// where the user cannot see it. Its own navigation still ends: that became the download.
+/// than download (its opener navigated it, or it opens something), which belongs in a tab. Its
+/// first navigation still stops loading: that became the download.
 pub fn ends_download_page(event: &Event) -> bool {
     !matches!(
         event,
@@ -462,7 +460,7 @@ mod tests {
             (file.clone(), ids[0].clone()),
             (blank.clone(), ids[0].clone()),
         ]);
-        let mut committed = HashMap::new();
+        let mut committed = HashMap::from([(blank.clone(), "about:blank".to_owned())]);
         let closes =
             |committed: &_, id: &str| opened_only_to_download(&state, committed, &by_page, id);
         assert!(closes(&committed, &file));
