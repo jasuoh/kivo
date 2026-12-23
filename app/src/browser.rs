@@ -845,7 +845,11 @@ impl Browser {
     /// Opens the system's file dialog for a file field of the tab's page. Nothing is chosen
     /// (dropping `chooser`) if the tab is not on screen or a file dialog is open already.
     fn choose_files(&mut self, tab_id: &str, chooser: &FileChooser, cx: &mut Context<Self>) {
-        if self.choosing.is_some() || !visible_tabs(&self.state).iter().any(|id| id == tab_id) {
+        if !visible_tabs(&self.state).iter().any(|id| id == tab_id) {
+            return;
+        }
+        if self.choosing.is_some() {
+            self.notify_user("Close the open file dialog first.", cx);
             return;
         }
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -860,7 +864,13 @@ impl Browser {
             this.update(cx, |this, cx| {
                 let chooser = this.choosing.take().and_then(|(_, chooser)| chooser);
                 match (picked, chooser) {
-                    (Ok(Ok(Some(paths))), Some(chooser)) => chooser.choose(&paths),
+                    (Ok(Ok(Some(paths))), Some(chooser)) => {
+                        if !chooser.choose(&paths) {
+                            let notice = "Files whose names are not valid UTF-8 cannot be \
+                                          uploaded. Nothing was chosen.";
+                            this.notify_user(notice, cx);
+                        }
+                    }
                     (Ok(Err(error)), _) => {
                         eprintln!("app: no file dialog: {error}");
                         let notice = "The file dialog could not be opened. \

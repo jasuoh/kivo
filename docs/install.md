@@ -48,7 +48,8 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - No extensions, no sync, no import from other browsers.
 - Sign-in boxes of the server (HTTP authentication), the context menu (right click), uploading a
   whole folder and dropping files into a page do not work yet.
-- The file dialog for uploads shows all files, also when a site takes only some types.
+- The file dialog for uploads shows all files, also when a site takes only some types. Files
+  whose names are not valid UTF-8 cannot be uploaded.
 - The interface is in English.
 - Closing a tab cancels the downloads it started.
 - Behind the sidebar the desktop shows through; only KDE Plasma blurs it. "Turn off window

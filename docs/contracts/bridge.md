@@ -133,7 +133,8 @@ the browser.** Therefore:
   - File choosers: only after a user gesture (one chooser or download per gesture, within 5 s),
     from a tab on screen, one at a time. The app opens the system's file dialog
     (xdg-desktop-portal), never CEF's; its button names the main frame's origin from CEF
-    ("Upload to https://…"). The page gets only the files the user chose, never folders, and
+    ("Upload on https://…"; CEF does not say which
+    frame asked, so a frame of another site is not named). The page gets only the files the user chose, never folders, and
     cannot open a save dialog (the File System Access pickers are off, `docs/privacy.md`). If the page goes away first, the choice goes nowhere.
   - Downloads (#100, decision 0007): one download per user gesture (mouse or key press sent to
     the page, or a user navigation), within 5 s; a second download from the same gesture or any

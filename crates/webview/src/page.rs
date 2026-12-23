@@ -1546,6 +1546,8 @@ pub struct FileChooser {
     pub page_url: String,
     pub multiple: bool,
     shared: Arc<Shared>,
+    /// The page load that asked: a later document gets nothing.
+    load: u64,
     reply: Arc<ChooserReply>,
 }
 
@@ -1559,18 +1561,27 @@ impl std::fmt::Debug for FileChooser {
 }
 
 impl FileChooser {
-    /// Hands the files the user chose to the page. CEF takes text only: a path that is not UTF-8
-    /// is left out.
-    pub fn choose(&self, paths: &[std::path::PathBuf]) {
-        let mut files = CefStringList::new();
-        for path in paths.iter().filter_map(|p| p.to_str()) {
-            files.append(path);
+    /// Hands the files the user chose to the page that asked, or cancels if it is gone. CEF takes
+    /// text only: if a path is not UTF-8 the page gets nothing and this returns `false`.
+    pub fn choose(&self, paths: &[std::path::PathBuf]) -> bool {
+        let texts: Option<Vec<&str>> = paths.iter().map(|p| p.to_str()).collect();
+        let Some(callback) = lock(&self.reply.0).take() else {
+            return true;
+        };
+        let same_page = self.shared.load.load(Ordering::SeqCst) == self.load;
+        match &texts {
+            Some(texts) if same_page && !texts.is_empty() => {
+                let mut files = CefStringList::new();
+                for path in texts {
+                    files.append(path);
+                }
+                // Like typed text: a discard would lose the choice.
+                self.shared.typed.store(true, Ordering::SeqCst);
+                callback.cont(Some(&mut files));
+            }
+            _ => callback.cancel(),
         }
-        if let Some(callback) = lock(&self.reply.0).take() {
-            // Like typed text: a discard would lose the choice.
-            self.shared.typed.store(true, Ordering::SeqCst);
-            callback.cont(Some(&mut files));
-        }
+        texts.is_some()
     }
 }
 
@@ -1593,9 +1604,7 @@ wrap_dialog_handler! {
         ) -> i32 {
             // Always answered here, never with CEF's native dialog.
             let Some(callback) = callback else { return 1 };
-            // Trust: files only; no folders and no writing to a file the page asks for.
-            let files = mode == FileDialogMode::OPEN || mode == FileDialogMode::OPEN_MULTIPLE;
-            if !files || !lock(&self.shared.gesture).allow(std::time::Instant::now()) {
+            if !policy::file_dialog_allowed(mode) || !lock(&self.shared.gesture).allow(std::time::Instant::now()) {
                 eprintln!("webview: file dialog refused ({mode:?})");
                 callback.cancel();
                 return 1;
@@ -1604,6 +1613,7 @@ wrap_dialog_handler! {
                 page_url: main_frame_url(browser),
                 multiple: mode == FileDialogMode::OPEN_MULTIPLE,
                 shared: self.shared.clone(),
+                load: self.shared.load.load(Ordering::SeqCst),
                 reply: Arc::new(ChooserReply(Mutex::new(Some(callback.clone())))),
             }));
             1
