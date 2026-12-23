@@ -1102,7 +1102,11 @@ impl Browser {
         // Nor does the find bar of a hidden tab.
         let find_focused = self.chrome.read(cx).find_focused(window, cx);
         let find_hidden = find_focused.is_some_and(|id| !visible.iter().any(|v| v == id));
-        if hidden_focused || find_hidden {
+        // Nor does the help of Vim mode over another tab.
+        let help_closed = self.chrome.update(cx, |chrome, cx| {
+            chrome.close_stale_vim_help(&self.state, cx)
+        });
+        if hidden_focused || find_hidden || help_closed {
             match visible.iter().find(|id| self.state_active(id)) {
                 Some(id) => self.focus_tab(&id.clone(), window, cx),
                 None => window.focus(&self.chrome.focus_handle(cx), cx),

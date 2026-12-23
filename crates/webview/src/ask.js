@@ -48,9 +48,10 @@
 
   const PLAIN =
     "a[href], button, summary, input:is([type=button i], [type=checkbox i], [type=radio i]," +
-    " [type=submit i], [type=reset i], [type=image i], [type=file i], [type=color i], [type=range i])";
+    " [type=submit i], [type=reset i], [type=image i], [type=file i], [type=color i])";
 
   // Lists what is not a text field; an unknown element may hide one in a closed shadow root.
+  // A slider counts as one: it uses the keys itself, Home and End too.
   const editing = (doc) => {
     if (designMode(doc) === "on") return true;
     const el = focused(doc);
@@ -58,7 +59,7 @@
     if (editable(el)) return true;
     const frame = inside(el);
     if (frame !== undefined) return frame === null || editing(frame);
-    if (nameOf(el) === "body" || nameOf(el) === "html") return matches(el, ":focus-within");
+    if (["body", "html", "frameset"].includes(nameOf(el))) return matches(el, ":focus-within");
     return !matches(el, PLAIN);
   };
 

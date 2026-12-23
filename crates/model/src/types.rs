@@ -246,14 +246,15 @@ pub enum Command {
     SetSearchEngine {
         engine: SearchEngine,
     },
+    /// Turns Vim mode on or off; takes effect at once.
+    SetVimMode {
+        enabled: bool,
+    },
     /// The user is done with the first-run screen.
     FinishOnboarding,
     /// Show the settings page. The chrome opens it itself; the app never gets this command.
     OpenSettings,
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
-    SetVimMode {
-        enabled: bool,
-    },
     SetProtectedContent {
         enabled: bool,
     },

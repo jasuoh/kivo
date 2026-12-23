@@ -227,7 +227,7 @@ pub(crate) struct Shared {
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
     pub(crate) scroll_to_match: AtomicBool,
-    /// The match the last search ended on is still selected.
+    /// The current match of the last search is selected, as far as we know.
     pub(crate) on_match: AtomicBool,
     /// Text and direction of a step that waits until the ended search is back on that match.
     pub(crate) step_after: Mutex<Option<(String, bool)>>,
@@ -1050,7 +1050,7 @@ wrap_life_span_handler! {
                 crate::download::browser_closed(id);
             }
             *lock(&self.shared.browser) = None;
-            lock(&self.shared.asking).stop();
+            Page(self.shared.clone()).stop_asking();
             self.shared.send(Event::Closed);
         }
     }

@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use gpui::Keystroke;
+use gpui::{Keystroke, Modifiers};
 
 /// How long no key must have come before a new document ends Insert.
 const QUIET: Duration = Duration::from_secs(1);
@@ -76,6 +76,11 @@ pub(crate) enum Step {
     Do(VimAction),
     /// The mode changed.
     Mode(VimMode),
+}
+
+/// Whether the key press types its character, instead of being a shortcut.
+pub(crate) fn types_text(key: &Keystroke) -> bool {
+    key.key_char.is_some() && key.modifiers.is_subset_of(&Modifiers::shift())
 }
 
 /// What one key means in normal mode; `None` from [`meaning`] sends it to the page.
@@ -196,7 +201,7 @@ impl Vim {
             return Vec::new();
         }
         self.asked = None;
-        self.queue.drain(..).map(Step::ToPage).collect()
+        self.flush()
     }
 
     /// The user clicked in the page.
@@ -238,11 +243,23 @@ impl Vim {
         if self.asked.take().is_none() {
             self.queue.clear();
         }
+        // Typed for the old one, perhaps into a field.
+        self.flush()
+    }
+
+    /// Text of an input method reached the page, which reports no keys for it.
+    pub(crate) fn text(&mut self, now: Instant) -> Vec<Step> {
+        self.last_key = Some(now);
         if self.queue.is_empty() {
-            Vec::new()
-        } else {
-            vec![self.ask()]
+            return Vec::new();
         }
+        self.asked = None;
+        self.flush()
+    }
+
+    /// The waiting keys go to the page.
+    fn flush(&mut self) -> Vec<Step> {
+        self.queue.drain(..).map(Step::ToPage).collect()
     }
 
     /// Time passed since [`Vim::new_document`] (the webview calls this after [`QUIET`]).
@@ -287,6 +304,8 @@ impl Vim {
 
     fn take(&mut self, key: Keystroke, steps: &mut Vec<Step>) {
         let meaning = meaning(&key);
+        // A letter without a command may be the first one of a text: a script can focus a field.
+        let ask = meaning.is_some() || types_text(&key);
         if self.insert {
             if matches!(meaning, Some(Meaning::Escape)) {
                 steps.extend([Step::LeaveField, self.end_insert()]);
@@ -299,39 +318,46 @@ impl Vim {
         if self.asked.is_some() {
             return;
         }
-        if meaning.is_some() {
+        if ask {
             steps.push(self.ask());
         } else {
-            steps.extend(self.queue.drain(..).map(Step::ToPage));
+            steps.extend(self.flush());
         }
     }
 
     /// No field has the focus: runs the queue until a key ends it or starts Insert.
     fn run(&mut self, steps: &mut Vec<Step>) {
         while let Some(key) = self.queue.pop_front() {
+            let mut to_page = vec![key.clone()];
             let action = match meaning(&key) {
                 Some(Meaning::Insert) => {
                     steps.push(self.start_insert(true));
                     return;
                 }
-                Some(Meaning::Action(action)) => action,
+                Some(Meaning::Action(action)) => Some(action),
                 Some(Meaning::Twice(action)) => match self.queue.pop_front() {
                     None => {
                         self.queue.push_front(key);
                         return;
                     }
                     Some(second) if second.key == key.key && second.modifiers == key.modifiers => {
-                        action
+                        Some(action)
                     }
                     Some(second) => {
-                        steps.extend([Step::ToPage(key), Step::ToPage(second)]);
-                        continue;
+                        to_page.push(second);
+                        None
                     }
                 },
-                Some(Meaning::Escape) | None => {
-                    steps.push(Step::ToPage(key));
-                    continue;
+                Some(Meaning::Escape) | None => None,
+            };
+            let Some(action) = action else {
+                steps.extend(to_page.into_iter().map(Step::ToPage));
+                // The page may have moved the focus on this key: the answer is used up.
+                if !self.queue.is_empty() {
+                    steps.push(self.ask());
+                    return;
                 }
+                continue;
             };
             steps.push(Step::Do(action));
             if !action.stays() {
@@ -360,6 +386,13 @@ mod tests {
 
     fn esc() -> Keystroke {
         Keystroke::parse("escape").unwrap()
+    }
+
+    fn named(name: &str) -> Keystroke {
+        Keystroke {
+            key: name.into(),
+            ..Default::default()
+        }
     }
 
     fn to_page(text: &str) -> Vec<Step> {
@@ -486,7 +519,10 @@ mod tests {
         assert_eq!(d.command("gg"), [Do(A::Top)], "nothing is left over");
         // A key outside the table ends it too, without a question.
         assert_eq!(d.command("g"), []);
-        assert_eq!(d.type_text("e"), to_page("ge"));
+        assert_eq!(
+            d.press(named("down")),
+            [ToPage(typed('g')), ToPage(named("down"))]
+        );
         // The field got the focus between the two keys.
         assert_eq!(d.command("y"), []);
         let id = asked(&d.type_text("y"));
@@ -498,17 +534,56 @@ mod tests {
     #[test]
     fn other_keys_go_to_the_page_at_once() {
         let mut d = Driver::new();
-        assert_eq!(d.type_text("e5"), to_page("e5"));
         for name in ["ctrl-j", "alt-x", "cmd-r", "tab", "enter", "down", "f5"] {
             let key = Keystroke::parse(name).unwrap();
             assert_eq!(d.press(key.clone()), [ToPage(key)], "{name}");
         }
         // Behind the queue while keys wait.
         let id = asked(&d.type_text("j"));
-        assert_eq!(d.type_text("e"), []);
-        let mut done = vec![Do(A::Scroll { x: 0, y: 1 })];
-        done.extend(to_page("e"));
+        assert_eq!(d.press(named("tab")), []);
+        let done = [Do(A::Scroll { x: 0, y: 1 }), ToPage(named("tab"))];
         assert_eq!(d.vim.answer(id, false), done);
+    }
+
+    #[test]
+    fn a_letter_without_a_command_starts_insert_in_a_field() {
+        // A script focused the field; nothing told us so far.
+        let mut d = Driver::new();
+        assert_eq!(d.command("e5"), to_page("e5"), "no field: no change");
+        let id = asked(&d.type_text("b"));
+        let steps = [Mode(VimMode::Insert), ToPage(typed('b'))];
+        assert_eq!(d.vim.answer(id, true), steps);
+        assert_eq!(d.type_text("ox"), to_page("ox"));
+    }
+
+    #[test]
+    fn after_a_key_for_the_page_the_focus_is_asked_again() {
+        // The page may focus its search field on `s`, and Tab may reach one.
+        for key in [typed('s'), named("tab")] {
+            let mut d = Driver::new();
+            let id = asked(&d.type_text("j"));
+            assert_eq!(d.press(key.clone()), []);
+            assert_eq!(d.type_text("xj"), []);
+            let steps = d.vim.answer(id, false);
+            let again = asked(&steps);
+            let scroll = Do(A::Scroll { x: 0, y: 1 });
+            assert_eq!(steps, [scroll, ToPage(key), Ask(again)]);
+            let mut typed_there = vec![Mode(VimMode::Insert)];
+            typed_there.extend(to_page("xj"));
+            assert_eq!(d.vim.answer(again, true), typed_there);
+        }
+    }
+
+    #[test]
+    fn text_of_an_input_method_keeps_its_place_and_counts_as_typing() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("x"));
+        assert_eq!(d.vim.text(d.now), to_page("x"));
+        assert_eq!(d.vim.answer(id, false), []);
+        let mut d = Driver::in_field();
+        d.wait(5000);
+        assert_eq!(d.vim.text(d.now), []);
+        assert_eq!(d.vim.new_document(d.now), [], "still typing");
     }
 
     #[test]
@@ -522,10 +597,9 @@ mod tests {
     #[test]
     fn a_queued_escape_leaves_the_field() {
         let mut d = Driver::new();
-        let id = asked(&d.type_text("a x"));
+        let id = asked(&d.type_text("x"));
         assert_eq!(d.press(esc()), []);
         assert_eq!(d.type_text("x"), []);
-        // `a` and the space are no commands and nothing waited for them.
         let steps = d.vim.answer(id, true);
         let again = asked(&steps);
         assert_eq!(
@@ -688,11 +762,9 @@ mod tests {
     fn an_answer_for_the_previous_page_is_ignored() {
         let mut d = Driver::new();
         let old = asked(&d.type_text("x"));
-        let new = asked(&d.vim.new_document(d.now));
+        // Typed for the old page, perhaps into a field: never a command in the new one.
+        assert_eq!(d.vim.new_document(d.now), to_page("x"));
         assert_eq!(d.vim.answer(old, false), []);
-        let mut steps = vec![Mode(VimMode::Insert)];
-        steps.extend(to_page("x"));
-        assert_eq!(d.vim.answer(new, true), steps);
         // Without a waiting key nothing is asked until loading ended.
         let mut d = Driver::new();
         let old = asked(&d.vim.loaded());

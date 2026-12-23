@@ -2048,3 +2048,21 @@ async fn the_vim_help_closes_and_gives_the_focus_back(cx: &mut TestAppContext) {
     assert!(!shown(&mut h, "vim-help"));
     assert_eq!(h.user_commands(), []);
 }
+
+#[gpui::test]
+async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
+    let (mut h, ids) = open_with_vim(&["a.example", "b.example"], cx).await;
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.show_vim_help(window, cx));
+    let mut state = h.state.borrow().clone();
+    let stale = |h: &mut Harness<'_>, state: &State| {
+        h.chrome
+            .update(h.cx, |c, cx| c.close_stale_vim_help(state, cx))
+    };
+    assert!(!stale(&mut h, &state));
+    assert!(shown(&mut h, "vim-help"));
+    state.spaces[0].active_tab_id = Some(ids[0].clone());
+    assert!(stale(&mut h, &state));
+    assert!(!shown(&mut h, "vim-help"));
+    assert!(!stale(&mut h, &state));
+}

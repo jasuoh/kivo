@@ -18,11 +18,14 @@ impl Page {
             return;
         }
         let Some(host) = self.host() else { return };
-        self.0.finding.store(true, Ordering::SeqCst);
+        let ended = !self.0.finding.swap(true, Ordering::SeqCst);
         self.0.scroll_to_match.store(true, Ordering::SeqCst);
         // Chromium starts at the selection, so the first search finds the old match again.
-        let on_match = self.0.on_match.swap(false, Ordering::SeqCst);
-        *lock(&self.0.step_after) = (step && on_match).then(|| (text.to_owned(), forward));
+        if !step {
+            lock(&self.0.step_after).take();
+        } else if ended && self.0.on_match.load(Ordering::SeqCst) {
+            *lock(&self.0.step_after) = Some((text.to_owned(), forward));
+        }
         // `find_next` is always 1. CEF 158 hands it to Chromium as "go to a match" (0 would only
         // highlight them); whether the search is new Chromium sees from the text.
         host.find(Some(&CefString::from(text)), forward.into(), 0, 1);
@@ -35,7 +38,6 @@ impl Page {
             && let Some(host) = self.host()
         {
             lock(&self.0.step_after).take();
-            self.0.on_match.store(true, Ordering::SeqCst);
             host.stop_finding(0);
         }
     }
@@ -88,9 +90,10 @@ wrap_find_handler! {
             if final_update != 1 || !self.shared.finding.load(Ordering::SeqCst) {
                 return;
             }
-            if active_match_ordinal > 0
-                && let Some((text, forward)) = lock(&self.shared.step_after).take()
-            {
+            let found = active_match_ordinal > 0;
+            self.shared.on_match.store(found, Ordering::SeqCst);
+            let step = lock(&self.shared.step_after).take();
+            if found && let Some((text, forward)) = step {
                 if let Some(host) = browser.and_then(|b| b.host()) {
                     host.find(Some(&CefString::from(text.as_str())), forward.into(), 0, 1);
                 }
@@ -104,7 +107,7 @@ wrap_find_handler! {
             let view = self.shared.view_size();
             // Only once per search: Chromium reports again, with the old rectangle, whenever a
             // frame comes or goes.
-            if active_match_ordinal > 0
+            if found
                 && self.shared.scroll_to_match.swap(false, Ordering::SeqCst)
                 && let Some((dx, dy)) = selection_rect.and_then(|r| wheel_to(r, view))
                 && let Some(host) = browser.and_then(|b| b.host())

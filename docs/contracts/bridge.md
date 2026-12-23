@@ -36,7 +36,8 @@ the browser.** Therefore:
   read from it, answers over 256 KiB are dropped, and a late one is ignored. A page that lies or does
   not answer within 150 ms can only cause one thing: the key counts as typed, or as the command the
   user pressed. Commands come from the user's keys alone, and only from the page with the keyboard
-  focus. While the user types, nothing a page does ends insert mode.
+  focus. While the user types, nothing a page does ends insert mode. No DevTools
+  domain is enabled, and the observer that receives the answers is removed after the last one.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
   come only from CEF handler callbacks. The chrome shows them as plain text (never parsed as
   markup or commands), caps title length, and decodes favicons with a size limit: only PNG

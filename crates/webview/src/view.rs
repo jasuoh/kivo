@@ -25,7 +25,7 @@ use gpui::{
 use crate::ask::{Answer, Question};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
-use crate::vim::{Step, Vim, VimAction, VimMode};
+use crate::vim::{Step, Vim, VimAction, VimMode, types_text};
 
 /// Pixels per wheel "line" (GTK's tick size in cefclient).
 const PIXELS_PER_LINE: f32 = 40.0;
@@ -143,10 +143,13 @@ impl WebView {
                 }
             }
             Msg::NewDocument => self.vim(cx, |vim| vim.new_document(Instant::now())),
-            Msg::Answer { id, answer } => match answer {
-                Answer::Focus { editing } => self.vim(cx, |vim| vim.answer(id, editing)),
-                Answer::Left => {}
-            },
+            Msg::Answer { id, answer } => {
+                self.page.answered();
+                match answer {
+                    Answer::Focus { editing } => self.vim(cx, |vim| vim.answer(id, editing)),
+                    Answer::Left => {}
+                }
+            }
         }
     }
 
@@ -156,6 +159,10 @@ impl WebView {
             return;
         }
         self.vim = on.then(Vim::default);
+        self.vim_keys.clear();
+        if !on {
+            self.page.stop_asking();
+        }
         cx.emit(Event::VimMode(VimMode::Normal));
         self.vim(cx, Vim::loaded);
     }
@@ -184,6 +191,7 @@ impl WebView {
                     // `n` searches without the find bar: Escape removes the highlights.
                     if key.key == "escape" {
                         self.page.stop_finding();
+                        cx.emit(Event::FindReset);
                     }
                     self.press(&key)
                 }
@@ -325,11 +333,6 @@ impl WebView {
     }
 }
 
-/// Whether the key press types its character, instead of being a shortcut.
-fn types_text(key: &Keystroke) -> bool {
-    key.key_char.is_some() && key.modifiers.is_subset_of(&Modifiers::shift())
-}
-
 /// A key without modifiers or text.
 fn named(key: &str) -> Keystroke {
     Keystroke {
@@ -403,8 +406,9 @@ impl EntityInputHandler for WebView {
         _range: Option<Range<usize>>,
         text: &str,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        self.vim(cx, |vim| vim.text(Instant::now()));
         if self.composing.take().is_some() {
             self.page.ime_commit(text);
             return;
@@ -418,8 +422,9 @@ impl EntityInputHandler for WebView {
         text: &str,
         selected: Option<Range<usize>>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        self.vim(cx, |vim| vim.text(Instant::now()));
         let len = text.encode_utf16().count();
         if len == 0 {
             if self.composing.take().is_some() {

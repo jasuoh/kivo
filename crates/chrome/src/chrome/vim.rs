@@ -34,6 +34,8 @@ pub enum VimLabel {
 
 /// The open list of keys.
 pub(super) struct VimHelp {
+    /// The tab it was opened over.
+    tab_id: Option<String>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
 }
@@ -94,12 +96,25 @@ impl Chrome {
             return;
         }
         let help = VimHelp {
+            tab_id: active_tab(&self.state).map(|t| t.id.clone()),
             focus: cx.focus_handle(),
             return_focus: window.focused(cx),
         };
         window.focus(&help.focus, cx);
         self.vim_help = Some(help);
         cx.notify();
+    }
+
+    /// Closes the help if `state` shows another tab than the one it was opened over. Returns
+    /// whether it did: the app then gives the keyboard focus to the tab on screen.
+    pub fn close_stale_vim_help(&mut self, state: &State, cx: &mut Context<Self>) -> bool {
+        let tab_id = active_tab(state).map(|t| &t.id);
+        let stale = |help: &mut VimHelp| help.tab_id.as_ref() != tab_id;
+        let closed = self.vim_help.take_if(stale).is_some();
+        if closed {
+            cx.notify();
+        }
+        closed
     }
 
     fn close_vim_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {

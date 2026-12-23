@@ -55,7 +55,7 @@ pub(crate) struct Asking {
     /// By the id of the DevTools call that is under way.
     open: BTreeMap<i32, Open>,
     last_call: i32,
-    /// Keeps the observer registered; set with the first question.
+    /// Keeps the observer registered while a question is open.
     observer: Option<Registration>,
 }
 
@@ -78,14 +78,25 @@ impl Page {
         drop(asking);
         host.send_dev_tools_message(Some(&message));
     }
+
+    /// An answer arrived: removes the observer if it was the last one. Not done in the observer's
+    /// own callback.
+    pub(crate) fn answered(&self) {
+        let mut asking = lock(&self.0.asking);
+        let last = asking.open.is_empty();
+        let old = asking.observer.take_if(|_| last);
+        drop(asking);
+        drop(old);
+    }
+
+    /// Vim mode is off, or the browser is gone: forgets the questions and removes the observer.
+    pub(crate) fn stop_asking(&self) {
+        // Dropped after the lock.
+        let _old = std::mem::take(&mut *lock(&self.0.asking));
+    }
 }
 
 impl Asking {
-    /// The browser is gone.
-    pub(crate) fn stop(&mut self) {
-        *self = Self::default();
-    }
-
     /// Remembers `open` under a new call id and returns the message to send.
     fn call(&mut self, open: Open, method: &str, params: Value) -> Vec<u8> {
         self.last_call = self.last_call.wrapping_add(1).max(1);
