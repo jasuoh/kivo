@@ -108,14 +108,16 @@ The plan for the beta and what follows is in [#120](https://github.com/jasuoh/br
 
 ## Light by design
 
-| | Measured (18 December 2026) | Budget |
+| | Measured (23 December 2026) | Budget |
 |---|---|---|
 | Package, `tar.xz` | 113 MB | 120 MB |
-| Memory, 20 tabs idle | 874–884 MB | 900 MB |
-| First painted page, warm start | 0.40–0.47 s | 1 s |
+| Memory, 20 tabs idle | 889–900 MB | 900 MB |
+| First painted page | 0.65–0.88 s | 1 s |
+| First painted page, very first start of a profile | 0.84–1.21 s | 1 s |
 
+The very first start compiles the filter lists and can miss its budget.
 Tabs hidden for 10 minutes are discarded and reload when you return; with 20 tabs that saved
-about 30 % memory in a run without filter lists.
+about 30 % memory in a run without filter lists on 18 December.
 Numbers and method: [`docs/size.md`](docs/size.md).
 
 ## Build from source

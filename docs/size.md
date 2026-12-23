@@ -8,24 +8,28 @@ numbers they come from.
 All numbers are for the package as shipped, with the five filter lists of `data/README.md`
 (decision [0003](decisions/0003-ship-filter-lists.md)).
 
-| What | Budget | Measured (2026-12-18, with lists) | Checked by |
+| What | Budget | Measured (2026-12-23, c000000, with lists) | Checked by |
 |---|---|---|---|
-| Package, unpacked | 360 MB | 349 MB | CI job `package` (`scripts/package.sh`), with the sample list |
+| Package, unpacked | 360 MB | 352 MB | CI job `package` (`scripts/package.sh`), with the sample list |
 | Package, compressed (`tar.xz`) | 120 MB | 113 MB | CI job `package`, with the sample list |
-| Memory, 1 tab, idle (PSS sum) | 500 MB | 470–480 MB | `scripts/measure.py`, by hand |
-| Memory, 20 tabs, idle (PSS sum) | 900 MB | 874–884 MB | `scripts/measure.py`, by hand |
-| Start to first painted page, warm (`shield.dat` cached) | 1 s | 0.40–0.47 s | `scripts/measure.py`, by hand |
-| Start to first painted page, cold (fresh profile, lists compiled) | 1 s | 0.48–0.58 s, outliers 1.12–1.25 s | `scripts/measure.py`, by hand |
+| Memory, 1 tab, idle (PSS sum) | 500 MB | 484–496 MB | `scripts/measure.py`, by hand |
+| Memory, 20 tabs, idle (PSS sum) | 900 MB | 889–900 MB | `scripts/measure.py`, by hand |
+| Start to first painted page, warm (`shield.dat` cached) | 1 s | 0.65–0.88 s | `scripts/measure.py`, by hand |
+| Start to first painted page, cold (fresh profile, lists compiled) | 1 s | 0.84–1.21 s | `scripts/measure.py`, by hand |
 
-The cold start is the very first start of a profile only; every later start is warm. Its
-outliers (2 of 8 cold starts over the 1 s budget, each the first start after a pause) are
-reported, the budget is not raised. The same package without lists, measured the same day:
-454–455 MB (1 tab) and 851–856 MB (20 tabs) idle, so the compiled lists cost about 15–30 MB PSS;
-without lists the package is 342 MB / 111 MB.
+The cold start is the very first start of a profile only; every later start is warm. It
+often misses the 1 s budget; the budget is not raised. The start rows are for 1 tab; with 20 tabs a
+warm start took 0.66–0.96 s and a cold one 0.99–1.11 s. Memory with 20 tabs reaches its budget, so
+there is no room left.
 
-Memory and startup run under Xvfb with local pages only and are not checked in CI yet. The memory
-budgets hold today's numbers. Tabs hidden for longer than `KIVO_DISCARD_AFTER_SECS` (default
-600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
+On 2026-12-18, on another machine (Xeon 2.1 GHz), an earlier build gave 470–480 MB (1 tab) and
+874–884 MB (20 tabs), 0.40–0.47 s warm and 0.48–0.58 s cold with outliers of 1.12–1.25 s. No build
+was measured on both machines, so the difference in start times has no known cause. The package
+of that day without lists: 454–455 MB (1 tab) and 851–856 MB (20 tabs) idle, so the compiled lists
+cost about 15–30 MB PSS; without lists it was 342 MB / 111 MB.
+
+Memory and startup run under Xvfb with local pages only and are not checked in CI yet. Tabs hidden
+for longer than `KIVO_DISCARD_AFTER_SECS` (default 600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
 "Discarded tabs" below).
 
 ## The package
@@ -78,11 +82,12 @@ the package; the only way to go much smaller is a smaller engine build.
 ## Memory and startup
 
 ```bash
-xvfb-run -a -s "-screen 0 1280x800x24" \
+xvfb-run -a -s "-screen 0 1280x800x24 -noreset" \
   python3 scripts/measure.py target/package/kivo/kivo -- --no-sandbox
 ```
 
-(`--no-sandbox` only when running as root in a container.) The script drops `DATA_DIR`, so the
+(`--no-sandbox` only when running as root in a container. Without `-noreset` Xvfb resets when the
+last window closes, and the next start can fail with "Missing X server or $DISPLAY".) The script drops `DATA_DIR`, so the
 browser uses only the lists next to the binary, and its table says whether lists were loaded
 ("none (blocks nothing)" means the numbers are not for the shipped browser). For 1 and 20 tabs
 it starts the browser twice: cold, with a fresh profile that first compiles the lists into
@@ -97,7 +102,7 @@ until the page's colour shows on the X screen. Needs Pillow >= 12.1 and `xdotool
 
 `--discard-after N` adds a third, warm start per tab count with the discard threshold at N
 seconds and reads the memory once every hidden tab is discarded. Run on 2026-12-18 before the
-lists shipped (#87): release build, no filter lists, the same kind of machine as below, three
+lists shipped (#87): release build, no filter lists, a Xeon 2.1 GHz with 4 cores, three
 runs; "loaded" and "discarded" come from the same runs:
 
 | Tabs | Hidden tabs | Processes | PSS sum |
@@ -109,8 +114,8 @@ runs; "loaded" and "discarded" come from the same runs:
 
 With 20 tabs, discarding the 19 hidden ones ends their renderer processes and saves about
 260 MB PSS (30 %); what is left is the browser, GPU and utility processes and the one visible
-tab. These runs were on a busier machine than the budget rows (first paint 0.45–1.23 s).
+tab. These runs were on a busier machine than the budget rows of that day (first paint 0.45–1.23 s).
 
-Numbers above: Linux x86_64, 4 cores (Xeon 2.1 GHz), 16 GB, Xvfb (software rendering), warm
-disk cache, three runs (1 tab cold and warm: five). With 20 tabs there are 28 processes: one renderer per site plus browser,
+The budget table: Linux x86_64, 4 cores (Xeon 2.8 GHz), 16 GB, Xvfb (software rendering), three
+runs. With 20 tabs there are 27 processes: one renderer per site plus browser,
 GPU, zygotes and utilities.
