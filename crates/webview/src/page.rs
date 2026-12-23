@@ -13,6 +13,7 @@ use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::CursorStyle;
 
+use crate::ask::{Answer, Asking};
 use crate::download::PageDownloads;
 use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
@@ -21,6 +22,7 @@ use crate::log::address;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
+use crate::vim::{VimAction, VimMode};
 use kivo_model::downloads::GestureGate;
 use kivo_shield::Decision;
 
@@ -83,6 +85,10 @@ pub enum Event {
     FindReset,
     /// The user pressed Ctrl+F and the page did not use it.
     FindRequested,
+    /// The user pressed a key of Vim mode that the browser has to carry out.
+    Vim(VimAction),
+    /// The page's Vim mode changed; it starts as [`VimMode::Normal`].
+    VimMode(VimMode),
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
@@ -104,6 +110,15 @@ pub(crate) enum Msg {
     Frame,
     Cursor(CursorStyle),
     Event(Event),
+    /// The main frame has a new document.
+    NewDocument,
+    /// A question ended without an answer; its time limit runs on.
+    NoAnswer,
+    /// The page's answer to [`Page::ask`].
+    Answer {
+        id: u64,
+        answer: Answer,
+    },
 }
 
 /// The latest composed frame in BGRA, device pixels.
@@ -220,6 +235,12 @@ pub(crate) struct Shared {
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
     pub(crate) scroll_to_match: AtomicBool,
+    /// The current match of the last search is selected, as far as we know.
+    pub(crate) on_match: AtomicBool,
+    /// Text and direction of a step that waits until the ended search is back on that match.
+    pub(crate) step_after: Mutex<Option<(String, bool)>>,
+    /// What Vim mode asked the page.
+    pub(crate) asking: Mutex<Asking>,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
@@ -238,7 +259,7 @@ pub(crate) struct Shared {
     gesture: Arc<Mutex<GestureGate>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -276,6 +297,9 @@ impl Page {
             typed: AtomicBool::new(false),
             finding: AtomicBool::new(false),
             scroll_to_match: AtomicBool::new(false),
+            on_match: AtomicBool::new(false),
+            step_after: Mutex::default(),
+            asking: Mutex::default(),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -505,6 +529,8 @@ impl Page {
     ) {
         if !up {
             self.note_gesture();
+            // The click moves the selection.
+            self.0.on_match.store(false, Ordering::SeqCst);
         }
         if let Some(host) = self.host() {
             host.send_mouse_click_event(
@@ -514,6 +540,11 @@ impl Page {
                 clicks,
             );
         }
+    }
+
+    /// The view's size in logical pixels.
+    pub(crate) fn view_size(&self) -> (i32, i32) {
+        self.0.view_size()
     }
 
     pub(crate) fn wheel(&self, x: i32, y: i32, dx: i32, dy: i32, modifiers: u32) {
@@ -653,7 +684,11 @@ fn browser_settings() -> BrowserSettings {
 
 impl Shared {
     pub(crate) fn send(&self, event: Event) {
-        let _ = self.tx.unbounded_send(Msg::Event(event));
+        self.send_msg(Msg::Event(event));
+    }
+
+    pub(crate) fn send_msg(&self, msg: Msg) {
+        let _ = self.tx.unbounded_send(msg);
     }
 
     /// The view's size in logical pixels.
@@ -1029,6 +1064,7 @@ wrap_life_span_handler! {
                 crate::download::browser_closed(id);
             }
             *lock(&self.shared.browser) = None;
+            Page(self.shared.clone()).stop_asking();
             self.shared.send(Event::Closed);
         }
     }
@@ -1172,11 +1208,14 @@ wrap_load_handler! {
             if frame.is_main() == 1 {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
+                self.shared.send_msg(Msg::NewDocument);
                 self.shared.typed.store(false, Ordering::SeqCst);
                 self.shared.played_audio.store(false, Ordering::SeqCst);
                 // Chromium goes on searching in the new document and reports its matches. Nobody
                 // asked to go to one of them.
                 self.shared.scroll_to_match.store(false, Ordering::SeqCst);
+                self.shared.on_match.store(false, Ordering::SeqCst);
+                lock(&self.shared.step_after).take();
                 if self.shared.finding.load(Ordering::SeqCst) {
                     self.shared.send(Event::FindReset);
                 }

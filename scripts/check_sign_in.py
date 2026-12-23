@@ -10,8 +10,9 @@ Two servers on 127.0.0.1 answer 401 until the right user name and password arriv
 into the prompt like a user and checks at the servers: a wrong password asks again, the right one
 loads the page (Basic, Digest, and a request the page itself makes); Escape shows the server's own
 401 page; a frame, an image and a request of another origin get no prompt; leaving the page cancels
-the prompt, but the page left behind cannot; a space with its own logins asks again; and nothing the user typed is in the profile or
-in what the browser printed.
+the prompt, but the page left behind cannot; keys meant for the prompt never reach a page, a popup or
+another page's prompt, also when a page ends the prompt while the user types; a space with its own
+logins asks again; and nothing the user typed is in the profile or in what the browser printed.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root
 need `--no-sandbox`). Standard library only; never contacts anything but 127.0.0.1.

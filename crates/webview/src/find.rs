@@ -6,31 +6,39 @@ use std::sync::atomic::Ordering;
 use cef::*;
 
 use crate::keys;
-use crate::page::{Event, Page, Shared};
+use crate::page::{Event, Page, Shared, lock};
 
 impl Page {
     /// Searches the page for `text`, ignoring case, and goes to a match; [`Event::FindResult`]
-    /// answers. The same text again goes on to the next match, or the previous one. An empty text
-    /// ends the search.
-    pub fn find(&self, text: &str, forward: bool) {
+    /// answers. The same text again goes on to the next match, or the previous one: say so with
+    /// `step`, or an ended search goes back to the match it ended on. An empty text ends the search.
+    pub fn find(&self, text: &str, forward: bool, step: bool) {
         if text.is_empty() {
             self.stop_finding();
             return;
         }
         let Some(host) = self.host() else { return };
-        self.0.finding.store(true, Ordering::SeqCst);
+        let ended = !self.0.finding.swap(true, Ordering::SeqCst);
         self.0.scroll_to_match.store(true, Ordering::SeqCst);
+        // Chromium starts at the selection, so the first search finds the old match again.
+        if !step {
+            lock(&self.0.step_after).take();
+        } else if ended && self.0.on_match.load(Ordering::SeqCst) {
+            *lock(&self.0.step_after) = Some((text.to_owned(), forward));
+        }
         // `find_next` is always 1. CEF 158 hands it to Chromium as "go to a match" (0 would only
         // highlight them); whether the search is new Chromium sees from the text.
         host.find(Some(&CefString::from(text)), forward.into(), 0, 1);
     }
 
-    /// Ends the search and removes its highlights.
+    /// Ends the search and removes its highlights. The current match stays selected, as in
+    /// Chrome, and the next search starts there.
     pub fn stop_finding(&self) {
         if self.0.finding.swap(false, Ordering::SeqCst)
             && let Some(host) = self.host()
         {
-            host.stop_finding(1);
+            lock(&self.0.step_after).take();
+            host.stop_finding(0);
         }
     }
 }
@@ -82,6 +90,15 @@ wrap_find_handler! {
             if final_update != 1 || !self.shared.finding.load(Ordering::SeqCst) {
                 return;
             }
+            let found = active_match_ordinal > 0;
+            self.shared.on_match.store(found, Ordering::SeqCst);
+            let step = lock(&self.shared.step_after).take();
+            if found && let Some((text, forward)) = step {
+                if let Some(host) = browser.and_then(|b| b.host()) {
+                    host.find(Some(&CefString::from(text.as_str())), forward.into(), 0, 1);
+                }
+                return;
+            }
             self.shared.send(result(count, active_match_ordinal));
             // CEF 158 finds without scrolling: it passes "run synchronously: no" where Chromium
             // now expects "scroll to the match". Fixed in CEF 160; drop this with that update.
@@ -90,7 +107,7 @@ wrap_find_handler! {
             let view = self.shared.view_size();
             // Only once per search: Chromium reports again, with the old rectangle, whenever a
             // frame comes or goes.
-            if active_match_ordinal > 0
+            if found
                 && self.shared.scroll_to_match.swap(false, Ordering::SeqCst)
                 && let Some((dx, dy)) = selection_rect.and_then(|r| wheel_to(r, view))
                 && let Some(host) = browser.and_then(|b| b.host())

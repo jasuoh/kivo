@@ -482,6 +482,21 @@ fn protected_content_is_off_by_default_and_saved_only_when_on() {
 }
 
 #[test]
+fn vim_mode_is_off_by_default_and_saved_only_when_on() {
+    let mut state = State::default();
+    let off = serde_json::to_value(&state).unwrap();
+    assert!(off.get("vimMode").is_none());
+    // A session written before the mode existed loads with it off.
+    assert!(!serde_json::from_value::<State>(off).unwrap().vim_mode);
+    assert_eq!(
+        state.apply(Command::SetVimMode { enabled: true }),
+        Ok(Effect::SendState)
+    );
+    let on = serde_json::to_string(&state).unwrap();
+    assert!(serde_json::from_str::<State>(&on).unwrap().vim_mode);
+}
+
+#[test]
 fn glass_is_on_by_default_and_saved_only_when_off() {
     let mut state = State::default();
     assert!(state.glass);

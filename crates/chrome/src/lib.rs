@@ -17,10 +17,10 @@ pub mod theme;
 pub use assets::Assets;
 pub use chrome::{
     Chrome, DownloadAction, ExitFullscreen, FindAction, FindKind, PROMPT_INPUT_DELAY,
-    ProtectedContentReply,
+    ProtectedContentReply, VimLabel,
 };
 pub use dialog::{DialogKind, DialogReply, DialogRequest};
-pub use palette::BarMode;
+pub use palette::{BarMode, without_userinfo};
 pub use theme::Theme;
 
 /// Registers the text input's key bindings; call once before opening a window.
