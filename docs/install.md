@@ -40,6 +40,8 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 ## Known limits of the beta
 
 - Videos that a site offers only as H.264 or AAC do not play.
+- No video calls: camera, microphone, location and notifications are refused for every site.
+- No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
 - The interface is in English.
 - Closing a tab cancels the downloads it started.
