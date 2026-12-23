@@ -1,7 +1,7 @@
 //! The shield's filter lists: every `*.txt` in the first of these directories that has any with
 //! rules, compiled once and cached in the profile (mode 0600) for fast startup. Only that first
 //! directory is used, so a release package, which ships its lists in 1., ignores 2. and 3.
-//! A directory another local user could write to is skipped ([`trusted`]):
+//! A directory another local user could write to, or with such a list, is skipped ([`trusted`]):
 //!
 //! 1. `filters/` next to the executable: the release package (`scripts/package.sh` puts the
 //!    binary at `kivo/kivo`, so the lists go to `kivo/filters/*.txt`);
@@ -46,9 +46,11 @@ pub fn load(dirs: &[PathBuf], cache: &Path) -> Shield {
         if lists.is_empty() {
             continue;
         }
-        if !cache.parent().is_some_and(|profile| trusted(dir, profile)) {
+        let safe = |path: &Path| cache.parent().is_some_and(|profile| trusted(path, profile));
+        if !safe(dir) || !lists.iter().all(|list| safe(list)) {
             eprintln!(
-                "shield: skipped {}: another user owns it or can write to it",
+                "shield: skipped {0}: another user owns it or a list in it, or can write to one \
+                 (if they are yours: chmod -R go-w {0})",
                 dir.display()
             );
             continue;
@@ -67,30 +69,30 @@ pub fn load(dirs: &[PathBuf], cache: &Path) -> Shield {
     Shield::from_lists(&[])
 }
 
-/// Whether only the user (the owner of `profile`) or root can put lists into `dir`: a binary
-/// run from a shared folder such as `/tmp` must not take lists another user left there. A group
+/// Whether only the user (the owner of `profile`) or root can write to `path`, a list or the
+/// directory with the lists: a binary run from a shared folder such as `/tmp` must not take lists another user left there. A group
 /// may write if it is the owner's private one (same id), the default for new folders on many
 /// Linux systems.
 #[cfg(unix)]
-fn trusted(dir: &Path, profile: &Path) -> bool {
+fn trusted(path: &Path, profile: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    // The link as well as the folder it leads to, if `dir` is one.
-    let (Ok(link), Ok(folder), Ok(profile)) = (
-        fs::symlink_metadata(dir),
-        fs::metadata(dir),
+    // The link as well as what it leads to, if `path` is one.
+    let (Ok(link), Ok(target), Ok(profile)) = (
+        fs::symlink_metadata(path),
+        fs::metadata(path),
         fs::metadata(profile),
     ) else {
         return false;
     };
     let owned = |uid| uid == 0 || uid == profile.uid();
     owned(link.uid())
-        && owned(folder.uid())
-        && folder.mode() & 0o002 == 0
-        && (folder.mode() & 0o020 == 0 || folder.gid() == folder.uid())
+        && owned(target.uid())
+        && target.mode() & 0o002 == 0
+        && (target.mode() & 0o020 == 0 || target.gid() == target.uid())
 }
 
 #[cfg(not(unix))]
-fn trusted(_dir: &Path, _profile: &Path) -> bool {
+fn trusted(_path: &Path, _profile: &Path) -> bool {
     true
 }
 
@@ -308,6 +310,10 @@ mod tests {
         let meta = fs::metadata(&lists).unwrap();
         let private = meta.gid() == meta.uid();
         assert_eq!(check() == Decision::Block, private, "group-writable");
+        // A list others can write to is as bad, also in a folder they cannot.
+        mode(0o755);
+        fs::set_permissions(lists.join("a.txt"), fs::Permissions::from_mode(0o666)).unwrap();
+        assert_eq!(check(), Decision::Allow, "world-writable list");
         fs::remove_dir_all(&dir).unwrap();
     }
 
