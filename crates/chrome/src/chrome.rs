@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod find_bar;
 mod settings;
 
 use gpui::{
@@ -28,6 +29,8 @@ use crate::palette::{
 };
 use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
+use find_bar::Find;
+pub use find_bar::{FindAction, FindKind};
 use settings::{Settings, shows_a_page};
 
 /// The browser chrome. Render it as the window's root view, feed it every new
@@ -76,6 +79,8 @@ pub struct Chrome {
     confirm: Option<Confirm>,
     /// The settings page or the first-run screen (#11).
     settings: Option<Settings>,
+    /// Find in page, by tab id.
+    finds: HashMap<String, Find>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -383,6 +388,7 @@ impl Chrome {
             focus_dialog: None,
             confirm: None,
             settings,
+            finds: HashMap::new(),
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -553,6 +559,7 @@ impl Chrome {
             .collect();
         self.dialogs.retain_tabs(&tab_ids);
         self.dialog_ui.retain(|id, _| tab_ids.contains(id));
+        self.finds.retain(|id, _| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
         // A popup shows its opener's origin only until it commits another URL.
         let state = &self.state;
@@ -1014,6 +1021,7 @@ impl Chrome {
             if self.is_settings_open() && shows_a_page(&command) {
                 self.close_settings(cx);
             }
+            self.forget_after(&command, cx);
             cx.emit(command);
             return;
         };
@@ -1033,6 +1041,7 @@ impl Chrome {
         };
         window.focus(confirm.return_focus.as_ref().unwrap_or(&self.focus), cx);
         if accept {
+            self.forget_after(&confirm.command, cx);
             cx.emit(confirm.command);
         }
         cx.notify();
@@ -1099,6 +1108,9 @@ impl Chrome {
             return true;
         }
         if self.bar.is_none() && self.on_settings_key(k, window, cx) {
+            return true;
+        }
+        if self.bar.is_none() && self.on_find_key(k, window, cx) {
             return true;
         }
         // Ctrl+Tab / Ctrl+PgDn: next tab; Ctrl+Shift+Tab / Ctrl+PgUp: previous (Ctrl on every
@@ -1169,8 +1181,15 @@ impl Chrome {
     }
 
     /// Focus traversal (bubble phase, so a focused page gets Tab first once webviews exist).
+    ///
+    /// Ctrl+F too: a focused page gets it first and may use it (web editors have their own search).
+    /// If it does not, the app calls [`Chrome::open_find`].
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &event.keystroke.modifiers;
+        if event.keystroke.key == "f" && m.secondary(cx) && !m.alt && !m.shift {
+            self.open_find(window, cx);
+            cx.stop_propagation();
+        }
         if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform {
             if m.shift {
                 window.focus_prev(cx);
@@ -2255,6 +2274,7 @@ impl Chrome {
                         .when(!is_active, |d| d.opacity(0.7))
                         .child(self.placeholder(tab.as_ref())),
                 })
+                .children(self.find_overlay(tab_id, cx))
                 .children(self.dialog_overlay(tab_id, cx))
         };
         let left = slot("split-left", &split.left, ratio);
@@ -2382,10 +2402,13 @@ impl Chrome {
             .is_settings_open()
             .then(|| self.settings_view(cx))
             .flatten();
-        // In split view each slot draws its own tab's dialog.
-        let dialog = match (&split, tab) {
-            (None, Some(tab)) => self.dialog_overlay(&tab.id, cx),
-            _ => None,
+        // In split view each slot draws its own tab's find bar and dialog.
+        let (find, dialog) = match (&split, tab) {
+            (None, Some(tab)) => (
+                self.find_overlay(&tab.id, cx),
+                self.dialog_overlay(&tab.id, cx),
+            ),
+            _ => (None, None),
         };
         let body = match (&split, tab.and_then(|t| self.views.get(&t.id))) {
             (Some(split), _) => self.split_view(split, cx).into_any_element(),
@@ -2437,6 +2460,7 @@ impl Chrome {
                         .size_full(),
                     )
                     .child(body)
+                    .children(find)
                     .when_some(dialog, |d, dialog| d.child(dialog))
                     .when_some(protected_prompt, |d, prompt| d.child(prompt))
                     .children(settings)
@@ -3258,6 +3282,7 @@ impl Render for Chrome {
             crate::blur::set(window, self.state.glass);
         }
         let overlay = self.sidebar_overlay(window, cx);
+        self.release_hidden_find(window, cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
         } else if self.bar.is_none()

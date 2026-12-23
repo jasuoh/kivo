@@ -16,7 +16,8 @@ pub mod theme;
 
 pub use assets::Assets;
 pub use chrome::{
-    Chrome, DownloadAction, ExitFullscreen, PROMPT_INPUT_DELAY, ProtectedContentReply,
+    Chrome, DownloadAction, ExitFullscreen, FindAction, FindKind, PROMPT_INPUT_DELAY,
+    ProtectedContentReply,
 };
 pub use dialog::{DialogKind, DialogReply, DialogRequest};
 pub use palette::BarMode;

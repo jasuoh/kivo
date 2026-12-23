@@ -15,6 +15,7 @@ use gpui::CursorStyle;
 
 use crate::download::PageDownloads;
 use crate::eme;
+use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::keys;
 use crate::log::address;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
@@ -72,6 +73,16 @@ pub enum Event {
     SignInReset,
     /// The user clicked a file field: open the system's file dialog.
     FileChooser(FileChooser),
+    /// The answer to [`Page::find`]: how many matches, and which one is current (from 1).
+    FindResult {
+        count: u32,
+        active: u32,
+    },
+    /// A new document replaced the one that was searched: its matches are gone. If Chromium finds
+    /// the text there too, a new [`Event::FindResult`] follows.
+    FindReset,
+    /// The user pressed Ctrl+F and the page did not use it.
+    FindRequested,
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
@@ -205,6 +216,10 @@ pub(crate) struct Shared {
     hidden: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
     typed: AtomicBool,
+    /// A search is active in the current document.
+    pub(crate) finding: AtomicBool,
+    /// The user asked for a match that has not been scrolled to yet.
+    pub(crate) scroll_to_match: AtomicBool,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
@@ -259,6 +274,8 @@ impl Page {
             opened_by_page: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
             typed: AtomicBool::new(false),
+            finding: AtomicBool::new(false),
+            scroll_to_match: AtomicBool::new(false),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -325,7 +342,7 @@ impl Page {
         lock(&self.0.browser).clone()
     }
 
-    fn host(&self) -> Option<BrowserHost> {
+    pub(crate) fn host(&self) -> Option<BrowserHost> {
         self.browser().and_then(|b| b.host())
     }
 
@@ -635,8 +652,14 @@ fn browser_settings() -> BrowserSettings {
 }
 
 impl Shared {
-    fn send(&self, event: Event) {
+    pub(crate) fn send(&self, event: Event) {
         let _ = self.tx.unbounded_send(Msg::Event(event));
+    }
+
+    /// The view's size in logical pixels.
+    pub(crate) fn view_size(&self) -> (i32, i32) {
+        let (width, height, _) = *lock(&self.size);
+        (width, height)
     }
 
     /// Composes the view and the popup widget (clamped to the view) into the next frame.
@@ -753,6 +776,12 @@ wrap_client! {
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(PageFocusHandler::new(self.shared.clone()))
+        }
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(PageFindHandler::new(self.shared.clone()))
+        }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(PageKeyboardHandler::new(self.shared.clone()))
         }
         fn audio_handler(&self) -> Option<AudioHandler> {
             Some(AudibleWatcher::new(self.shared.clone()))
@@ -1145,6 +1174,12 @@ wrap_load_handler! {
                 // A new document: nothing typed into it and no sound yet.
                 self.shared.typed.store(false, Ordering::SeqCst);
                 self.shared.played_audio.store(false, Ordering::SeqCst);
+                // Chromium goes on searching in the new document and reports its matches. Nobody
+                // asked to go to one of them.
+                self.shared.scroll_to_match.store(false, Ordering::SeqCst);
+                if self.shared.finding.load(Ordering::SeqCst) {
+                    self.shared.send(Event::FindReset);
+                }
                 let count = lock(&self.shared.blocked).committed();
                 self.shared.send(Event::BlockedCount(count));
             } else {
