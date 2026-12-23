@@ -83,7 +83,8 @@ Full version with commands: [`docs/workflow.md`](docs/workflow.md).
    agent in a new session, or `/codex:review` if you have Codex (optional). UI changes additionally get
    a screenshot of the running app (under Xvfb in containers) in the PR.
    A review covers exactly one head SHA; new commits need a new review.
-7. **Merge.** PR with evidence (template) → CI green → the lead merges with
+7. **Merge.** PR with evidence (template) → CI green (if GitHub starts no jobs: the same checks run locally,
+   [`docs/workflow.md`](docs/workflow.md#when-github-starts-no-ci-jobs)) → the lead merges with
    `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed-sha>`.
    Red CI → `gh-fix-ci`; review comments → `gh-address-comments`.
 8. **Handoff.** Before a session ends, comment on the issue: status, next step, half-finished work, branch and SHA.

@@ -165,7 +165,8 @@ git push -u origin alex/12-login-form
 gh pr create --title "feat: login form" --body-file pr.md --label needs-review   # pr.md follows .github/pull_request_template.md
 ```
 
-- CI must be green. Red CI → `gh-fix-ci`. Review comments → `gh-address-comments`.
+- CI must be green (or, [when GitHub starts no jobs](#when-github-starts-no-ci-jobs), the same checks run
+  locally). Red CI → `gh-fix-ci`. Review comments → `gh-address-comments`.
 - The **lead** merges (GitHub Free private repos have no branch protection, so nothing
   enforces this except the team):
 
@@ -223,6 +224,43 @@ gh release create v0.1.0 dist/kivo-linux-x86_64.tar.xz dist/SHA256SUMS \
 The script behind it is `scripts/release.sh`; the workflow runs the same one. The archive needs at
 least the glibc of the system it was built on, so do not build a release on a newer distribution
 than the image's.
+
+## When GitHub starts no CI jobs
+
+Since 2026-12-23 every job fails at once because of the account's billing, and the owner decided to
+go on with local checks. Look at the job's annotation first: if it names payments or the spending
+limit, the red check says nothing about the change. Then run what the workflows run and put the
+results into the PR:
+
+| Change | Run |
+|---|---|
+| Rust code | lint and test commands of `AGENTS.md`, section 2 |
+| Anything that can cause a request, a new switch or preference, startup | `cargo build -p kivo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
+| `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
+| Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |
+| Dependencies | `cargo audit` |
+| Markdown, YAML | `npx markdownlint-cli2@0.24.0`, `pipx run yamllint==1.38.0 --strict .` |
+| `Dockerfile`, `Makefile`, other files | the steps of `docker.yml` and `ci.yml` |
+
+GitHub's standard runners are free for public repositories, so this should end once the repository is
+public. Check then that all workflows pass. `release` has never run on GitHub: it starts only with a
+pushed `v*` tag, so its first run is the first release.
+
+## Updating CEF
+
+At least every 4 weeks, and at once for a serious Chromium security fix (`docs/privacy.md`, "Security
+trade-offs"). There is no bot for it yet (#17). First close #146: it keeps pages closed when a renamed
+preference stops working.
+
+1. Raise the `cef` version in `crates/webview/Cargo.toml` and let cargo update the lockfile. The build
+   downloads the new CEF to `CEF_PATH`.
+2. Run the tests. One fails on purpose until `CHROMIUM_RELEASED` in `crates/webview/src/runtime.rs`
+   has the release date of the new Chromium.
+3. Check that the switches, features and preferences in `docs/privacy.md` still exist in the new
+   Chromium, and change the version named there and in `THIRD_PARTY_NOTICES.md`.
+4. Run `scripts/check_network.py` and `scripts/check_filter_update.py`, and repeat the measurement in
+   `docs/privacy.md`, "Component updates".
+5. Build the package, check the size budget and measure again ([`size.md`](size.md)).
 
 ## Data
 

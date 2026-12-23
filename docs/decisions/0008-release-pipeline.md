@@ -1,8 +1,8 @@
 # 0008 – Releases are tag-built drafts with checksums; signing comes later
 
 - **Date:** 2026-12-19
-- **Status:** proposed (issue #17, first slice)
-- **Deciders:** Jakob (written down with Claude Code; the owner confirms in the PR review)
+- **Status:** accepted (issue #17, first slice; #115 and #138). The workflow has not run on GitHub yet
+- **Deciders:** Jakob (written down with Claude Code)
 
 ## Context
 
@@ -26,4 +26,4 @@ draft from the result ([`workflow.md`](../workflow.md#releasing)).
 Releasing is tag, wait, check, publish. Checksums catch broken downloads but do not prove who
 built the file: signed artifacts and a signed update manifest (minisign; the key is an owner
 secret outside the repository) follow in later slices of #17, together with AppImage/Flatpak,
-the CEF update bot and auto-update. The artifact name changes once the product name is decided.
+the CEF update bot and auto-update.

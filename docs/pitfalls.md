@@ -38,3 +38,72 @@ Format:
   `crates/webview/src/runtime.rs`) and reads every preference back after setting it.
 - **Prevent:** never pass `CefString::default()` as a CEF out-parameter; the test
   `error_out_parameter_is_never_null_and_is_read_back` guards `call_with_error`.
+
+## 2026-12-23 – The session was never saved while a page kept changing its title
+
+- **Symptom:** with a page open that changes its title all the time, a crash lost all new tabs and
+  bookmarks.
+- **Cause:** the save waited for a quiet moment, and every change restarted the wait.
+- **Fix:** #140 saves a fixed time after the first unsaved change.
+- **Prevent:** a delay that a page can restart needs an upper limit.
+
+## 2026-12-23 – Requests of service workers passed the shield
+
+- **Symptom:** a tracker loaded by a site's service worker reached the server, while the same
+  request from the page was blocked.
+- **Cause:** such requests belong to no browser, so CEF never asks the handlers of the `CefClient`.
+- **Fix:** #140 adds a resource request handler to the request context
+  (`crates/webview/src/storage.rs`).
+- **Prevent:** `scripts/check_filter_update.py` checks a service worker in the shared storage. Spaces
+  with their own storage were checked by hand only (#148 adds them).
+
+## 2026-12-23 – A Google API key from the environment reached Chromium
+
+- **Symptom:** `GOOGLE_API_KEY` was in the environment of every child process, although
+  `docs/privacy.md` said it is removed.
+- **Cause:** the list of variables to remove was used only in a test, never at the start.
+- **Fix:** #140 removes them first thing in `main`.
+- **Prevent:** check a privacy promise in the running browser (`/proc/<pid>/environ` of the
+  child processes, the network log), not only the list behind it. #148 plans a script for that.
+
+## 2026-12-23 – Closing the empty tab of a download cancelled the download
+
+- **Symptom:** a `target="_blank"` download link left an empty tab; closing it ended the download.
+- **Cause:** a CEF download ends with the browser that started it.
+- **Fix:** #140 closes the tab but keeps its browser until the download is done, and ends it if it
+  does anything else.
+
+## 2026-12-23 – Refusing folder dialogs did not stop `showDirectoryPicker`
+
+- **Symptom:** the page's folder picker arrived in CEF's `OnFileDialog` as a plain "open file"
+  request, so refusing the folder mode had no effect.
+- **Cause:** CEF does not tell the File System Access pickers apart from a file field there.
+- **Fix:** #141 switches the pickers off (`--disable-blink-features=FileSystemAccessLocal`); sites
+  fall back to the file field.
+
+## 2026-12-23 – The network check failed at random with an unreadable log
+
+- **Symptom:** `scripts/check_network.py` sometimes could not parse Chromium's network log.
+- **Cause:** stopping the browser cuts the log off: in the middle of the last event, or in the data
+  Chromium writes behind the events.
+- **Fix:** the reader accepts a log cut off in either place (#125, #127).
+
+## 2026-12-23 – False conflicts after a stacked PR was squash-merged
+
+- **Symptom:** after the lower PR of a stack was squash-merged, merging `main` into the upper branch
+  showed conflicts in lines nobody had changed twice.
+- **Cause:** the squash commit has no common history with the commits it was made from.
+- **Fix:** we compared the trees; the squash commit's tree was the same as that of the lower branch
+  already merged in. Only then `git merge -s ours <that commit on main>`.
+- **Prevent:** `-s ours` throws the other side away: never use it without comparing the trees first
+  (`git diff <squash commit> <last commit of the lower branch>` must be empty), and never on a newer
+  `main`.
+
+## 2026-12-23 – Every CI job red without running
+
+- **Symptom:** all jobs of `ci`, `app` and `docker` failed within seconds, without a log.
+- **Cause:** GitHub did not start them. The annotation says "recent account payments have failed or
+  your spending limit needs to be increased".
+- **Fix:** none in the repository. The checks run locally, see `docs/workflow.md`, "When GitHub starts
+  no CI jobs".
+- **Prevent:** read the annotation of a red job before looking for a bug.
