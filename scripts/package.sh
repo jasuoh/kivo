@@ -100,7 +100,9 @@ done
 # The CEF build ships libcef.so with debug symbols (about 1.4 GB of 1.7 GB).
 strip --strip-unneeded "$pkg/libcef.so" "$pkg/libvk_swiftshader.so" "$pkg/libvulkan.so.1"
 
-tar -C "$out" -cf - kivo | xz -T0 -9 >"$archive"
+# Owned by root, not by the build user: unpacked with sudo, that id could be another user's, and
+# the app takes no filter lists from other users (app/src/filters.rs).
+tar -C "$out" --owner=0 --group=0 --numeric-owner -cf - kivo | xz -T0 -9 >"$archive"
 
 mib() { echo $(($1 / 1024 / 1024)); }
 unpacked=$(du -sb "$pkg" | cut -f1)

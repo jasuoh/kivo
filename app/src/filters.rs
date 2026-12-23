@@ -1,7 +1,7 @@
 //! The shield's filter lists: every `*.txt` in the first of these directories that has any with
 //! rules, compiled once and cached in the profile (mode 0600) for fast startup. Only that first
 //! directory is used, so a release package, which ships its lists in 2., ignores 3. and 4.
-//! A directory another local user could write to is skipped ([`trusted`]):
+//! A directory another local user could write to, or with such a list, is skipped ([`trusted`]):
 //!
 //! 1. `updated-filters/` in the profile: what the user's last "Update filter lists" downloaded
 //!    (#82, `filter_update.rs`), unless the lists in 2. have a later date ([`DATE_FILE`]), as
@@ -129,15 +129,13 @@ fn lists_dirs(exe: Option<&Path>, data_dir: Option<OsString>, profile: &Path) ->
     let mut dirs = Vec::new();
     let shipped = shipped_dir(exe);
     let updated = profile.join(UPDATED_DIR);
-    if let Some(date) = recorded_date(&updated)
-        && shipped
-            .as_deref()
-            .and_then(recorded_date)
-            .is_none_or(|shipped| shipped <= date)
-    {
-        dirs.push(updated);
-    }
+    let shipped_date = shipped.as_deref().and_then(recorded_date);
     dirs.extend(shipped);
+    if let Some(date) = recorded_date(&updated) {
+        let first = shipped_date.is_none_or(|shipped| shipped <= date);
+        // After later shipped ones, in case those are skipped.
+        dirs.insert(if first { 0 } else { dirs.len() }, updated);
+    }
     if let Some(data_dir) = data_dir {
         dirs.push(PathBuf::from(data_dir).join("filters"));
     }
@@ -161,9 +159,11 @@ fn load(dirs: &[PathBuf], cache: &Path) -> Loaded {
         if lists.is_empty() {
             continue;
         }
-        if !cache.parent().is_some_and(|profile| trusted(dir, profile)) {
+        let safe = |path: &Path| cache.parent().is_some_and(|profile| trusted(path, profile));
+        if !safe(dir) || !lists.iter().all(|list| safe(list)) {
             eprintln!(
-                "shield: skipped {}: another user owns it or can write to it",
+                "shield: skipped {0}: another user owns it or a list in it, or can write to one \
+                 (if they are yours: chmod -R go-w {0})",
                 dir.display()
             );
             continue;
@@ -228,30 +228,30 @@ fn calendar_date(mut days: u64) -> String {
     format!("{year:04}-{month:02}-{:02}", days + 1)
 }
 
-/// Whether only the user (the owner of `profile`) or root can put lists into `dir`: a binary
-/// run from a shared folder such as `/tmp` must not take lists another user left there. A group
+/// Whether only the user (the owner of `profile`) or root can write to `path`, a list or the
+/// directory with the lists: a binary run from a shared folder such as `/tmp` must not take lists another user left there. A group
 /// may write if it is the owner's private one (same id), the default for new folders on many
 /// Linux systems.
 #[cfg(unix)]
-fn trusted(dir: &Path, profile: &Path) -> bool {
+fn trusted(path: &Path, profile: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    // The link as well as the folder it leads to, if `dir` is one.
-    let (Ok(link), Ok(folder), Ok(profile)) = (
-        fs::symlink_metadata(dir),
-        fs::metadata(dir),
+    // The link as well as what it leads to, if `path` is one.
+    let (Ok(link), Ok(target), Ok(profile)) = (
+        fs::symlink_metadata(path),
+        fs::metadata(path),
         fs::metadata(profile),
     ) else {
         return false;
     };
     let owned = |uid| uid == 0 || uid == profile.uid();
     owned(link.uid())
-        && owned(folder.uid())
-        && folder.mode() & 0o002 == 0
-        && (folder.mode() & 0o020 == 0 || folder.gid() == folder.uid())
+        && owned(target.uid())
+        && target.mode() & 0o002 == 0
+        && (target.mode() & 0o020 == 0 || target.gid() == target.uid())
 }
 
 #[cfg(not(unix))]
-fn trusted(_dir: &Path, _profile: &Path) -> bool {
+fn trusted(_path: &Path, _profile: &Path) -> bool {
     true
 }
 
@@ -481,6 +481,10 @@ mod tests {
         let meta = fs::metadata(&lists).unwrap();
         let private = meta.gid() == meta.uid();
         assert_eq!(check() == Decision::Block, private, "group-writable");
+        // A list others can write to is as bad, also in a folder they cannot.
+        mode(0o755);
+        fs::set_permissions(lists.join("a.txt"), fs::Permissions::from_mode(0o666)).unwrap();
+        assert_eq!(check(), Decision::Allow, "world-writable list");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -531,6 +535,23 @@ mod tests {
         dated(&updated, Some("2026-12-19"));
         fs::remove_file(shipped.join(DATE_FILE)).unwrap();
         assert_eq!(first(), updated);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn updated_lists_stay_the_fallback_for_later_shipped_ones() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = temp("fallback");
+        let (package, profile) = (dir.join("package"), dir.join("profile"));
+        let shipped = package.join("filters");
+        dated(&shipped, Some("2026-12-21"));
+        dated(&profile.join(UPDATED_DIR), Some("2026-12-20"));
+        // Not trusted, so skipped whatever its date says.
+        fs::set_permissions(&shipped, fs::Permissions::from_mode(0o777)).unwrap();
+        let loaded = FilterLists::new(Some(package.join("kivo")), None, profile).load();
+        assert_eq!(loaded.date.as_deref(), Some("2026-12-20"));
+        assert_eq!(loaded.shield.check(AD, PAGE, "script"), Decision::Block);
         fs::remove_dir_all(&dir).unwrap();
     }
 

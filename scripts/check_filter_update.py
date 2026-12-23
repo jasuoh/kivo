@@ -29,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-from check_network import remote_hosts, stop
+from check_network import CheckError, remote_hosts, stop
 
 PAGE = b"""<!doctype html><title>probe page</title>
 <script>setInterval(() => fetch('/ad-probe.js').catch(() => {}), 200)</script>"""
@@ -38,10 +38,6 @@ LISTS = ["/easylist.txt", "/easyprivacy.txt", "/filters/filters.txt", "/filters/
 GOOD = b"! Title: test list\n/ad-probe.js\n"
 # More than the app takes for one file (MAX_FILE_BYTES in app/src/filter_update.rs).
 TOO_LARGE = 21 * 1024 * 1024
-
-
-class CheckError(Exception):
-    """A check failed."""
 
 
 class Server(http.server.BaseHTTPRequestHandler):
@@ -239,7 +235,7 @@ def main() -> int:
             else:
                 second_run(browser, args.idle)
             stop(browser.process)
-            hosts = remote_hosts(browser.net_log)
+            hosts = remote_hosts(browser.net_log, own=url)
             check(f"{name} run: only loopback hosts in the network log {hosts or ''}", not hosts)
     except (CheckError, OSError, subprocess.CalledProcessError) as error:
         print(f"FAIL  {error}", file=sys.stderr)
