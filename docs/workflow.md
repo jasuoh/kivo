@@ -263,8 +263,8 @@ for the first time with the first release.
 ## Updating CEF
 
 At least every 4 weeks, and at once for a serious Chromium security fix (`docs/privacy.md`, "Security
-trade-offs"). There is no bot for it yet (#17). First close #146: it keeps pages closed when a renamed
-preference stops working.
+trade-offs"). There is no bot for it yet (#17). If a renamed preference stops working, no page opens in a build
+with it (#146).
 
 1. Raise the `cef` version in `crates/webview/Cargo.toml` and let cargo update the lockfile. The build
    downloads the new CEF to `CEF_PATH`.
@@ -273,8 +273,9 @@ preference stops working.
 3. Check that the switches, features and preferences in `docs/privacy.md` still exist in the new
    Chromium, and change the version named there and in `THIRD_PARTY_NOTICES.md`.
 4. Run `scripts/check_network.py`, `scripts/check_filter_update.py`, `scripts/check_browser.py`,
-   `scripts/check_sign_in.py`, `scripts/check_context_menu.py` and `scripts/check_devices.py`, and
-   repeat the measurement in `docs/privacy.md`, "Component updates".
+   `scripts/check_sign_in.py`, `scripts/check_context_menu.py`, `scripts/check_devices.py`,
+   `scripts/check_notifications.py` and `scripts/check_drop.py`, and repeat the measurement in
+   `docs/privacy.md`, "Component updates".
 5. From CEF 160 on: remove the wheel event in `crates/webview/src/find.rs`; CEF scrolls to a match itself.
 6. Build the package, check the size budget and measure again ([`size.md`](size.md)).
 
