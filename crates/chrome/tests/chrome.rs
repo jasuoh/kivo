@@ -720,6 +720,27 @@ async fn the_question_starts_on_cancel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn nothing_takes_the_focus_from_the_question(cx: &mut TestAppContext) {
+    let (h, _) = ask_to_move(cx).await;
+    h.cx.simulate_keystrokes("tab");
+    // A page's popup opens meanwhile: the app focuses it and hands over a new state.
+    let popup = h.cx.update(|_, cx| cx.focus_handle());
+    h.cx.update(|window, cx| {
+        window.focus(&popup, cx);
+        window.refresh();
+    });
+    h.cx.run_until_parked();
+    assert!(!h.cx.update(|window, _| popup.is_focused(window)));
+    // Back on Cancel, whatever was chosen before.
+    h.cx.simulate_keystrokes("enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), []);
+    assert!(h.cx.debug_bounds("confirm").is_none());
+    // The popup is the newest page: it gets the focus back.
+    assert!(h.cx.update(|window, _| popup.is_focused(window)));
+}
+
+#[gpui::test]
 async fn deleting_a_space_from_the_command_bar_asks_first(cx: &mut TestAppContext) {
     let h = open(state_with_tabs(&["a.example"]), cx).await;
     h.cx.simulate_keystrokes("ctrl-l");

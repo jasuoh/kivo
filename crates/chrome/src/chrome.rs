@@ -76,6 +76,8 @@ pub struct Chrome {
     /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
     /// writes it.
     history: Rc<RefCell<History>>,
+    /// What the command bar says about the filter lists ([`Chrome::set_filter_lists`]).
+    filter_lists: String,
     /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
     protected_prompts: HashMap<String, String>,
     /// This run's downloads, newest first ([`Chrome::set_downloads`]).
@@ -98,9 +100,20 @@ struct Confirm {
     question: Question,
     accept: FocusHandle,
     cancel: FocusHandle,
-    /// Cancel takes the focus at the next frame: what had it goes to `return_focus`.
-    focused: bool,
+    /// What had the focus before the question took it ([`Confirm::hold_focus`]).
     return_focus: Option<FocusHandle>,
+}
+
+impl Confirm {
+    /// Every frame: puts the focus on Cancel unless a button has it, also when a page's popup
+    /// took it meanwhile. The answer gives it back.
+    fn hold_focus(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if self.accept.is_focused(window) || self.cancel.is_focused(window) {
+            return;
+        }
+        self.return_focus = window.focused(cx);
+        window.focus(&self.cancel, cx);
+    }
 }
 
 /// The controls of an open dialog.
@@ -334,6 +347,7 @@ impl Chrome {
             favicons,
             openers: HashMap::new(),
             history: Rc::default(),
+            filter_lists: String::new(),
             protected_prompts: HashMap::new(),
             downloads: Vec::new(),
             protected_allow,
@@ -354,6 +368,18 @@ impl Chrome {
     /// writing to it; the chrome only reads it while the bar is open.
     pub fn set_history(&mut self, history: Rc<RefCell<History>>) {
         self.history = history;
+    }
+
+    /// What the command bar shows next to "Update filter lists": when they were last updated, or
+    /// that an update is running.
+    pub fn set_filter_lists(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
+        self.filter_lists = status.into();
+        // The rows stay the same, only the detail changes: so does the selection.
+        let selected = self.bar.as_ref().map_or(0, |bar| bar.selected);
+        self.refresh_suggestions(cx);
+        if let Some(bar) = &mut self.bar {
+            bar.selected = selected.min(bar.suggestions.len().saturating_sub(1));
+        }
     }
 
     /// The pages to draw, by tab id. The active tab's view fills the content card; in split
@@ -885,6 +911,7 @@ impl Chrome {
             &self.state,
             &self.openers,
             &history,
+            &self.filter_lists,
             &self.theme.color.space_palette,
             self.theme.size.title_max_chars,
             self.theme.size.command_bar_rows,
@@ -917,7 +944,6 @@ impl Chrome {
             question,
             accept: cx.focus_handle().tab_stop(true),
             cancel: cx.focus_handle().tab_stop(true),
-            focused: false,
             return_focus: None,
         });
         cx.notify();
@@ -3006,10 +3032,8 @@ impl Render for Chrome {
             self.tab_drag = false;
         }
         let overlay = self.sidebar_overlay(window, cx);
-        if let Some(confirm) = self.confirm.as_mut().filter(|c| !c.focused) {
-            confirm.focused = true;
-            confirm.return_focus = window.focused(cx);
-            window.focus(&confirm.cancel, cx);
+        if let Some(confirm) = &mut self.confirm {
+            confirm.hold_focus(window, cx);
         }
         let confirm = self.confirm_view(cx);
         // A page's dialog waits until the question is answered.
@@ -3120,6 +3144,25 @@ mod tests {
             })
             .unwrap();
         state
+    }
+
+    #[gpui::test]
+    fn a_finished_filter_update_keeps_the_selected_row(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (chrome, cx) = cx.add_window_view(|window, cx| {
+            Chrome::new(State::default(), Theme::default(), window, cx)
+        });
+        cx.simulate_keystrokes("ctrl-l");
+        cx.simulate_input("update filter");
+        cx.simulate_keystrokes("down");
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_filter_lists("Last updated 2026-12-23", cx)
+        });
+        chrome.read_with(cx, |chrome, _| {
+            let bar = chrome.bar.as_ref().expect("bar open");
+            assert_eq!(bar.suggestions[1].detail, "Last updated 2026-12-23");
+            assert_eq!(bar.selected, 1);
+        });
     }
 
     #[gpui::test]

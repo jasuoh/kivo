@@ -8,6 +8,7 @@
 mod components;
 mod download;
 mod eme;
+mod fetch;
 pub mod keys;
 mod page;
 pub mod policy;
@@ -19,6 +20,7 @@ mod view;
 
 pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
+pub use fetch::fetch;
 pub use kivo_hardening::ComponentOptIns;
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use runtime::{

@@ -9,6 +9,7 @@
 
 mod browser;
 mod downloads;
+mod filter_update;
 mod filters;
 mod history;
 mod session;
@@ -24,6 +25,7 @@ use kivo_model::{Command, State};
 use kivo_webview::ComponentOptIns;
 
 use crate::browser::Browser;
+use crate::filters::FilterLists;
 use crate::session::Session;
 
 fn main() -> ExitCode {
@@ -49,11 +51,13 @@ fn main() -> ExitCode {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
-    let exe = std::env::current_exe().ok();
-    kivo_webview::set_shield(filters::load(
-        &filters::lists_dirs(exe.as_deref(), std::env::var_os("DATA_DIR"), &root),
-        &root.join("shield.dat"),
-    ));
+    let filter_lists = FilterLists::new(
+        std::env::current_exe().ok(),
+        std::env::var_os("DATA_DIR"),
+        root.clone(),
+    );
+    let loaded = filter_lists.load();
+    kivo_webview::set_shield(loaded.shield);
 
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
@@ -72,7 +76,17 @@ fn main() -> ExitCode {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.open_window(options, move |window, cx| {
             window.set_window_title("Kivo");
-            cx.new(|cx| Browser::new(state, session, history, window, cx))
+            cx.new(|cx| {
+                Browser::new(
+                    state,
+                    session,
+                    history,
+                    filter_lists,
+                    loaded.date,
+                    window,
+                    cx,
+                )
+            })
         })
         .detach();
         cx.activate(true);

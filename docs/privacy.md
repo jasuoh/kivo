@@ -154,6 +154,25 @@ Zero background requests costs security updates that Chromium normally fetches i
   (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
   Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
 
+## Filter list updates, on request
+
+The browser never downloads filter lists on its own: not at the first start, not on a timer, not
+after an update (decision [0003](decisions/0003-ship-filter-lists.md)). Only "Update filter lists"
+in the command bar does (#82). It then asks one host, `raw.githubusercontent.com` (GitHub), for the
+five lists of [`data/README.md`](../data/README.md) and the files they include, 16 requests in
+December 2026.
+
+- **What GitHub sees:** the IP address, the time, the browser's user agent and which lists are
+  asked for. No cookies are sent or stored, no referrer, nothing about pages, spaces or history.
+- **How:** `https` only, redirects are not followed, nothing is cached (`crates/webview/src/fetch.rs`).
+  The limits are in [`contracts/bridge.md`](contracts/bridge.md) (Trust).
+- **Which lists count:** the updated ones, in the profile's `updated-filters/`, until a package
+  ships lists with a later download date. The date is recorded in a `DATE` file next to the lists;
+  file times are not used. Deleting `updated-filters/` goes back to the shipped lists.
+- **Check:** `scripts/check_filter_update.py` runs a debug build against a server on 127.0.0.1
+  (only debug builds accept one, through `KIVO_FILTERS_URL`): no list request before the command,
+  after it or after a restart, only loopback hosts in the network log, and no cookies.
+
 ## Protected content (Widevine), opt-in
 
 Off by default: no CDM, no component updater, no request (`scripts/check_network.py` passes
@@ -280,8 +299,9 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space) and each space's history switch | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
+| `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
 | CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
@@ -300,6 +320,16 @@ since the start, its cookies stay in it until then too. This is ordinary deletio
 a secure erase. Spaces with shared logins share one folder: it is cleared for all of them.
 Spaces keep logins apart; they do not hide you from sites, which can still recognise the
 same browser and IP address.
+
+What clearing site data does not cover:
+
+- **Chromium's list of folders.** `Local State` in the profile keeps an entry for every folder it
+  ever opened, also for deleted ones: the folder's random id and default profile settings, no site
+  names, cookies or logins.
+- **Folders the session no longer names.** A corrupt `session.json` is reset to the default state
+  (the old file is kept as `session.json.bak`); the `space-<id>/` folders it named then stay, with
+  their logins, so that a session restored from the backup finds them again. The same holds for a
+  space created in a run whose session could not be saved. Kivo never deletes them on its own.
 
 What clearing history does not cover:
 
