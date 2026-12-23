@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""Checks in the real browser what unit tests cannot see (#148), with local pages only.
+
+Run under Xvfb with a built binary (`-noreset`: the checks start the browser several times):
+
+    xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- \\
+        python3 scripts/check_browser.py target/debug/kivo -- --no-sandbox
+
+Each check starts the browser with a fresh, temporary profile and drives it with `xdotool`:
+
+    environment  no child process has GOOGLE_API_KEY in its environment
+    session      the session is saved while a page changes its title ten times a second
+    download     a target="_blank" download closes its empty tab, brings the opener back and
+                 completes, 20 times more in a row too
+    navigated    a page kept for its download ends when its opener navigates it
+    closed       and when its opener's tab closes
+    crash        a killed renderer shows the notice, and a reload brings the page back
+    worker       the shield blocks a service worker in a space with its own storage
+    upload       cancel, choose, choose after the page navigated or its tab closed
+
+`upload` needs xdg-desktop-portal with a GTK file dialog (xdg-desktop-portal-gtk) on the session
+bus, which `dbus-run-session` provides. Without it the check is skipped with a message, or fails
+with --need-portal (CI).
+
+Exits 1 when a check fails, after running the others. Arguments after `--` go to the browser
+(containers running as root need `--no-sandbox`). Standard library only; never contacts anything
+but 127.0.0.1.
+"""
+
+import argparse
+import ctypes
+import http.server
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from check_filter_update import check, wait, xdotool
+from check_network import CheckError, stop
+
+FILE_SIZE = 2_000_000
+# `danger` in crates/chrome/themes/default.toml: the dot in the chrome's notices. No page here
+# uses it.
+NOTICE_COLOR = 0xF0766A
+
+# Every page reports five times a second whether it is on screen, and gets the check's current
+# command back. `act` is what the page does with it.
+BEAT = """<script>setInterval(async () => {
+  const answer = await fetch('/beat' + location.pathname + '?' + document.visibilityState);
+  act(await answer.text());
+}, 200)</script>"""
+FILL = "style='position:fixed;inset:0;width:100%;height:100%'"
+PAGES = {
+    "/plain": "<title>plain</title><script>const act = () => {}</script>" + BEAT,
+    "/ticker": """<title>ticker</title><script>let i = 0; const act = () => {};
+        setInterval(() => document.title = 'ticker ' + ++i, 100)</script>""" + BEAT,
+    "/link": f"""<title>link</title><a href=/file.bin target=_blank {FILL}>download</a>
+        <script>const act = command => {{ if (command) document.title = command }}
+        </script>""" + BEAT,
+    # `w` first shows an empty page of this site, so the script it gets keeps running in it.
+    "/opener": f"""<title>opener</title><div {FILL} onclick="
+          w = window.open('/file.bin');
+          w.eval('setInterval(() => fetch(`/beat/kept`), 200)')">open</div>
+        <script>let w; const act = command => {{
+          if (command) document.title = command;
+          if (command == 'navigate') w.location = '/plain';
+        }}</script>""" + BEAT,
+    "/worker": """<title>worker</title><script>const act = () => {};
+        navigator.serviceWorker.register('/worker.js');
+        navigator.serviceWorker.ready.then(r =>
+          setInterval(() => r.active.postMessage(0), 200))</script>""" + BEAT,
+    "/upload": f"""<title>upload</title><input type=file {FILL}><script>
+        const input = document.querySelector('input');
+        input.oncancel = () => fetch('/cancelled');
+        input.onchange = async () => fetch('/got' + location.search + '=' +
+          input.files[0].name + '=' + await input.files[0].text());
+        const act = command => {{
+          if (command == 'navigate' && location.search == '?first') location = '/upload?after';
+        }};
+        fetch('/ready' + location.search)</script>""" + BEAT,
+}
+WORKER = """onmessage = () => { for (const path of ['/allowed.js', '/tracker.js'])
+    fetch(path + '?worker').catch(() => {}) }"""
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        site, path = self.server, self.path.split("?")[0]
+        if path == "/file.bin":
+            return self.answer_file()
+        site.hits.append(self.path)
+        if path.startswith("/beat"):
+            self.answer(site.command, "text/plain")
+        elif path == "/worker.js":
+            self.answer(WORKER, "text/javascript")
+        else:
+            self.answer(PAGES.get(path, ""), "text/html")
+
+    def answer(self, body: str, kind: str):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def answer_file(self):
+        """Trickles the file until `site.finish` is set, then sends the rest at once."""
+        site = self.server
+        site.files += 1
+        self.send_response(200)
+        self.send_header("Content-Disposition", "attachment; filename=file.bin")
+        self.send_header("Content-Length", str(FILE_SIZE))
+        self.end_headers()
+        left = FILE_SIZE
+        try:
+            while left > 1000 and not site.finish.wait(0.05):
+                self.wfile.write(b"x" * 1000)
+                left -= 1000
+            self.wfile.write(b"x" * left)
+        except OSError:
+            site.cut += 1
+
+    def log_message(self, format, *args):
+        pass
+
+
+class Site(http.server.ThreadingHTTPServer):
+    """The local server of one check, and what it saw."""
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.hits: list[str] = []
+        self.command = ""
+        self.files = 0
+        self.cut = 0
+        self.finish = threading.Event()
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def handle_error(self, request, client_address):
+        pass  # the browser dropped a connection: expected when a page ends
+
+    def count(self, start: str) -> int:
+        return sum(hit.startswith(start) for hit in list(self.hits))
+
+
+class Browser:
+    """The browser on a fresh profile whose tabs show `pages`, the first one active."""
+
+    def __init__(self, args, tmp: Path, site: Site, pages: list[str], storage: str | None):
+        self.site = site
+        self.home = tmp / "home"
+        self.log = tmp / "stderr.txt"
+        self.session_file = tmp / "data" / "kivo" / "session.json"
+        self.session_file.parent.mkdir(parents=True)
+        self.home.mkdir()
+        (tmp / "lists" / "filters").mkdir(parents=True)
+        (tmp / "lists" / "filters" / "test.txt").write_text("! Title: test\n/tracker.js\n")
+        base = f"http://127.0.0.1:{site.server_address[1]}"
+        tabs = [{"id": page, "url": base + page, "title": "", "favicon": None, "loading": False}
+                for page in pages]
+        space = {"id": "space", "name": "space", "color": "#4f9d8a", "icon": "home",
+                 "pinned": [], "tabs": tabs, "activeTabId": pages[0], "split": None}
+        if storage:
+            space["storage"] = storage
+        self.session_file.write_text(json.dumps(
+            {"activeSpaceId": "space", "compact": False, "spaces": [space],
+             "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
+        env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
+                   XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
+                   GOOGLE_API_KEY="check-browser")
+        with self.log.open("wb") as log:
+            self.process = subprocess.Popen([args.binary, *args.extra], env=env, stdout=log,
+                                            stderr=log, start_new_session=True)
+
+    def wait(self, what: str, done, timeout: float = 30) -> None:
+        def done_or_dead():
+            if self.process.poll() is not None:
+                raise CheckError(f"{what}: the browser exited with {self.process.returncode}")
+            return done()
+        wait(what, done_or_dead, timeout)
+
+    def space(self) -> dict:
+        return json.loads(self.session_file.read_text())["spaces"][0]
+
+    def only_tab(self, page: str) -> bool:
+        space = self.space()
+        return [t["id"] for t in space["tabs"]] == [page] and space["activeTabId"] == page
+
+    def title(self) -> str:
+        return self.space()["tabs"][0]["title"]
+
+    def click_until(self, what: str, done) -> None:
+        """Clicks the page until it had an effect: the first clicks can come before it paints."""
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            xdotool("mousemove", "760", "400", "click", "1")
+            try:
+                return self.wait(what, done, 5)
+            except CheckError:
+                if self.process.poll() is not None:
+                    raise
+        raise CheckError(f"timed out: {what}")
+
+    def key(self, keys: str) -> None:
+        """Presses keys in the browser's window, also while a file dialog has the focus."""
+        xdotool("search", "--onlyvisible", "--name", "^Kivo$", "windowfocus")
+        time.sleep(0.3)
+        xdotool("key", keys)
+
+    def processes(self) -> dict[int, tuple[int, str]]:
+        """Every process of the browser: its parent and its command line."""
+        found = {}
+        for folder in Path("/proc").glob("[0-9]*"):
+            try:
+                pid = int(folder.name)
+                if os.getpgid(pid) == self.process.pid:
+                    parent = int((folder / "stat").read_text().rpartition(")")[2].split()[1])
+                    line = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+                    found[pid] = (parent, line)
+            except OSError:
+                pass  # it ended meanwhile
+        return found
+
+    def renderers(self) -> list[int]:
+        """The page processes. They are forked from a zygote and can keep its command line."""
+        all_ = self.processes()
+        zygotes = {pid for pid, (_, line) in all_.items() if "--type=zygote" in line}
+        parents = {parent for parent, _ in all_.values()}
+        return [pid for pid, (parent, line) in all_.items() if "--type=renderer" in line
+                or (pid in zygotes and parent in zygotes and pid not in parents)]
+
+
+def screen_has(color: int, x: int, y: int, width: int, height: int) -> bool:
+    """Whether a pixel of this part of the screen has exactly this color."""
+    x11 = ctypes.CDLL("libX11.so.6")
+    pointer, number = ctypes.c_void_p, ctypes.c_ulong
+    x11.XOpenDisplay.restype = x11.XGetImage.restype = pointer
+    x11.XDefaultRootWindow.argtypes = x11.XCloseDisplay.argtypes = [pointer]
+    x11.XDefaultRootWindow.restype = x11.XGetPixel.restype = number
+    x11.XGetImage.argtypes = [pointer, number, *[ctypes.c_int] * 2, *[ctypes.c_uint] * 2,
+                              number, ctypes.c_int]
+    x11.XGetPixel.argtypes = [pointer, ctypes.c_int, ctypes.c_int]
+    x11.XDestroyImage.argtypes = [pointer]
+    display = x11.XOpenDisplay(None)
+    if not display:
+        raise CheckError("no X display")
+    try:
+        all_planes, z_pixmap = ctypes.c_ulong(-1).value, 2
+        image = x11.XGetImage(display, x11.XDefaultRootWindow(display), x, y, width, height,
+                              all_planes, z_pixmap)
+        if not image:
+            raise CheckError("cannot read the screen")
+        try:
+            return any(x11.XGetPixel(image, i, j) & 0xFFFFFF == color
+                       for j in range(height) for i in range(width))
+        finally:
+            x11.XDestroyImage(image)
+    finally:
+        x11.XCloseDisplay(display)
+
+
+def notice_shown() -> bool:
+    # The chrome's notices are at the bottom of the page area, right of the 240 px sidebar.
+    return screen_has(NOTICE_COLOR, 250, 720, 1020, 70)
+
+
+def environment(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
+    keyed, read, unreadable = [], 0, []
+    for pid, (_, line) in browser.processes().items():
+        if pid == browser.process.pid:
+            continue  # /proc shows what it was started with, not what it removed
+        kind = next((a for a in line.split() if a.startswith("--type=")), line[:60])
+        try:
+            names = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            unreadable.append(kind)
+            continue
+        read += 1
+        if any(name.startswith(b"GOOGLE_API_KEY=") for name in names):
+            keyed.append(kind)
+    check(f"the environment of all child processes is readable {unreadable or ''}",
+          read > 0 and not unreadable)
+    check(f"none of {read} child processes has GOOGLE_API_KEY {keyed or ''}", not keyed)
+
+
+def session(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/ticker"), 60)
+    browser.wait("the session is not saved while the title changes",
+                 lambda: browser.title().startswith("ticker "))
+    first = browser.title()
+    browser.wait("the session is saved only once", lambda: browser.title() != first)
+    check("the session is saved again and again while the title changes", True)
+
+
+def complete_files(browser: Browser) -> int:
+    return sum(f.stat().st_size == FILE_SIZE for f in browser.home.glob("Downloads/*.bin"))
+
+
+def download(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/link?visible"), 60)
+    browser.click_until("the click never started the download", lambda: site.files)
+    # The new tab opened before the request, so a session with this title knows about it.
+    site.command = "started"
+    browser.wait("the empty tab did not close, or its opener is not the active tab",
+                 lambda: browser.title() == "started" and browser.only_tab("/link"))
+    site.hits.clear()
+    browser.wait("the opener is not on screen", lambda: site.count("/beat/link?visible"))
+    check("the empty tab closes and the opener comes back", site.cut == 0)
+    site.finish.set()
+    browser.wait("the download did not complete", lambda: complete_files(browser) == site.files)
+    check("the download completes", site.cut == 0)
+    # A third of these downloads got lost once (#157), so one try proves little.
+    for _ in range(20):
+        before = site.files
+        site.hits.clear()
+        browser.wait("the opener is not on screen", lambda: site.count("/beat/link?visible"))
+        browser.click_until("a click started no download", lambda: site.files > before)
+        browser.wait(f"download {site.files} got lost",
+                     lambda: complete_files(browser) == site.files)
+    check("20 more downloads complete", not list(browser.home.glob("Downloads/*.part")))
+
+
+def start_kept_download(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/opener?visible"), 60)
+    browser.click_until("the click never started the download", lambda: site.files)
+    site.command = "started"
+    browser.wait("the empty tab did not close",
+                 lambda: browser.title() == "started" and len(browser.space()["tabs"]) == 2)
+    site.hits.clear()
+    browser.wait("the page is not kept for its download", lambda: site.count("/beat/kept") > 1)
+    check("the page is kept while its download runs", site.cut == 0)
+
+
+def kept_page_ended(browser: Browser, site: Site, beat: str) -> None:
+    browser.wait("the download goes on", lambda: site.cut == site.files)
+    time.sleep(1)  # a request already on its way
+    site.hits.clear()
+    time.sleep(3)  # hidden pages may run a timer only once a second
+    check("the kept page and its download end", site.count(beat) == 0)
+
+
+def navigated(browser: Browser, site: Site) -> None:
+    start_kept_download(browser, site)
+    site.command = "navigate"
+    browser.wait("the opener did not navigate the page", lambda: site.count("/plain"))
+    kept_page_ended(browser, site, "/beat/plain")
+
+
+def closed(browser: Browser, site: Site) -> None:
+    start_kept_download(browser, site)
+    browser.key("ctrl+w")
+    browser.wait("the opener's tab did not close", lambda: browser.only_tab("/plain"))
+    kept_page_ended(browser, site, "/beat/kept")
+
+
+def crash(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
+    check("no notice before the crash", not notice_shown())
+    renderers = browser.renderers()
+    check(f"found the page processes: {len(renderers)}", bool(renderers))
+    for pid in renderers:
+        os.kill(pid, signal.SIGKILL)
+    browser.wait("no notice after the crash", notice_shown, 10)
+    check("a killed renderer shows the notice", True)
+    site.hits.clear()
+    time.sleep(1)
+    check("the page is not reloaded on its own", not site.hits)
+    xdotool("mousemove", "85", "22", "click", "1")  # the reload button
+    browser.wait("a reload did not bring the page back", lambda: site.count("/beat/plain"))
+    check("a reload brings the page back", True)
+
+
+def worker(browser: Browser, site: Site) -> None:
+    browser.wait("the service worker never started",
+                 lambda: site.count("/allowed.js?worker") > 5, 60)
+    check("the space has its own storage",
+          any(browser.session_file.parent.glob("space-*")))
+    check("the shield blocks a service worker there", not site.count("/tracker.js"))
+
+
+def dialogs() -> list[str]:
+    # Exits 1 when nothing is found.
+    return subprocess.run(
+        ["xdotool", "search", "--onlyvisible", "--class", "xdg-desktop-portal-gtk"],
+        capture_output=True, text=True).stdout.split()
+
+
+def open_dialog(browser: Browser) -> None:
+    browser.click_until("no file dialog opened", dialogs)
+
+
+def answer_dialog(browser: Browser, file: Path | None) -> None:
+    """Chooses `file` in the open dialog, or cancels it."""
+    time.sleep(1)  # the dialog is on screen, but not yet ready for keys
+    xdotool("windowfocus", dialogs()[-1])
+    time.sleep(0.3)
+    if file:
+        xdotool("type", "--delay", "30", str(file))
+        time.sleep(0.5)
+        xdotool("key", "Return")
+    else:
+        xdotool("key", "Escape")
+    browser.wait("the file dialog did not close", lambda: not dialogs())
+
+
+def upload(browser: Browser, site: Site) -> None:
+    file = browser.home / "hello.txt"
+    file.write_text("HELLO")
+
+    def got(page: str) -> int:
+        return site.hits.count(f"/got?{page}=hello.txt=HELLO")
+
+    browser.wait("the page never opened", lambda: site.count("/ready?first"), 60)
+    open_dialog(browser)
+    answer_dialog(browser, None)
+    browser.wait("the page was not told", lambda: site.count("/cancelled"))
+    check("cancel: the page gets no file", not site.count("/got"))
+    open_dialog(browser)
+    answer_dialog(browser, file)
+    browser.wait("the file did not arrive", lambda: got("first"))
+    check("choose: the page gets the file", got("first") == 1)
+
+    open_dialog(browser)
+    site.command = "navigate"
+    browser.wait("the page did not navigate", lambda: site.count("/ready?after"))
+    answer_dialog(browser, file)
+    # The next choice arrives after anything the answer to the old page did.
+    open_dialog(browser)
+    answer_dialog(browser, file)
+    browser.wait("the new page cannot get a file", lambda: got("after"))
+    check("choose after the page navigated: nothing arrives",
+          site.count("/got") == 2 and got("after") == 1)
+
+    open_dialog(browser)
+    browser.key("ctrl+w")
+    browser.wait("the tab did not close", lambda: browser.only_tab("/upload?second"))
+    answer_dialog(browser, file)
+    browser.wait("the other tab never opened", lambda: site.count("/ready?second"))
+    open_dialog(browser)
+    answer_dialog(browser, file)
+    browser.wait("the other tab cannot get a file", lambda: got("second"))
+    check("tab closed while the dialog is open: nothing arrives",
+          site.count("/got") == 3 and got("second") == 1)
+
+
+def portal_missing() -> str | None:
+    """Why there is no file dialog, if so. Asking starts the portal."""
+    if not shutil.which("dbus-send"):
+        return "dbus-send is not installed"
+    asked = subprocess.run(
+        ["dbus-send", "--session", "--print-reply", "--dest=org.freedesktop.portal.Desktop",
+         "/org/freedesktop/portal/desktop", "org.freedesktop.DBus.Properties.Get",
+         "string:org.freedesktop.portal.FileChooser", "string:version"],
+        capture_output=True, text=True)
+    return asked.stderr.strip() if asked.returncode else None
+
+
+# The pages each check opens as tabs.
+CHECKS = {
+    environment: ["/plain"],
+    session: ["/ticker"],
+    download: ["/link"],
+    navigated: ["/opener", "/plain"],
+    closed: ["/opener", "/plain"],
+    crash: ["/plain"],
+    worker: ["/worker"],
+    upload: ["/upload?first", "/upload?second"],
+}
+
+
+def run(run_check, args) -> bool:
+    """Runs one check with its own server, profile and browser; returns whether it passed."""
+    tmp = Path(tempfile.mkdtemp(prefix="kivo-check-browser-"))
+    site = Site()
+    browser = None
+    try:
+        storage = str(uuid.uuid4()) if run_check is worker else None
+        browser = Browser(args, tmp, site, CHECKS[run_check], storage)
+        run_check(browser, site)
+        return True
+    except (CheckError, OSError, subprocess.CalledProcessError) as error:
+        print(f"FAIL  {error}")
+        if browser:
+            print(browser.log.read_text(errors="replace")[-3000:])
+        return False
+    finally:
+        if browser:
+            stop(browser.process)
+        site.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    names = {c.__name__: c for c in CHECKS}
+    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("--only", choices=names, action="append", help="run only this check")
+    parser.add_argument("--need-portal", action="store_true",
+                        help="fail instead of skipping `upload` without a portal")
+    parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
+    args = parser.parse_args()
+    if not shutil.which("xdotool"):
+        print("FAIL  xdotool is not installed")
+        return 1
+
+    failed = []
+    for name in args.only or names:
+        print(f"== {name}", flush=True)
+        if name == "upload" and (missing := portal_missing()):
+            print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
+            if args.need_portal:
+                failed.append(name)
+        elif not run(names[name], args):
+            failed.append(name)
+    print(f"FAILED: {', '.join(failed)}" if failed else "OK")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

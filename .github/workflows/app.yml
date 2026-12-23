@@ -64,3 +64,8 @@ jobs:
       - name: Filter list update (against a local server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py target/debug/kivo
+      - name: Tabs, downloads, crashes and uploads in the real browser
+        # The file dialog comes from the portal, which dbus-run-session starts on its own bus.
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus xdg-desktop-portal xdg-desktop-portal-gtk
+          xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- python3 scripts/check_browser.py --need-portal target/debug/kivo
