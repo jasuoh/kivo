@@ -47,6 +47,8 @@ static RUNNING: LazyLock<Mutex<HashMap<u32, DownloadItemCallback>>> =
 /// Final paths of running downloads, by id: not free for another one before the file exists.
 /// The data goes to `<path>.part` ([`part_path`]) until the download completes.
 static TARGETS: LazyLock<Mutex<HashMap<u32, PathBuf>>> = LazyLock::new(Default::default);
+/// The CEF browser each running download belongs to, by id: it ends with that browser.
+static OWNERS: LazyLock<Mutex<HashMap<u32, i32>>> = LazyLock::new(Default::default);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -189,6 +191,30 @@ pub(crate) fn cancel_all_downloads() {
     }
 }
 
+/// Whether a download of this CEF browser is running.
+pub(crate) fn is_downloading(browser: i32) -> bool {
+    lock(&OWNERS).values().any(|owner| *owner == browser)
+}
+
+/// Ends the downloads of a browser that is gone. Chromium cancels them with it but reports
+/// nothing, so the list would show them as running for ever.
+pub(crate) fn browser_closed(browser: i32) {
+    let ended: Vec<u32> = lock(&OWNERS)
+        .extract_if(|_, owner| *owner == browser)
+        .map(|(id, _)| id)
+        .collect();
+    for id in ended {
+        lock(&RUNNING).remove(&id);
+        // Take the entry first: the guard must not live while `finish` runs.
+        let target = lock(&TARGETS).remove(&id);
+        if let Some(target) = target {
+            finish(&target, DownloadState::Cancelled, &HashMap::new());
+            let state = DownloadState::Cancelled;
+            send(DownloadEvent::Updated { id, state });
+        }
+    }
+}
+
 /// Clears execute bits on a finished file (Chromium does not set them; a belt for the braces).
 fn strip_exec(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
@@ -266,6 +292,9 @@ wrap_download_handler! {
                 targets.insert(item.id(), path.clone());
                 path
             };
+            if let Some(browser) = browser.as_ref() {
+                lock(&OWNERS).insert(item.id(), browser.identifier());
+            }
             // The file's own origin; the page's for opaque ones (`data:`).
             let url = CefString::from(&item.url()).to_string();
             let mut origin = kivo_model::origin(&url);
@@ -295,6 +324,7 @@ wrap_download_handler! {
             let mut state = state_of(item);
             if state.is_finished() {
                 lock(&RUNNING).remove(&id);
+                lock(&OWNERS).remove(&id);
                 // Take the entry first: the guard must not live while `finish` runs.
                 let target = lock(&TARGETS).remove(&id);
                 if let Some(target) = target {
@@ -370,6 +400,24 @@ mod tests {
         let (state, _) = finish(&target, DownloadState::Complete, &HashMap::new());
         assert_eq!(state, DownloadState::Failed);
         assert!(names(&dir).is_empty());
+    }
+
+    #[test]
+    fn a_closed_browser_ends_only_its_own_downloads() {
+        let dir = temp_dir("closed");
+        let (mine, other) = (dir.join("mine.bin"), dir.join("other.bin"));
+        for (id, browser, target) in [(901, 71, &mine), (902, 72, &other)] {
+            std::fs::write(part_path(target), b"half").unwrap();
+            lock(&TARGETS).insert(id, target.clone());
+            lock(&OWNERS).insert(id, browser);
+        }
+        assert!(is_downloading(71));
+        browser_closed(71);
+        assert!(!is_downloading(71));
+        assert!(is_downloading(72));
+        assert_eq!(names(&dir), ["other.bin.part"]);
+        assert!(!lock(&TARGETS).contains_key(&901), "its name is free again");
+        browser_closed(72);
     }
 
     #[test]

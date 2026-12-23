@@ -82,6 +82,8 @@ Numbers and method: [`docs/size.md`](docs/size.md).
 - No extensions yet; a developer mode comes first ([decision 0004](docs/decisions/0004-extensions.md)).
 - Linux only. There is no macOS or Windows build.
 - No sync between devices and no auto-update.
+- Videos that a site offers only as H.264 or AAC do not play
+  ([#131](https://github.com/jasuoh/browser/issues/131)).
 
 Next: a production guard for client work ([#13](https://github.com/jasuoh/browser/issues/13)), a Linux release, import and reader mode
 ([#17](https://github.com/jasuoh/browser/issues/17), [#101](https://github.com/jasuoh/browser/issues/101),
@@ -89,7 +91,10 @@ Next: a production guard for client work ([#13](https://github.com/jasuoh/browse
 
 ## Run it
 
-On Linux with Rust:
+A release is one archive for x86-64 Linux: [`docs/install.md`](docs/install.md) says how to check,
+install and start it.
+
+From source, on Linux with Rust:
 
 ```bash
 python3 scripts/fetch_filters.py   # once: the filter lists, into data/raw/

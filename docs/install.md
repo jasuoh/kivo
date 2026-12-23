@@ -1,0 +1,50 @@
+# Kivo for Linux: install and start
+
+This is a beta for x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and
+later) and an X11 or Wayland desktop (on Wayland it runs through XWayland). This file is also the
+`README.md` in the archive.
+
+## Install
+
+Download `kivo-linux-x86_64.tar.xz` and `SHA256SUMS` into one folder, then:
+
+```bash
+sha256sum -c SHA256SUMS                               # must say: OK
+sudo tar -xJf kivo-linux-x86_64.tar.xz -C /opt        # creates /opt/kivo
+sudo chmod 4755 /opt/kivo/chrome-sandbox              # see "The sandbox"
+/opt/kivo/kivo
+```
+
+Start it as your normal user, never with `sudo`.
+
+## The sandbox
+
+Chromium keeps web pages in a sandbox. For it, Linux must either allow unprivileged user
+namespaces, or `chrome-sandbox` must belong to root with mode 4755, as the commands above set it
+up. Ubuntu since 23.10 blocks these namespaces for unknown programs, so there the `chmod` line is
+required: without it Kivo stops at the start and says so in the terminal (`The SUID sandbox helper
+binary was found, but is not configured correctly`).
+On most other distributions Kivo also runs from any folder, without `sudo`:
+`tar -xJf kivo-linux-x86_64.tar.xz && kivo/kivo`.
+
+Do not start Kivo with `--no-sandbox`: every page could then reach your files.
+
+## Update and remove
+
+There is no automatic update. Kivo tells you when its Chromium is older than 60 days. To update,
+delete `/opt/kivo` and install the new archive the same way; your profile stays.
+
+Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To remove Kivo, delete
+`/opt/kivo`, and the profile if you no longer want your tabs, bookmarks and logins.
+
+## Known limits of the beta
+
+- Videos that a site offers only as H.264 or AAC do not play.
+- No extensions, no sync, no import from other browsers.
+- The interface is in English.
+- Closing a tab cancels the downloads it started.
+- Behind the sidebar the desktop shows through; only KDE Plasma blurs it. "Turn off window
+  transparency" in the command bar (Ctrl+L) makes the window solid.
+
+Problems: start Kivo from a terminal and attach what it prints. Read it first, it can contain
+addresses you visited.

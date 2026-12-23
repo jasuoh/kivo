@@ -10,7 +10,7 @@ FROM ${BASE}
 ARG DEBIAN_FRONTEND=noninteractive
 
 # Build tools for cef-dll-sys (cmake, ninja, C++), the CEF runtime libraries, fonts,
-# Xvfb + ImageMagick for `make smoke`, and for GPUI (crates/chrome): xkbcommon/xcb and
+# Xvfb + ImageMagick for `make smoke`, git, Python and xz for `make release`, and for GPUI (crates/chrome): xkbcommon/xcb and
 # fontconfig headers, Vulkan loader and Mesa's software Vulkan driver (lavapipe) for Xvfb.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -55,8 +55,10 @@ RUN apt-get update \
         ninja-build \
         pkg-config \
         procps \
+        python3 \
         xauth \
         xvfb \
+        xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Rust toolchain from rust-toolchain.toml, installed system-wide and readable by any UID.

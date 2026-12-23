@@ -201,12 +201,28 @@ Releases are built by CI from a tag and stay drafts until a person publishes the
 1. Tag the merged commit on `main` and push the tag (the tag is the version):
    `git fetch origin && git tag -a v0.1.0 origin/main -m "v0.1.0" && git push origin v0.1.0`.
 2. The `release` workflow builds the Linux package, fetches the current filter lists, writes
-   `SHA256SUMS` and creates a **draft** release named after the tag. Watch it under Actions.
+   `SHA256SUMS` and creates a **draft** release named after the tag (a tag with a suffix, like
+   `v0.1.0-beta.1`, as a pre-release). Watch it under Actions. If GitHub starts no runs, build the
+   same files yourself, see below.
 3. Check the draft: download `kivo-linux-x86_64.tar.xz` and `SHA256SUMS`, run
    `sha256sum -c SHA256SUMS`, unpack it and start `kivo/kivo` on a desktop.
    Edit the generated notes.
+   Users get their instructions from the `README.md` in the archive ([`install.md`](install.md)).
 4. Publish the draft in the GitHub release page. A broken draft is deleted, never published;
    fix the cause and push a new tag (`v0.1.1`), never move a pushed tag.
+
+Without GitHub Actions, step 2 is, on a clean checkout of the tagged commit (not a git worktree:
+the container sees only this folder):
+
+```bash
+make release      # Ubuntu 24.04 container, like CI: archive and SHA256SUMS in dist/
+gh release create v0.1.0 dist/kivo-linux-x86_64.tar.xz dist/SHA256SUMS \
+  --draft --verify-tag --title v0.1.0 --generate-notes   # a beta also needs --prerelease
+```
+
+The script behind it is `scripts/release.sh`; the workflow runs the same one. The archive needs at
+least the glibc of the system it was built on, so do not build a release on a newer distribution
+than the image's.
 
 ## Data
 

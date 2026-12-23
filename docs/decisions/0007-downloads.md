@@ -25,6 +25,8 @@ click "Allow"; the real risk is a page that starts downloads on its own or in a 
   "Open" exists only for finished files whose type does not run code and whose execute bit is
   clear; everything else gets "Show in folder" only.
 - The download list lives in memory for the current run only.
+- A download belongs to its tab: closing the tab (or deleting its space) cancels it, and the list
+  says so. A hidden tab with a running download is not discarded.
 - A running download is written to `<name>.part` next to its final name and moved there (exclusive
   create, then rename; never over an existing file) only when complete. Cancel, failure and quit
   delete the `.part` file; if the move fails the `.part` file is kept and the download shows as

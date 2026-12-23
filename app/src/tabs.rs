@@ -207,6 +207,8 @@ pub struct Keep {
     /// The user typed into the page: it may hold unsubmitted input (CEF cannot tell whether a
     /// form is dirty or a `beforeunload` handler would ask).
     pub typed: bool,
+    /// A download the page started is running: it would end with the page.
+    pub downloading: bool,
 }
 
 /// Whether a page is discarded: hidden (`hidden_for` is `None` while it is visible) for at
@@ -217,10 +219,11 @@ pub fn should_discard(hidden_for: Option<Duration>, threshold: Duration, keep: K
         fullscreen,
         dialog,
         typed,
+        downloading,
     } = keep;
     !threshold.is_zero()
         && hidden_for.is_some_and(|hidden| hidden >= threshold)
-        && !(audio || fullscreen || dialog || typed)
+        && !(audio || fullscreen || dialog || typed || downloading)
 }
 
 /// Closes a tab whose page closed itself (`window.close()`, see [`page_may_close`]). If it
@@ -288,12 +291,17 @@ pub fn record_page_event(
 
 /// The state as the session saves it: each tab at its last committed URL (see [`reopen_url`]),
 /// not at a typed target that never committed (a download, a 204, "Stay" on "Leave site?").
+/// A tab on `about:blank` is saved without a title: only its opener can have written one, and
+/// after a restart nothing says any more who that was (bridge.md, Trust: Spoofing).
 pub fn session_state(state: &State, committed: &HashMap<String, String>) -> State {
     let mut saved = state.clone();
     for space in &mut saved.spaces {
         for tab in space.pinned.iter_mut().chain(&mut space.tabs) {
             if let Some(url) = committed.get(&tab.id) {
                 tab.url.clone_from(url);
+            }
+            if tab.url == "about:blank" {
+                tab.title.clear();
             }
         }
     }
@@ -756,6 +764,10 @@ mod tests {
                 typed: true,
                 ..free
             },
+            Keep {
+                downloading: true,
+                ..free
+            },
         ] {
             assert!(!should_discard(Some(min(60)), ten, keep), "{keep:?}");
         }
@@ -1151,5 +1163,16 @@ mod tests {
             state.spaces[0].tabs[0].url, "https://typed.example/",
             "state untouched"
         );
+    }
+
+    #[test]
+    fn a_blank_popup_is_saved_without_the_title_its_opener_wrote() {
+        let (mut state, ids) = with_tabs(&["opener.example"]);
+        state.tab_mut(&ids[0]).unwrap().title = "Opener".into();
+        let popup = state.open_page_tab(&ids[0], "about:blank", true).unwrap();
+        state.tab_mut(&popup).unwrap().title = "Sign in to your bank".into();
+        let saved = session_state(&state, &HashMap::new());
+        assert_eq!(saved.spaces[0].tabs[0].title, "Opener");
+        assert_eq!(saved.spaces[0].tabs[1].title, "");
     }
 }
