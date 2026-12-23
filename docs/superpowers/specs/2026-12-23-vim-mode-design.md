@@ -76,8 +76,8 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
   mode `Esc` is, so sites can still close their own dialogs.
 - **When in doubt, the key goes to the page:** if the page does not answer in time, or focus is in
   a frame from another site, Kivo treats it as typing.
-- After `Esc` the field may keep its caret (removing it would need a script); keys still go to the
-  browser until `i` or a click into a field.
+- That `Esc` also takes the focus out of the field, as in Vimium, so the next key is not seen as
+  typing. This uses the same isolated script (not part of the throwaway test).
 - Escape leaves fullscreen first, as today, whatever the mode.
 - Sites with their own single-key shortcuts (GitHub, Gmail) need `i` first.
 - **Indicator:** a small "Normal" or "Insert" label in the bottom left corner of the page card, also
