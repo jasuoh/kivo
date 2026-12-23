@@ -33,6 +33,7 @@ pub use kivo_hardening::ComponentOptIns;
 pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use permission::{DeviceRequest, NotificationRequest};
+pub use policy::AcceptedTypes;
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_protected_content, shutdown,

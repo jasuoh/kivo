@@ -15,6 +15,7 @@ mod history;
 mod menu;
 mod session;
 mod tabs;
+mod upload;
 
 use std::ffi::OsString;
 use std::process::ExitCode;

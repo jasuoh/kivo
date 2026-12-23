@@ -117,8 +117,9 @@ pub fn sign_in_outdated(asking: &str, before: Option<&str>, now: &str) -> bool {
 /// The confirm button of the system's file dialog, the only text of ours that dialog shows. It
 /// names the page the user is on: CEF does not say which frame asked, so not "Upload to", which
 /// would be wrong for a frame of another site. A long host keeps its end, which says whose it is.
-/// The dialog takes `_` as a shortcut mark and hides it: doubled, it shows one.
-pub fn upload_label(page_url: &str) -> String {
+/// The dialog takes `_` as a shortcut mark and hides it: doubled, it shows one. Plasma's (`kde`)
+/// takes only the first one.
+pub fn upload_label(page_url: &str, kde: bool) -> String {
     const MAX: usize = 60;
     let origin = origin(page_url);
     if !origin.starts_with("http") {
@@ -127,7 +128,10 @@ pub fn upload_label(page_url: &str) -> String {
     let chars = origin.chars().count();
     let end: String = origin.chars().skip(chars.saturating_sub(MAX)).collect();
     let cut = if chars > MAX { "\u{2026}" } else { "" };
-    format!("Upload on {cut}{}", end.replace('_', "__"))
+    format!(
+        "Upload on {cut}{}",
+        end.replacen('_', "__", if kde { 1 } else { MAX })
+    )
 }
 
 /// Drops the entries of tabs that are no longer in `state` (closed, or moved out by a
@@ -213,6 +217,7 @@ pub fn ends_download_page(event: &Event) -> bool {
         | Event::BlockedCount(_)
         | Event::DevicesReset
         | Event::DropRefused(_)
+        | Event::FolderRefused
         | Event::Tooltip(_)
         | Event::StatusMessage(_) => false,
         _ => true,
@@ -554,16 +559,25 @@ mod tests {
     #[test]
     fn the_upload_button_names_the_site() {
         assert_eq!(
-            upload_label("https://user@files.example/a?b"),
+            upload_label("https://user@files.example/a?b", false),
             "Upload on https://files.example"
         );
         assert_eq!(
-            upload_label("https://my_shop.example/"),
+            upload_label("https://my_shop.example/", false),
             "Upload on https://my__shop.example"
         );
-        assert_eq!(upload_label("about:blank"), "Upload");
-        assert_eq!(upload_label(""), "Upload");
-        let long = upload_label(&format!("https://bank.{}evil.example/", "a.".repeat(60)));
+        for (kde, label) in [
+            (false, "Upload on https://a__b__c.example"),
+            (true, "Upload on https://a__b_c.example"),
+        ] {
+            assert_eq!(upload_label("https://a_b_c.example/", kde), label);
+        }
+        assert_eq!(upload_label("about:blank", false), "Upload");
+        assert_eq!(upload_label("", false), "Upload");
+        let long = upload_label(
+            &format!("https://bank.{}evil.example/", "a.".repeat(60)),
+            false,
+        );
         assert!(long.starts_with("Upload on \u{2026}") && long.ends_with(".evil.example"));
         assert_eq!(
             long.chars().count(),

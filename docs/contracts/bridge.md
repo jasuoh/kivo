@@ -181,7 +181,9 @@ the browser.** Therefore:
     from a tab on screen, one at a time. The app opens the system's file dialog
     (xdg-desktop-portal), never CEF's; its button names the main frame's origin from CEF
     ("Upload on https://…"; CEF does not say which
-    frame asked, so a frame of another site is not named). The page gets only the files the user chose, never folders, and
+    frame asked, so a frame of another site is not named). It offers the types the field takes (#145) and
+    always "All files"; the page's words for them are passed on only as plain MIME types and extensions,
+    never as text. The page gets only the files the user chose, never folders (a notice says so, #176), and
     cannot open a save dialog (the File System Access pickers are off, `docs/privacy.md`). If the page goes away first, the choice goes nowhere.
   - Downloads (#100, decision 0007): one download per user gesture (mouse or key press sent to
     the page, or a user navigation), within 5 s; a second download from the same gesture or any

@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, App, ClipboardItem, Context, Entity, Focusable as _, IntoElement, PathPromptOptions,
-    Render, Subscription, Window, div, prelude::*,
+    AnyView, App, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
+    Subscription, Window, div, prelude::*,
 };
 use kivo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -134,6 +134,11 @@ pub struct Browser {
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
     _subscriptions: [Subscription; 10],
+}
+
+/// Whether the file dialog is Plasma's ([`upload_label`]).
+fn on_kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|names| names.split(':').any(|n| n == "KDE"))
 }
 
 impl Browser {
@@ -919,8 +924,12 @@ impl Browser {
                 return;
             }
             Event::FileChooser(chooser) => {
-                self.choose_files(tab_id, chooser, cx);
+                self.choose_files(tab_id, chooser, window, cx);
                 return;
+            }
+            Event::FolderRefused => {
+                let notice = "The page wants a whole folder. Kivo cannot upload folders yet.";
+                return self.notify_user(notice, cx);
             }
             Event::DialogReset => {
                 // CEF means its JavaScript dialogs; sign-ins have their own reset.
@@ -1264,7 +1273,13 @@ impl Browser {
 
     /// Opens the system's file dialog for a file field of the tab's page. Nothing is chosen
     /// (dropping `chooser`) if the tab is not on screen or a file dialog is open already.
-    fn choose_files(&mut self, tab_id: &str, chooser: &FileChooser, cx: &mut Context<Self>) {
+    fn choose_files(
+        &mut self,
+        tab_id: &str,
+        chooser: &FileChooser,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if !visible_tabs(&self.state).iter().any(|id| id == tab_id) {
             return;
         }
@@ -1272,11 +1287,11 @@ impl Browser {
             self.notify_user("Close the open file dialog first.", cx);
             return;
         }
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+        let picked = crate::upload::choose(crate::upload::Request {
+            parent: kivo_chrome::x11_window(window),
+            label: upload_label(&chooser.page_url, on_kde()),
             multiple: chooser.multiple,
-            prompt: Some(upload_label(&chooser.page_url).into()),
+            accept: chooser.accept.clone(),
         });
         self.choosing = Some((tab_id.to_owned(), Some(chooser.clone())));
         cx.spawn(async move |this, cx| {
@@ -1284,14 +1299,14 @@ impl Browser {
             this.update(cx, |this, cx| {
                 let chooser = this.choosing.take().and_then(|(_, chooser)| chooser);
                 match (picked, chooser) {
-                    (Ok(Ok(Some(paths))), Some(chooser)) => {
+                    (Ok(Some(paths)), Some(chooser)) => {
                         if !chooser.choose(&paths) {
                             let notice = "Files whose names are not valid UTF-8 cannot be \
                                           uploaded. Nothing was chosen.";
                             this.notify_user(notice, cx);
                         }
                     }
-                    (Ok(Err(error)), _) => {
+                    (Err(error), _) => {
                         eprintln!("app: no file dialog: {error}");
                         let notice = "The file dialog could not be opened. \
                                       Kivo needs xdg-desktop-portal for it.";
