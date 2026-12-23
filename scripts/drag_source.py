@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Drags files over a window as a file manager does on X11 (XDND 5), for `check_drop.py`: the
+arguments are URIs, each line on standard input is `move X Y`, `drop` or `leave`, and each is
+answered with a line. Needs python3-xlib."""
+
+import select
+import sys
+
+from Xlib import X, display
+from Xlib.protocol import event
+
+screen = display.Display()
+root = screen.screen().root
+source = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+atom = screen.intern_atom
+URIS = "".join(uri + "\r\n" for uri in sys.argv[1:]).encode()
+source.set_selection_owner(atom("XdndSelection"), X.CurrentTime)
+
+
+def target(x: int, y: int):
+    """The window at this place that takes drops."""
+    window = root
+    while window:
+        if window.get_full_property(atom("XdndAware"), X.AnyPropertyType):
+            return window
+        window = window.query_pointer().child
+    raise SystemExit(f"nothing takes drops at {x}, {y}")
+
+
+def send(window, name: str, *data: int) -> None:
+    values = [source.id, *data, 0, 0, 0, 0][:5]
+    message = event.ClientMessage(window=window, client_type=atom(name), data=(32, values))
+    window.send_event(message)
+    screen.flush()
+
+
+def serve(seconds: float) -> None:
+    """Hands out the list of files to whoever asks."""
+    while screen.pending_events() or select.select([screen], [], [], seconds)[0]:
+        while screen.pending_events():
+            asked = screen.next_event()
+            if asked.type != X.SelectionRequest:
+                continue
+            asked.requestor.change_property(asked.property, atom("text/uri-list"), 8, URIS)
+            asked.requestor.send_event(event.SelectionNotify(
+                time=asked.time, requestor=asked.requestor, selection=asked.selection,
+                target=asked.target, property=asked.property))
+            screen.flush()
+
+
+window = None
+for line in sys.stdin:
+    command, *place = line.split()
+    if command == "move":
+        x, y = map(int, place)
+        root.warp_pointer(x, y)
+        screen.sync()
+        if window is None:
+            window = target(x, y)
+            send(window, "XdndEnter", 5 << 24, atom("text/uri-list"))
+        send(window, "XdndPosition", 0, x << 16 | y, X.CurrentTime, atom("XdndActionCopy"))
+    elif command == "drop":
+        send(window, "XdndDrop", 0, X.CurrentTime)
+    elif command == "leave":
+        send(window, "XdndLeave")
+        window = None
+    serve(0.3)
+    print("done", flush=True)

@@ -21,6 +21,7 @@ use kivo_model::downloads::Downloads;
 use kivo_model::{
     Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
 };
+use kivo_webview::policy::DropRefused;
 use kivo_webview::{
     ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
     NotificationRequest, SignIn, VimAction, VimMode, WebView,
@@ -994,6 +995,21 @@ impl Browser {
                         waiting.or_default().push(request.clone());
                     }
                 }
+            }
+            Event::DropRefused(why) => {
+                let notice = match why {
+                    DropRefused::NotAFile => {
+                        "Folders cannot be dropped into a page yet. Nothing was dropped."
+                    }
+                    DropRefused::Name => {
+                        "Files whose names are not valid UTF-8 cannot be dropped into a page. \
+                         Nothing was dropped."
+                    }
+                    DropRefused::TooMany => {
+                        "These are too many files to drop at once. Nothing was dropped."
+                    }
+                };
+                return self.notify_user(notice, cx);
             }
             Event::NotificationRequest(request) => {
                 if let Some(allow) = self.state.site_notifications(tab_id, &request.origin) {

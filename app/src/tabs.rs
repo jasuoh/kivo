@@ -212,6 +212,7 @@ pub fn ends_download_page(event: &Event) -> bool {
         Event::LoadingChanged { .. }
         | Event::BlockedCount(_)
         | Event::DevicesReset
+        | Event::DropRefused(_)
         | Event::Tooltip(_)
         | Event::StatusMessage(_) => false,
         _ => true,

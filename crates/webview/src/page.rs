@@ -22,7 +22,9 @@ use crate::keys;
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
-use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
+use crate::policy::{
+    self, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS,
+};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
 use crate::vim::{VimAction, VimMode};
@@ -112,6 +114,8 @@ pub enum Event {
     },
     /// The page asks for the camera or the microphone: ask the user, with the origin.
     DeviceRequest(DeviceRequest),
+    /// The user dropped files on the page that it does not get.
+    DropRefused(DropRefused),
     /// The page asks to show notifications.
     NotificationRequest(NotificationRequest),
     /// The page uses the camera or the microphone, or stopped.
@@ -250,6 +254,8 @@ pub(crate) struct Shared {
     hidden: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
     pub(crate) typed: AtomicBool,
+    /// The user drags files from another program over the page.
+    file_drag: AtomicBool,
     /// A search is active in the current document.
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
@@ -315,6 +321,7 @@ impl Page {
             opened_by_page: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
             typed: AtomicBool::new(false),
+            file_drag: AtomicBool::new(false),
             finding: AtomicBool::new(false),
             scroll_to_match: AtomicBool::new(false),
             on_match: AtomicBool::new(false),
@@ -541,6 +548,45 @@ impl Page {
         if let Some(host) = self.host() {
             host.send_mouse_move_event(Some(&MouseEvent { x, y, modifiers }), leave.into());
         }
+    }
+
+    /// Files from another program are dragged onto the page: it learns their number and types, not
+    /// their names or contents.
+    pub(crate) fn files_enter(&self, files: &[String], x: i32, y: i32) {
+        let (Some(host), Some(mut data)) = (self.host(), drag_data_create()) else {
+            return;
+        };
+        for file in files {
+            data.add_file(Some(&CefString::from(file.as_str())), None);
+        }
+        self.0.file_drag.store(true, Ordering::SeqCst);
+        let event = file_drag_event(x, y);
+        host.drag_target_drag_enter(Some(&mut data), Some(&event), file_drag_operations());
+        // A page accepts files only by its answer to this.
+        host.drag_target_drag_over(Some(&event), file_drag_operations());
+    }
+
+    pub(crate) fn files_over(&self, x: i32, y: i32) {
+        if let Some(host) = self.host() {
+            host.drag_target_drag_over(Some(&file_drag_event(x, y)), file_drag_operations());
+        }
+    }
+
+    pub(crate) fn files_leave(&self) {
+        if let Some(host) = self.host() {
+            host.drag_target_drag_leave();
+        }
+        self.0.file_drag.store(false, Ordering::SeqCst);
+    }
+
+    /// The page gets the files of the last [`Page::files_enter`].
+    pub(crate) fn files_drop(&self, x: i32, y: i32) {
+        // Like typed text: a discard would lose the choice.
+        self.0.typed.store(true, Ordering::SeqCst);
+        if let Some(host) = self.host() {
+            host.drag_target_drop(Some(&file_drag_event(x, y)));
+        }
+        self.0.file_drag.store(false, Ordering::SeqCst);
     }
 
     /// The user acted on this page (click, key press, typed navigation): one download or file
@@ -846,7 +892,7 @@ wrap_client! {
             Some(PageContextMenu::new(self.shared.clone()))
         }
         fn drag_handler(&self) -> Option<DragHandler> {
-            Some(NoDropIntoPage::new())
+            Some(FilesOnly::new(self.shared.clone()))
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(PageFocusHandler::new(self.shared.clone()))
@@ -1800,8 +1846,31 @@ wrap_dialog_handler! {
     }
 }
 
+fn file_drag_event(x: i32, y: i32) -> MouseEvent {
+    MouseEvent {
+        x,
+        y,
+        modifiers: sys::cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0,
+    }
+}
+
+/// Any of them is a copy: the other program is told so whatever the page picks.
+fn file_drag_operations() -> DragOperationsMask {
+    use sys::cef_drag_operations_mask_t as Kind;
+    let all = [
+        Kind::DRAG_OPERATION_COPY,
+        Kind::DRAG_OPERATION_LINK,
+        Kind::DRAG_OPERATION_MOVE,
+    ];
+    all.into_iter()
+        .fold(Kind::DRAG_OPERATION_NONE, |a, b| a | b)
+        .into()
+}
+
 wrap_drag_handler! {
-    struct NoDropIntoPage;
+    struct FilesOnly {
+        shared: Arc<Shared>,
+    }
 
     impl DragHandler {
         fn on_drag_enter(
@@ -1810,8 +1879,8 @@ wrap_drag_handler! {
             _drag_data: Option<&mut DragData>,
             _mask: DragOperationsMask,
         ) -> i32 {
-            // Nothing is dropped into a page in M1 (chrome-internal data never).
-            1
+            // Trust: only the user's files (`Page::files_enter`), never data of the chrome.
+            (!self.shared.file_drag.load(Ordering::SeqCst)).into()
         }
     }
 }

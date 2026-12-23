@@ -73,16 +73,16 @@ def windows() -> list[str]:
     return found.stdout.split()
 
 
-def daemon() -> list[str]:
-    """The command of the desktop's side; its packages belong to the system's Python."""
+def python_with(module: str) -> str:
+    """A Python that has the module: the packages belong to the system's own."""
     for python in [sys.executable, "/usr/bin/python3", "/usr/bin/python3.12"]:
         if shutil.which(python) and not subprocess.run(
-                [python, "-c", "import dbus; from gi.repository import GLib"], capture_output=True).returncode:
-            return [python, str(Path(__file__).with_name("notification_daemon.py"))]
-    raise CheckError("python3-dbus and python3-gi are missing")
+                [python, "-c", f"import {module}"], capture_output=True).returncode:
+            return python
+    raise CheckError(f"no Python has {module}")
 
 
-def run(session: Path, bus: Path, shots: Path | None) -> None:
+def run(session: Path, bus: Path, log: Path, shots: Path | None) -> None:
     def shot(name: str) -> None:
         if shots:
             shoot(shots / f"notifications-{name}.png")
@@ -142,7 +142,9 @@ def run(session: Path, bus: Path, shots: Path | None) -> None:
 
     key("s")
     wait("the button was not pressed", lambda: "pressed settings" in bus.read_text())
-    time.sleep(2)
+    wait("Chromium did not open its window: is it closed another way now?",
+         lambda: "a window of Chromium closed" in log.read_text(errors="replace"))
+    time.sleep(1)
     check('"Settings" in a notification leaves no window open', not windows())
 
 
@@ -174,13 +176,15 @@ def main() -> int:
             {"activeSpaceId": "s", "compact": False, "spaces": [space],
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
         with bus.open("wb") as out:
-            monitor = subprocess.Popen(daemon(), stdout=out)
+            monitor = subprocess.Popen(
+                [python_with("dbus, gi._gi"), str(Path(__file__).with_name("notification_daemon.py"))],
+                stdout=out)
         wait("the desktop does not start", lambda: "ready" in bus.read_text())
         env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), KIVO_DISCARD_AFTER_SECS="1")
         with log.open("wb") as stderr:
             browser = subprocess.Popen([args.binary, *args.extra], env=env, stdout=stderr,
                                        stderr=stderr, start_new_session=True)
-        run(session, bus, args.screenshots)
+        run(session, bus, log, args.screenshots)
         if browser.poll() is not None:
             raise CheckError(f"the browser exited with {browser.returncode}")
     except (CheckError, OSError, subprocess.SubprocessError) as error:

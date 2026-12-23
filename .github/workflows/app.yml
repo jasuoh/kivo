@@ -74,6 +74,10 @@ jobs:
       - name: Camera and microphone (fake devices, against a local server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_devices.py target/debug/kivo
+      - name: Files dropped into a page (against a local server)
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-xlib
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_drop.py target/debug/kivo
       - name: Tabs, downloads, crashes and uploads in the real browser
         # The file dialog comes from the portal, which dbus-run-session starts on its own bus.
         run: |

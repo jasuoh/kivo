@@ -49,7 +49,8 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
   "Settings" does nothing: the sites are in Kivo's own settings.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
-- Uploading a whole folder and dropping files into a page do not work yet.
+- Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only
+  about 40 at once.
 - The file dialog for uploads shows all files, also when a site takes only some types. Files
   whose names are not valid UTF-8 cannot be uploaded.
 - The interface is in English.
