@@ -1,4 +1,4 @@
-use kivo_model::{Command, Effect, Icon, ModelError, Split, State, resolve_input};
+use kivo_model::{Command, Effect, Icon, ModelError, SearchEngine, Split, State};
 
 fn new_tab(state: &mut State, input: &str) -> String {
     match state
@@ -105,7 +105,10 @@ fn new_tab_resolves_input_and_appends() {
     let s = active(&state);
     assert_eq!(ids(&s.tabs), [a.as_str(), b.as_str()]);
     assert_eq!(s.tabs[0].url, "https://example.org/");
-    assert_eq!(s.tabs[1].url, resolve_input("javascript:alert(1)"));
+    assert_eq!(
+        s.tabs[1].url,
+        SearchEngine::default().search_url("javascript:alert(1)")
+    );
     assert!(s.tabs[1].url.starts_with("https://duckduckgo.com/"));
     assert_eq!(s.active_tab_id.as_deref(), Some(b.as_str()));
     assert_ne!(a, b);
@@ -141,7 +144,10 @@ fn navigate_without_active_tab_opens_a_new_tab() {
         .unwrap();
     let s = active(&state);
     assert_eq!(s.tabs.len(), 1);
-    assert_eq!(s.tabs[0].url, resolve_input("file:///etc/passwd"));
+    assert_eq!(
+        s.tabs[0].url,
+        SearchEngine::default().search_url("file:///etc/passwd")
+    );
     assert_eq!(
         effect,
         Effect::Load {
@@ -873,4 +879,49 @@ fn history_is_on_by_default_and_switches_per_space() {
     assert!(!active(&state).history);
     new_space(&mut state, "Work");
     assert!(active(&state).history);
+}
+
+#[test]
+fn settings_have_private_defaults_and_apply_at_once() {
+    let mut state = State::default();
+    assert!(!state.developer_mode);
+    assert_eq!(state.search_engine, SearchEngine::DuckDuckGo);
+    let engine = SearchEngine::Startpage;
+    state.apply(Command::SetSearchEngine { engine }).unwrap();
+    state
+        .apply(Command::SetDeveloperMode { enabled: true })
+        .unwrap();
+    assert!(state.developer_mode);
+    // The next search uses the engine, in a new tab and in the active one.
+    let first = new_tab(&mut state, "rust");
+    assert_eq!(
+        state.tab_mut(&first).unwrap().url,
+        "https://www.startpage.com/sp/search?query=rust"
+    );
+    state
+        .apply(Command::Navigate {
+            input: "gpui".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        state.tab_mut(&first).unwrap().url,
+        "https://www.startpage.com/sp/search?query=gpui"
+    );
+}
+
+#[test]
+fn clearing_all_data_gives_every_space_an_empty_storage() {
+    let mut state = State::default();
+    let work = new_space(&mut state, "Work");
+    let index = state.spaces.iter().position(|s| s.id == work).unwrap();
+    state.spaces[index].storage = Some("own".into());
+    let before = state.storages();
+    let tab = new_tab(&mut state, "a.example");
+    assert_eq!(
+        state.apply(Command::ClearBrowsingData),
+        Ok(Effect::SendState)
+    );
+    assert_eq!(state.storages().len(), 2, "still separate");
+    assert!(state.storages().is_disjoint(&before));
+    assert!(state.tab_mut(&tab).is_some(), "tabs stay");
 }
