@@ -956,7 +956,8 @@ async fn a_dialog_is_modal_to_its_tab_only(cx: &mut TestAppContext) {
         [DialogReply {
             tab_id: ids[1].clone(),
             accept: true,
-            input: String::new()
+            input: String::new(),
+            password: String::new(),
         }]
     );
     assert!(h.cx.debug_bounds(selector).is_none());
@@ -979,12 +980,14 @@ async fn a_prompt_answers_with_the_typed_text_and_escape_cancels(cx: &mut TestAp
             DialogReply {
                 tab_id: id.clone(),
                 accept: true,
-                input: "Grace".into()
+                input: "Grace".into(),
+                password: String::new(),
             },
             DialogReply {
                 tab_id: id.clone(),
                 accept: false,
-                input: String::new()
+                input: String::new(),
+                password: String::new(),
             }
         ]
     );
@@ -1019,6 +1022,90 @@ async fn repeated_dialogs_can_be_blocked(cx: &mut TestAppContext) {
         Some(true)
     );
     assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+const SIGN_IN: DialogKind = DialogKind::SignIn { proxy: false };
+
+#[gpui::test]
+async fn a_sign_in_answers_with_user_name_and_password(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_input("ada");
+    // Without a password, Enter goes on to its field instead of sending half an answer.
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(replies.borrow().len(), 0);
+    h.cx.simulate_input("s3cret");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(replies.borrow().len(), 1);
+    {
+        let replies = replies.borrow();
+        let reply = &replies[0];
+        assert!(reply.accept);
+        assert_eq!(
+            (reply.input.as_str(), reply.password.as_str()),
+            ("ada", "s3cret")
+        );
+    }
+
+    // Asked again (wrong password): empty fields; Tab moves from one to the other and back.
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_keystrokes("tab");
+    h.cx.simulate_input("pass");
+    h.cx.simulate_keystrokes("shift-tab");
+    h.cx.simulate_input("user");
+    click(&mut h, format!("dialog-ok-{id}"));
+    {
+        let replies = replies.borrow();
+        let reply = &replies[1];
+        assert_eq!(
+            (reply.input.as_str(), reply.password.as_str()),
+            ("user", "pass")
+        );
+    }
+
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_input("ada");
+    h.cx.simulate_keystrokes("escape");
+    assert!(!replies.borrow()[2].accept);
+    assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+#[gpui::test]
+async fn a_page_cannot_swap_the_sign_in_for_its_own_prompt(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_input("ada");
+    assert_eq!(
+        show(&mut h, &id, dialog(DialogKind::Prompt, "Name?")),
+        Some(false)
+    );
+    h.cx.simulate_keystrokes("tab");
+    h.cx.simulate_input("s3cret");
+    h.cx.simulate_keystrokes("enter");
+    let replies = replies.borrow();
+    assert_eq!(
+        (replies[0].input.as_str(), replies[0].password.as_str()),
+        ("ada", "s3cret")
+    );
+}
+
+#[gpui::test]
+async fn a_sign_in_of_a_hidden_tab_does_not_take_the_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    assert!(!dialog_focused(&mut h, &ids[0]));
+    let selector: &'static str = format!("dialog-{}", ids[0]).leak();
+    assert!(h.cx.debug_bounds(selector).is_none());
+    // Shown and focused with its tab.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds(selector).is_some());
+    assert!(dialog_focused(&mut h, &ids[0]));
 }
 
 #[gpui::test]

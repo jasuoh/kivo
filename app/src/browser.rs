@@ -13,11 +13,12 @@ use gpui::{
     Window, div, prelude::*,
 };
 use kivo_chrome::{
-    Chrome, DialogReply, DownloadAction, ExitFullscreen, ProtectedContentReply, Theme,
+    Chrome, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, ProtectedContentReply,
+    Theme,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
-use kivo_webview::{DownloadEvent, Event, FileChooser, JsDialog, WebView};
+use kivo_webview::{DownloadEvent, Event, FileChooser, JsDialog, SignIn, WebView};
 
 use crate::filters::FilterLists;
 use crate::session::Session;
@@ -25,8 +26,9 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
     discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
-    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, sign_in_request,
+    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
+    visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -41,6 +43,13 @@ const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
 struct Page {
     view: Entity<WebView>,
     _events: Subscription,
+}
+
+/// What a page waits on.
+enum Dialog {
+    Js(JsDialog),
+    /// Requests that one sign-in answers ([`SignIn::same_question`]); never empty.
+    SignIn(Vec<SignIn>),
 }
 
 /// The page of a closed tab whose download still runs ([`Browser::close_download_tab`]).
@@ -80,9 +89,9 @@ pub struct Browser {
     fullscreen: HashSet<String>,
     /// The visible fullscreen tabs at the last `sync`: a tab that joins them gets the notice.
     fullscreen_shown: Vec<String>,
-    /// The JavaScript dialog each tab's page waits on; the chrome draws it. Dropping one
-    /// unanswered cancels it.
-    dialogs: HashMap<String, JsDialog>,
+    /// The dialog each tab's page waits on; the chrome draws it. Dropping one unanswered
+    /// cancels it.
+    dialogs: HashMap<String, Dialog>,
     /// "Play protected content on <origin>?" prompts and the page loads that asked (#89).
     protected: ProtectedContentPrompts,
     shield_enabled: bool,
@@ -142,12 +151,15 @@ impl Browser {
             &chrome,
             window,
             |this, _, reply: &DialogReply, window, cx| {
-                if let Some(dialog) = this.dialogs.remove(&reply.tab_id) {
-                    if reply.accept {
-                        dialog.accept(&reply.input);
-                    } else {
-                        dialog.cancel();
+                match this.dialogs.remove(&reply.tab_id) {
+                    Some(Dialog::Js(dialog)) if reply.accept => dialog.accept(&reply.input),
+                    Some(Dialog::SignIn(requests)) if reply.accept => {
+                        for request in requests {
+                            request.accept(&reply.input, &reply.password);
+                        }
                     }
+                    // Dropping it cancels.
+                    _ => {}
                 }
                 if visible_tabs(&this.state).contains(&reply.tab_id) {
                     this.focus_tab(&reply.tab_id, window, cx);
@@ -751,24 +763,35 @@ impl Browser {
                     &dialog.message,
                     &dialog.default_prompt,
                 );
-                let id = tab_id.to_owned();
-                // Focus moves to the dialog only from its own page (the chrome also keeps it
-                // when the tab's previous dialog had it): a page never takes keys elsewhere.
-                let page_focused = self
-                    .pages
-                    .get(tab_id)
-                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
-                let answer = self.chrome.update(cx, |chrome, cx| {
-                    chrome.show_dialog(&id, request, page_focused, window, cx)
-                });
-                match answer {
+                match self.show_dialog(tab_id, request, window, cx) {
                     Some(true) => dialog.accept(""),
                     Some(false) => dialog.cancel(),
                     // Replaces (and so cancels) an older dialog of the tab, as the chrome does.
                     None => {
-                        self.dialogs.insert(id, dialog.clone());
+                        self.dialogs
+                            .insert(tab_id.to_owned(), Dialog::Js(dialog.clone()));
                     }
                 }
+                return;
+            }
+            Event::SignIn(request) => {
+                if let Some(Dialog::SignIn(open)) = self.dialogs.get_mut(tab_id)
+                    && open[0].same_question(request)
+                {
+                    open.push(request.clone());
+                    return;
+                }
+                let shown = sign_in_request(&request.url, request.proxy.as_deref());
+                if self.show_dialog(tab_id, shown, window, cx).is_some() {
+                    request.cancel();
+                } else {
+                    self.dialogs
+                        .insert(tab_id.to_owned(), Dialog::SignIn(vec![request.clone()]));
+                }
+                return;
+            }
+            Event::SignInReset => {
+                self.dismiss_sign_in(tab_id, window, cx);
                 return;
             }
             Event::FileChooser(chooser) => {
@@ -776,7 +799,10 @@ impl Browser {
                 return;
             }
             Event::DialogReset => {
-                self.dismiss_dialog(tab_id, cx);
+                // CEF means its JavaScript dialogs; sign-ins have their own reset.
+                if matches!(self.dialogs.get(tab_id), Some(Dialog::Js(_))) {
+                    self.dismiss_dialog(tab_id, cx);
+                }
                 return;
             }
             Event::Closed => {
@@ -830,6 +856,12 @@ impl Browser {
             event => {
                 if let Event::AddressChanged(url) = event {
                     self.protected.navigated(tab_id, url);
+                    // The page that asked is gone (it can ask while its successor loads).
+                    if let Some(Dialog::SignIn(open)) = self.dialogs.get(tab_id)
+                        && kivo_model::origin(&open[0].url) != kivo_model::origin(url)
+                    {
+                        self.dismiss_sign_in(tab_id, window, cx);
+                    }
                 }
                 if !record_page_event(&mut self.state, &mut self.committed, tab_id, event) {
                     return;
@@ -888,6 +920,38 @@ impl Browser {
             .ok();
         })
         .detach();
+    }
+
+    /// Draws a dialog over the tab; returns the answer instead if the chrome gives one at once.
+    fn show_dialog(
+        &self,
+        tab_id: &str,
+        request: DialogRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        // Focus moves to the dialog only from its own page (the chrome also keeps it when the
+        // tab's previous dialog had it): a page never takes keys elsewhere.
+        let page_focused = self
+            .pages
+            .get(tab_id)
+            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+        self.chrome.update(cx, |chrome, cx| {
+            chrome.show_dialog(tab_id, request, page_focused, window, cx)
+        })
+    }
+
+    /// Cancels the tab's open sign-in, if any. The page gets back the focus the sign-in had, so
+    /// that keys go somewhere and the next sign-in can take it.
+    fn dismiss_sign_in(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.dialogs.get(tab_id), Some(Dialog::SignIn(_))) {
+            return;
+        }
+        let focused = self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
+        self.dismiss_dialog(tab_id, cx);
+        if focused {
+            self.focus_tab(tab_id, window, cx);
+        }
     }
 
     /// Cancels the tab's pending dialog, if any (dropping it answers Cancel / Stay), and hides

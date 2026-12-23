@@ -68,6 +68,9 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// What a masked field shows for each character.
+const DOT: &str = "\u{2022}";
+
 /// The longest text the input holds, in bytes; longer typing or pasting is cut.
 pub const MAX_LEN: usize = 8 * 1024;
 
@@ -132,6 +135,8 @@ pub struct TextInput {
     /// The accessible name, set by the owner ([`TextInput::labelled`]).
     label: SharedString,
     key_shortcuts: Option<SharedString>,
+    /// A password: shown, read out and given to input methods as dots, never copied.
+    masked: bool,
     pub colors: InputColors,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -157,6 +162,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             label: SharedString::default(),
             key_shortcuts: None,
+            masked: false,
             colors,
             selected_range: 0..0,
             selection_reversed: false,
@@ -180,8 +186,50 @@ impl TextInput {
         self
     }
 
+    /// Makes it a password field ([`TextInput::masked`]).
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    /// Makes the field reachable with Tab.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus_handle = self.focus_handle.tab_stop(true);
+        self
+    }
+
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// The text as drawn: a masked field shows one dot per character.
+    fn shown(&self) -> SharedString {
+        if self.masked {
+            DOT.repeat(self.content.chars().count()).into()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    /// The offset in [`TextInput::shown`] of an offset in the text.
+    fn shown_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            self.content[..offset].chars().count() * DOT.len()
+        } else {
+            offset
+        }
+    }
+
+    /// The offset in the text of an offset in [`TextInput::shown`].
+    fn text_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            self.content
+                .char_indices()
+                .nth(offset / DOT.len())
+                .map_or(self.content.len(), |(i, _)| i)
+        } else {
+            offset
+        }
     }
 
     /// Replaces the text and selects all of it (so typing replaces it).
@@ -282,7 +330,7 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.masked && !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -290,7 +338,7 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.masked && !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
@@ -327,7 +375,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left() + self.scroll_x)
+        self.text_offset(line.closest_index_for_x(position.x - bounds.left() + self.scroll_x))
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -404,7 +452,12 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.range_from_utf16(&range_utf16);
         actual_range.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_string())
+        let text = &self.content[range];
+        Some(if self.masked {
+            DOT.repeat(text.encode_utf16().count())
+        } else {
+            text.to_string()
+        })
     }
 
     fn selected_text_range(
@@ -522,10 +575,11 @@ impl EntityInputHandler for TextInput {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.shown() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
+        let range = self.shown_offset(range.start)..self.shown_offset(range.end);
         Some(Bounds::from_corners(
             point(
                 bounds.left() - self.scroll_x + last_layout.x_for_index(range.start),
@@ -546,10 +600,11 @@ impl EntityInputHandler for TextInput {
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.shown() {
             return None;
         }
-        Some(self.offset_to_utf16(last_layout.closest_index_for_x(line_point.x + self.scroll_x)))
+        let index = last_layout.closest_index_for_x(line_point.x + self.scroll_x);
+        Some(self.offset_to_utf16(self.text_offset(index)))
     }
 }
 
@@ -599,9 +654,11 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let content = input.shown();
+        let shown =
+            |range: &Range<usize>| input.shown_offset(range.start)..input.shown_offset(range.end);
+        let selected_range = shown(&input.selected_range);
+        let cursor = input.shown_offset(input.cursor_offset());
         let colors = input.colors;
         let style = window.text_style();
 
@@ -619,7 +676,7 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+        let runs = if let Some(marked_range) = input.marked_range.as_ref().map(shown) {
             vec![
                 TextRun {
                     len: marked_range.start,
@@ -752,11 +809,17 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self.content.clone();
-        let (selected_range, reversed) = (self.selected_range.clone(), self.selection_reversed);
+        let content = self.shown();
+        let selected_range = self.shown_offset(self.selected_range.start)
+            ..self.shown_offset(self.selected_range.end);
+        let reversed = self.selection_reversed;
         div()
             .id("text-input")
-            .role(accesskit::Role::TextInput)
+            .role(if self.masked {
+                accesskit::Role::PasswordInput
+            } else {
+                accesskit::Role::TextInput
+            })
             .when(!self.label.is_empty(), |d| d.aria_label(self.label.clone()))
             .aria_value(content.clone())
             .when(!self.placeholder.is_empty(), |d| {
@@ -917,6 +980,52 @@ mod tests {
             // A multi-byte character is never split.
             input.set_text(format!("{}é", "a".repeat(MAX_LEN - 1)), cx);
             assert_eq!(input.text().len(), MAX_LEN - 1);
+        });
+    }
+
+    #[gpui::test]
+    fn a_masked_field_shows_and_gives_away_only_dots(cx: &mut TestAppContext) {
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            TextInput::new("", colors(), cx)
+                .labelled("Password")
+                .masked()
+        });
+        cx.update(|_, cx| bind_keys(cx));
+        cx.simulate_accessibility_activation();
+        cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        input.update_in(cx, |input, window, cx| {
+            window.focus(&input.focus_handle(cx), cx);
+            input.replace_text_in_range(None, "héllo\u{1f600}", window, cx);
+        });
+        cx.run_until_parked();
+        let dots = "\u{2022}".repeat(6);
+        let (_, node) = a11y_node(cx, "PasswordInput");
+        assert_eq!(node["aria"]["value"], dots.as_str());
+        let (_, run) = a11y_node(cx, "TextRun");
+        assert_eq!(run["aria"]["value"], dots.as_str());
+        input.update_in(cx, |input, window, cx| {
+            assert_eq!(input.last_layout.as_ref().unwrap().text.as_ref(), dots);
+            // What an input method can read: as many UTF-16 units, no text.
+            let read = input.text_for_range(0..7, &mut None, window, cx).unwrap();
+            assert_eq!(read, "\u{2022}".repeat(7));
+        });
+        // Neither copying nor cutting works; editing does.
+        cx.simulate_keystrokes("ctrl-a ctrl-c ctrl-x");
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(clipboard.as_deref(), Some("before"));
+        input.read_with(cx, |input, _| assert_eq!(input.text(), "héllo\u{1f600}"));
+        cx.simulate_keystrokes("end left left backspace");
+        input.read_with(cx, |input, _| assert_eq!(input.text(), "hélo\u{1f600}"));
+        // A click between two dots puts the caret between the characters.
+        cx.run_until_parked();
+        input.update_in(cx, |input, window, cx| {
+            let line = input.last_layout.as_ref().unwrap();
+            let x = line.x_for_index(2 * "\u{2022}".len());
+            let at = input.last_bounds.unwrap().origin + point(x, px(1.));
+            assert_eq!(input.index_for_mouse_position(at), "hé".len());
+            let bounds = input.last_bounds.unwrap();
+            let caret = input.bounds_for_range(2..2, bounds, window, cx).unwrap();
+            assert_eq!(caret.left(), bounds.left() + x);
         });
     }
 }

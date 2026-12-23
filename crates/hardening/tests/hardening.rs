@@ -34,6 +34,7 @@ fn required_switches_are_present() {
         "no-first-run",
         "no-pings",
         "disable-features",
+        "disable-chrome-login-prompt",
     ] {
         switch_value(name);
     }

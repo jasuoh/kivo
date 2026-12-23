@@ -92,6 +92,20 @@ pub fn dialog_request(
     }
 }
 
+/// What the chrome needs to draw a sign-in (HTTP authentication): `url` is the refused request
+/// from CEF, `proxy` the proxy if that asks. The chrome shows only the origin.
+pub fn sign_in_request(url: &str, proxy: Option<&str>) -> DialogRequest {
+    DialogRequest {
+        kind: ChromeDialogKind::SignIn {
+            proxy: proxy.is_some(),
+        },
+        url: proxy.unwrap_or(url).to_owned(),
+        page_url: String::new(),
+        message: String::new(),
+        default_prompt: String::new(),
+    }
+}
+
 /// The confirm button of the system's file dialog, the only text of ours that dialog shows. It
 /// names the page the user is on: CEF does not say which frame asked, so not "Upload to", which
 /// would be wrong for a frame of another site. A long host keeps its end, which says whose it is.
@@ -1359,5 +1373,15 @@ mod tests {
         let saved = session_state(&state, &HashMap::new());
         assert_eq!(saved.spaces[0].tabs[0].title, "Opener");
         assert_eq!(saved.spaces[0].tabs[1].title, "");
+    }
+
+    #[test]
+    fn a_sign_in_shows_the_server_or_the_proxy_that_asks() {
+        let site = sign_in_request("https://a.example/x", None);
+        assert_eq!(site.kind, ChromeDialogKind::SignIn { proxy: false });
+        assert_eq!(site.url, "https://a.example/x");
+        let proxy = sign_in_request("https://a.example/x", Some("http://proxy.example:3128"));
+        assert_eq!(proxy.kind, ChromeDialogKind::SignIn { proxy: true });
+        assert_eq!(proxy.url, "http://proxy.example:3128");
     }
 }
