@@ -263,8 +263,9 @@ for the first time with the first release.
 ## Updating CEF
 
 At least every 4 weeks, and at once for a serious Chromium security fix (`docs/privacy.md`, "Security
-trade-offs"). There is no bot for it yet (#17). If a renamed preference stops working, no page opens in a build
-with it (#146).
+trade-offs"). There is no bot for it yet (#17). If a renamed preference stops working, the pages of that storage
+stay closed (#146). The local-state preference is only checked for the shared storage, so also read the line
+`N/N hardening preferences applied` in the log.
 
 1. Raise the `cef` version in `crates/webview/Cargo.toml` and let cargo update the lockfile. The build
    downloads the new CEF to `CEF_PATH`.

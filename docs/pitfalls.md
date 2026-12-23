@@ -140,7 +140,7 @@ Format:
   list only after the drop, the next click gave the files to the page.
 - **Cause:** in GPUI 0.3 `is_hovered` and `on_drop` are false while the last input was the keyboard, and a
   file drag does not change that. On X11 it makes a drag of every list that arrives, also after the drop.
-- **Fix:** `crates/webview/src/view.rs` uses `is_hovered_at` and takes the drop itself, and any press or
+- **Fix:** #177: `crates/webview/src/view.rs` uses `is_hovered_at` and takes the drop itself, and any press or
   move without a button ends such a drag.
 - **Prevent:** a script that plays another program must behave like it: `scripts/drag_source.py` holds the
   pointer. Try input features once with the keyboard used right before.
@@ -149,5 +149,5 @@ Format:
 
 - **Symptom:** the upload dialog offered no file types although CEF passed them.
 - **Cause:** in the `cef` crate, `clone()` of a list that CEF owns gives one that reads as empty.
-- **Fix:** `std::mem::take` in `on_file_dialog` (`crates/webview/src/page.rs`).
+- **Fix:** #179: `std::mem::take` in `on_file_dialog` (`crates/webview/src/page.rs`).
 - **Prevent:** check what leaves the browser (here the call on D-Bus), not only the function before it.

@@ -229,7 +229,7 @@ the browser.** Therefore:
       copied. Kivo saves and logs neither user name nor password; Chromium keeps them in memory, per
       storage, until it quits, so spaces with their own logins do not share them. Signing in counts
       as a user gesture, so a download behind it can start.
-  - Certificate errors: Chromium's error page, without a way past it.
+  - Certificate errors: an interstitial, no silent bypass.
 - **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
   request context: cookies, site data, cache and permissions are never shared with another space.
   Popups and links opened in a new tab stay in their opener's space and storage. The profile
