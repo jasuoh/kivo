@@ -25,7 +25,7 @@ the browser.** Therefore:
   The exception (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
-  `browser.eme-widevine`. It carries no arguments and the app reads only its name. The app
+  `kivo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
@@ -44,7 +44,7 @@ the browser.** Therefore:
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
-  `chrome:`, `devtools:`, `view-source:`) becomes a search (`browser_model::resolve_input`).
+  `chrome:`, `devtools:`, `view-source:`) becomes a search (`kivo_model::resolve_input`).
   The app cancels any *top-level* navigation to another scheme; subframes may use the schemes
   real pages need (`about:srcdoc`, `blob:`, `data:`, the built-in PDF viewer). DevTools open
   only through `OpenDevTools`, never by navigation; the remote-debugging switches are removed
@@ -94,7 +94,9 @@ the browser.** Therefore:
     CEF reports when it asks (the page being left, never the model's `tab.url`, which already
     holds a typed target); another dialog without a frame URL shows "This page". Message and
     prompt default are plain text capped at 1000 characters; the `beforeunload` message is never
-    shown ("Leave site?" / "Reload site?" with Stay and Leave). A new dialog takes keyboard
+    shown ("Leave site?" / "Reload site?" with Stay and Leave). A `beforeunload` raised by a
+    cross-origin iframe is shown and counted as the top page's origin, like in Chrome (CEF names
+    no frame). A new dialog takes keyboard
     focus only if focus is already in its tab (its page or its previous dialog); otherwise it
     waits until the user activates its tab, clicks it, or focus comes back to its tab's page
     (the command bar closes). Dialogs are counted per tab and the origin of the main frame URL
@@ -132,7 +134,7 @@ the browser.** Therefore:
     otherwise only "Show in folder". The list is kept in memory only.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
     bypass.
-- **Discarded tabs.** A tab hidden for longer than the threshold (`BROWSER_DISCARD_AFTER_SECS`,
+- **Discarded tabs.** A tab hidden for longer than the threshold (`KIVO_DISCARD_AFTER_SECS`,
   default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
   its browser closed without `beforeunload`, so its renderer memory is released. The model keeps
   the tab unchanged (URL, title, favicon, pinned, space, position) and the chrome dims it. Tabs
@@ -166,7 +168,9 @@ the browser.** Therefore:
   and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
   origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
-  the opener wrote, until the popup commits another URL.
+  the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`
+  frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
+  popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a
   blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does. Like the
@@ -175,7 +179,7 @@ the browser.** Therefore:
 
 ## State (model → chrome)
 
-`browser_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
+`kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
 `shield` (`enabled`, `blocked_on_active_tab`) and `protected_content` (bool, saved only when
 true). Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
@@ -193,7 +197,7 @@ document.
 
 ## Commands (chrome → app)
 
-The chrome emits a `browser_model::Command` as a GPUI event that the app subscribes to; the
+The chrome emits a `kivo_model::Command` as a GPUI event that the app subscribes to; the
 app calls `State::apply(command)`. On
 `Err(ModelError)` the state is unchanged and the chrome shows the error's `Display` text as a
 toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chrome re-renders.

@@ -53,9 +53,10 @@ claude
 
 In Claude Code:
 
-1. Accept the **trust** dialog and the **plugin** prompt (superpowers, frontend-design).
-   If you missed it: `/plugin install superpowers@claude-plugins-official` and
-   `/plugin install frontend-design@claude-plugins-official`.
+1. Accept the **trust** dialog and the **plugin** prompt (superpowers, frontend-design, mattpocock-skills).
+   If you missed it: `/plugin install superpowers@claude-plugins-official`,
+   `/plugin install frontend-design@claude-plugins-official` and
+   `/plugin install mattpocock-skills@claude-plugins-official`.
 2. `/agents` lists `scout`, `reviewer` and `tester`. If not, you are not in the repo folder.
 
 Codex users additionally:

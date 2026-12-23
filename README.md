@@ -54,8 +54,8 @@ updater download Widevine and contact Google's update servers; until then nothin
 
 A fresh profile, a page with typing and two minutes idle: the browser connects
 to local hosts only. No network-time ping, no spellcheck dictionary, no Gemini component, nothing
-to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats that check (by
-hand, not yet in CI), and every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
+to a Google host. [`scripts/check_network.py`](scripts/check_network.py) repeats that check
+in CI on every pull request, and every switch and preference behind it is listed with its source in [`docs/privacy.md`](docs/privacy.md).
 
 Pages never control the browser. They cannot reach the interface, take its shortcuts, open
 windows without a click, start DevTools, download without a click or launch programs, and they close only the tabs
@@ -91,7 +91,7 @@ On Linux with Rust:
 ```bash
 python3 scripts/fetch_filters.py   # once: the filter lists, into data/raw/
 export CEF_PATH=$HOME/.cache/cef   # Chromium (about 1 GB) is downloaded here once
-cargo run -p browser-app
+cargo run -p kivo
 ```
 
 With only `make` and Docker or Podman, no root ([`docs/docker.md`](docs/docker.md)):
@@ -101,7 +101,7 @@ make run    # the browser on your desktop; make test runs all checks
 ```
 
 On a 42 school machine use `make run-42`: cache and build go to `/goinfre/$USER`. The interface
-alone, without Chromium: `cargo run -p browser-chrome --example demo`.
+alone, without Chromium: `cargo run -p kivo-chrome --example demo`.
 
 ## How it is built
 

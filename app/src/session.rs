@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use browser_model::State;
+use kivo_model::State;
 
 use crate::tabs::restored;
 
@@ -88,7 +88,7 @@ fn protected_content_lost(raw: Option<&str>, state: &State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use browser_model::Command;
+    use kivo_model::Command;
     use std::fs;
 
     struct TempDir(PathBuf);

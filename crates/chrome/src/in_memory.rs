@@ -5,8 +5,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use browser_model::{Command, State};
 use gpui::{App, Entity, Subscription};
+use kivo_model::{Command, State};
 
 use crate::Chrome;
 

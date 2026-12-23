@@ -1,4 +1,4 @@
-use browser_model::{DEFAULT_SEARCH_URL, resolve_input};
+use kivo_model::{DEFAULT_SEARCH_URL, resolve_input};
 
 fn search(q: &str) -> String {
     format!("{DEFAULT_SEARCH_URL}{q}")
@@ -362,7 +362,7 @@ fn http_urls_are_stored_serialized() {
 
 #[test]
 fn origins_ignore_path_and_user_info() {
-    use browser_model::origin;
+    use kivo_model::origin;
     assert_eq!(origin("https://bank.example/a?b#c"), "https://bank.example");
     assert_eq!(
         origin("https://user:pw@bank.example:8443/"),

@@ -26,11 +26,11 @@ column, use that one; the other column is for working on one part only.
 | Purpose | Whole repository | One part only |
 |---|---|---|
 | Install | `cargo fetch` | |
-| Dev server | `cargo run -p browser-app` (the real browser) | `cargo run -p browser-chrome --example demo` (chrome only, in-memory state, no CEF) |
-| Test | `cargo test --workspace` | `cargo test -p browser-<crate>` |
-| Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | `cargo clippy -p browser-<crate> -- -D warnings` |
+| Dev server | `cargo run -p kivo` (the real browser) | `cargo run -p kivo-chrome --example demo` (chrome only, in-memory state, no CEF) |
+| Test | `cargo test --workspace` | `cargo test -p kivo-<crate>` |
+| Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings` | `cargo clippy -p kivo-<crate> -- -D warnings` |
 | Format | `cargo fmt --all` | |
-| Build | `cargo build --release -p browser-app` | |
+| Build | `cargo build --release -p kivo` | |
 <!-- /project-init:commands -->
 
 No root or host tools (only `make` + Docker/Podman)? `make help` runs the Rust commands in a container: [`docs/docker.md`](docs/docker.md).
@@ -38,7 +38,7 @@ Set `CEF_PATH=$HOME/.cache/cef` in every shell (and worktree): the first build d
 Chromium Embedded Framework (~1 GB unpacked) there once instead of into each `target/`.
 On Linux, GPUI needs the system packages listed in `.github/actions/system-packages/action.yml`
 (the `Dockerfile` has them).
-Running as root (containers) needs `-- --no-sandbox` after `cargo run -p browser-app`
+Running as root (containers) needs `-- --no-sandbox` after `cargo run -p kivo`
 (containers only; never on a desktop or in release builds).
 
 ## 3. Working style

@@ -3,7 +3,7 @@
 # the `single` webview example with an unpacked extension on an existing Xvfb display, prints the
 # page titles (the probe extension and the test page report their findings there) and saves a
 # screenshot. Never use a real profile: the profile lives in a fresh temporary directory.
-# Build first: cargo build -p browser-webview --example single
+# Build first: cargo build -p kivo-webview --example single
 # React page: react/build.sh builds testpage/react-app.js and React DevTools; then pass page
 # react.html and the extension directory build.sh prints.
 # Usage: DISPLAY=:19 PORT=3019 [NO_SANDBOX=1] run.sh <unpacked-extension-dir> [page] [seconds]
@@ -11,7 +11,7 @@ set -eu
 ext=$(cd "$1" && pwd); page=${2:-index.html}; secs=${3:-15}; port=${PORT:-3019}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 bin="$root/target/debug/examples/single"
-[ -x "$bin" ] || { echo "missing $bin: cargo build -p browser-webview --example single" >&2; exit 1; }
+[ -x "$bin" ] || { echo "missing $bin: cargo build -p kivo-webview --example single" >&2; exit 1; }
 command -v import > /dev/null || { echo "missing import (ImageMagick)" >&2; exit 1; }
 [ -n "${DISPLAY:-}" ] || { echo "set DISPLAY to an Xvfb display" >&2; exit 1; }
 out=$(mktemp -d)

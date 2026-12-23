@@ -58,6 +58,11 @@ pub fn blocked_answer(kind: DialogKind) -> bool {
     matches!(kind, DialogKind::Alert | DialogKind::Leave { .. })
 }
 
+/// The title of a dialog from `origin`, also the name of its text field without a message.
+pub(crate) fn says(origin: &str) -> String {
+    format!("{origin} says")
+}
+
 /// What the chrome shows as the dialog's sender: the WHATWG origin of `url`,
 /// `scheme://host[:port]` with a punycode host, never a path, query or user info. Opaque
 /// origins show only the scheme (`data:`, `file:`, `blob:`), `about:blank` and `about:srcdoc`

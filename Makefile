@@ -28,7 +28,7 @@ CACHE_DIRS = home smoke-home cargo cef target
 # Extra flags for `$(ENGINE) build` and `$(ENGINE) run` (e.g. a proxy or `--network host`).
 BUILD_FLAGS ?=
 RUN_FLAGS ?=
-# Arguments for browser-app in `run` and `smoke`, e.g. ARGS=https://example.org
+# Arguments for kivo in `run` and `smoke`, e.g. ARGS=https://example.org
 ARGS ?=
 SMOKE_SECONDS ?= 20
 
@@ -63,24 +63,24 @@ CONTAINER = $(ENGINE) $(ENGINE_FLAGS) run --rm --init $(TTY) $(USER_FLAGS) --hos
 	$(RUN_FLAGS)
 
 # The scripts below contain no single quotes: they run as bash -c '...' bash $(ARGS), so ARGS
-# reach browser-app as "$$@" with the host shell's quoting.
-# Headless start under Xvfb: pass if browser-app still runs after SMOKE_SECONDS or exited 0.
-SMOKE_SCRIPT = cargo build -p browser-app || exit 1; \
+# reach kivo as "$$@" with the host shell's quoting.
+# Headless start under Xvfb: pass if kivo still runs after SMOKE_SECONDS or exited 0.
+SMOKE_SCRIPT = cargo build -p kivo || exit 1; \
 	Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & xvfb=$$!; export DISPLAY=:99; \
 	for i in $$(seq 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.1; done; \
-	"$$CARGO_TARGET_DIR/debug/browser-app" --no-sandbox "$$@" & app=$$!; \
+	"$$CARGO_TARGET_DIR/debug/kivo" --no-sandbox "$$@" & app=$$!; \
 	for i in $$(seq $(SMOKE_SECONDS)); do kill -0 $$app 2>/dev/null || break; sleep 1; done; \
 	mkdir -p .playwright-cli; import -window root .playwright-cli/docker-smoke.png; \
 	if kill -0 $$app 2>/dev/null; then echo "smoke: pass (still running after $(SMOKE_SECONDS)s)"; \
 	kill $$app; wait $$app; status=0; \
-	else wait $$app; status=$$?; echo "smoke: browser-app exited with $$status"; fi; \
+	else wait $$app; status=$$?; echo "smoke: kivo exited with $$status"; fi; \
 	echo "smoke: screenshot in .playwright-cli/docker-smoke.png"; kill $$xvfb; exit $$status
 
 # The host's Xauthority with every entry made valid for any hostname (the container has its own).
 RUN_SCRIPT = if [ -f /tmp/host-xauth ]; then \
 	xauth -f /tmp/host-xauth nlist | sed "s/^..../ffff/" | xauth -f /tmp/.Xauthority nmerge -; \
 	export XAUTHORITY=/tmp/.Xauthority; fi; \
-	exec cargo run -p browser-app -- --no-sandbox "$$@"
+	exec cargo run -p kivo -- --no-sandbox "$$@"
 
 .DEFAULT_GOAL := help
 .PHONY: help image prepare test lint fmt build shell run smoke clean
@@ -123,13 +123,13 @@ lint: prepare ## cargo fmt --check and clippy -D warnings
 fmt: prepare ## cargo fmt --all
 	$(CONTAINER) $(IMAGE) cargo fmt --all
 
-build: prepare ## Release build of browser-app (binary in the cache: target/release)
-	$(CONTAINER) $(IMAGE) cargo build --release -p browser-app
+build: prepare ## Release build of kivo (binary in the cache: target/release)
+	$(CONTAINER) $(IMAGE) cargo build --release -p kivo
 
 shell: prepare ## Interactive shell in the container
 	$(CONTAINER) $(IMAGE) bash
 
-run: prepare ## Start browser-app on the host's X11 display (Wayland: XWayland)
+run: prepare ## Start kivo on the host's X11 display (Wayland: XWayland)
 	@[ -n "$(DISPLAY)" ] || { echo "DISPLAY is not set: run this from a graphical session" >&2; exit 1; }
 	xauth="$(XAUTH)"; if [ -f "$$xauth" ]; then set -- -v "$$xauth:/tmp/host-xauth:ro"; else set --; fi; \
 	$(CONTAINER) --ipc=host -e DISPLAY="$(DISPLAY)" -v /tmp/.X11-unix:/tmp/.X11-unix:ro "$$@" \

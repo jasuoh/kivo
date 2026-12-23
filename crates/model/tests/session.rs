@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use browser_model::{Command, DEFAULT_SEARCH_URL, Icon, Space, Split, State, Tab, resolve_input};
+use kivo_model::{Command, DEFAULT_SEARCH_URL, Icon, Space, Split, State, Tab, resolve_input};
 
 /// A fresh, empty directory under the system temp dir, removed again on drop.
 struct TempDir(PathBuf);
@@ -19,7 +19,7 @@ impl Drop for TempDir {
 }
 
 fn temp_dir() -> TempDir {
-    let dir = std::env::temp_dir().join(format!("browser-model-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("kivo-model-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
     TempDir(dir)
 }
