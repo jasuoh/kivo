@@ -65,7 +65,8 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
 - Typing narrows the labels down; a complete label clicks. Esc, scrolling, a click or a page change
   removes the labels.
 - Kivo draws the labels over the page. The page is not changed.
-- Before the click Kivo asks again where the element is. If it is gone, nothing is clicked.
+- Before the click Kivo asks again where that same element is. If it is gone or now holds
+  something else, nothing is clicked.
 - The click is an ordinary mouse click at that spot, so all existing rules for clicks (popups,
   downloads, new tabs) apply unchanged.
 
@@ -75,13 +76,16 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
   sidebar keep their own keys. Keys with Ctrl, Alt or Command, and keys not in the table, go on as
   they do today.
 - **Insert mode** starts with `i`, or by itself when a text field in the page has focus. It ends
-  with `Esc`, or by itself when the field loses focus. That `Esc` is not sent to the page; in normal
+  with `Esc`, with a click elsewhere, or on a new page once no key was typed for a second. A page
+  that moves focus away cannot end it, or the rest of the typed text would run as commands. That `Esc` is not sent to the page; in normal
   mode `Esc` is, so sites can still close their own dialogs.
 - **When in doubt, the key goes to the page:** if the page does not answer in time, or focus is in
   a frame from another site, Kivo treats it as typing. The built-in PDF viewer is such a frame.
 - That `Esc` also takes the focus out of the field, as in Vimium, so the next key is not seen as
   typing. This uses the same isolated script (not part of the throwaway test).
 - Escape leaves fullscreen first, as today, whatever the mode.
+- **Known limit:** something that only looks like a text field but takes no focus is not one for Kivo.
+  The label then says "Normal", and `i` switches by hand.
 - Sites with their own single-key shortcuts (GitHub, Gmail) need `i` first.
 - **Indicator:** a small "Normal" or "Insert" label in the bottom left corner of the page card, also
   in compact mode. Only while the mode is on. No animation.
@@ -106,7 +110,7 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
   isolated world the page cannot see or change, and only when Kivo asks. Kivo asks for the focus
   before it acts on a key in normal mode, and keeps later keys in order until the answer is there.
 - `docs/contracts/bridge.md`: add this as a named exception to "no JavaScript-to-native bridge".
-  Answers are untrusted data: only positions and "is a text field focused", with a cap on their
+  Answers are untrusted data: only positions, "is it a link" and "is a text field focused", with a cap on their
   number and size, never a command or text to show. The new command, state field and Ctrl+F are
   added there too.
 
@@ -132,7 +136,7 @@ Not tested: real websites, a busy page, `F` and find in page. The test code was 
 |---|---|
 | `x` closes a tab with one key and Kivo cannot bring it back | reopen closed tab, `X` and Ctrl+Shift+T for everyone; the list lives in memory only and is emptied with the space's history |
 | Reserving Ctrl+F would break search in web editors | the page gets it first (above) |
-| Waiting for the page's answer on every key would slow down typing | in insert mode keys go straight to the page; Kivo asks afterwards whether the field still has focus |
+| Waiting for the page's answer on every key would slow down typing | in insert mode keys go straight to the page, without asking |
 | A page stopped in the debugger never answers | after a short wait the key goes to the page; the browser never hangs |
 | The search text could follow the user into another space | it belongs to the tab, is never saved and goes away with the tab |
 | After closing the command bar the page must have focus again, or the keys do nothing | part of the live check; #78 covers the known case |
@@ -147,7 +151,7 @@ numbers. They can follow when someone asks.
 - In the running app: read, search, follow links and switch tabs without the mouse on five
   real sites; fill in a login form
   without triggering a command; restart and find the mode still on.
-- With the mode off, no key behaves differently, except the new Ctrl+F.
+- With the mode off, no key behaves differently, except the new Ctrl+F and Ctrl+Shift+T.
 
 ## Left to the builder
 
