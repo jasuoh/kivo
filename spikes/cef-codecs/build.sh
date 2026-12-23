@@ -20,11 +20,14 @@ src=$work/chromium/src
 release=$src/out/Release_GN_x64
 free=$src/out/ffmpeg_free
 result=$work/result
+fetched=$work/fetched-$cef_commit
 
+# HEVC is off: codec support would switch it on, and its patents are licensed separately.
 # Test settings: no PGO, ThinLTO or symbols, to save hours and memory. A release build needs them back.
 export GN_DEFINES="is_official_build=true use_sysroot=true symbol_level=0 is_cfi=false \
 use_thin_lto=false chrome_pgo_phase=0 \
-proprietary_codecs=true ffmpeg_branding=Chrome is_component_ffmpeg=true"
+proprietary_codecs=true ffmpeg_branding=Chrome is_component_ffmpeg=true \
+enable_hevc_parser_and_hw_decoder=false"
 export GN_OUT_CONFIGS=Release_GN_x64
 
 fail() {
@@ -42,16 +45,22 @@ fetch() {
   [ "$(id -u)" != 0 ] || fail "run as a normal user, not as root"
   case $work in *[[:space:]]*) fail "WORK_DIR must not contain spaces: $work" ;; esac
   mkdir -p "$work"
+  # Without history automate-git.py takes any existing checkout as complete, even one that broke off
+  # half way, so an unfinished one is downloaded again.
+  [ -f "$fetched" ] || rm -rf "$work/chromium"
   local ram_gb disk_gb
   ram_gb=$(awk '/^MemTotal/ {print int($2 / 1000 / 1000)}' /proc/meminfo)
   disk_gb=$(df --output=avail -BG "$work" | tail -1 | tr -dc 0-9)
   [ "$ram_gb" -ge 16 ] || fail "$ram_gb GB RAM, CEF asks for at least 16 (WSL: raise memory in .wslconfig)"
-  # Only before the first checkout, which itself uses most of that space.
-  [ -d "$src" ] || [ "$disk_gb" -ge 200 ] || fail "$disk_gb GB free in $work, CEF asks for 200"
+  # Only until the checkout is complete, which itself uses most of that space.
+  [ -f "$fetched" ] || [ "$disk_gb" -ge 200 ] || fail "$disk_gb GB free in $work, CEF asks for 200"
 
   curl -fsSL -o "$work/automate-git.py" \
     "https://raw.githubusercontent.com/chromiumembedded/cef/$cef_commit/tools/automate/automate-git.py"
-  automate --no-build --no-distrib
+  if [ ! -f "$fetched" ]; then
+    automate --no-build --no-distrib
+    touch "$fetched"
+  fi
 
   # GN only warns about an unknown argument, so a renamed one would show up after hours.
   grep -q is_component_ffmpeg "$src/third_party/ffmpeg/ffmpeg_options.gni" ||
@@ -62,7 +71,7 @@ fetch() {
 }
 
 build() {
-  [ -d "$src/cef" ] || fail "no sources in $src: run '$0 fetch' first"
+  [ -f "$fetched" ] || fail "no complete sources in $work: run '$0 fetch' first"
   automate --no-update --force-build --build-target=cefsimple \
     --client-distrib-only --no-distrib-archive --distrib-subdir=kivo_codecs
   [ -f "$release/libffmpeg.so" ] || fail "FFmpeg was linked into libcef.so, not built as libffmpeg.so"
@@ -129,7 +138,7 @@ make_page() {
 
 run_test() {
   # An argument tests any other CEF directory with a cefsimple in it, such as the official client build.
-  local dir missing library
+  local dir missing library line
   dir=$(mktemp -d)
   # shellcheck disable=SC2064 # expand now: dir is local
   trap "rm -rf '$dir'" EXIT
@@ -143,7 +152,8 @@ run_test() {
     missing=$(missing_symbols "$result/app" "$result/$library/libffmpeg.so")
     [ -z "$missing" ] || fail "$library/libffmpeg.so lacks: $missing"
     cp "$result/$library/libffmpeg.so" "$result/app/"
-    echo "$library: $(decode "$result/app" "$dir/page.html")"
+    line=$(decode "$result/app" "$dir/page.html")
+    echo "$library: $line"
   done
 }
 

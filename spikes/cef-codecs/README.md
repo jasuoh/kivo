@@ -16,7 +16,8 @@ spikes/cef-codecs/build.sh test    # prints two lines
 ```
 
 Everything goes to `~/kivo-cef` (change it with `WORK_DIR`); delete that folder to undo it. After an
-interruption run the same step again.
+interruption run the same step again; `fetch` then downloads Chromium from the start, `build` goes on
+where it stopped.
 
 **On Windows:** install WSL 2 with `wsl --install -d Ubuntu-24.04` and clone the repository inside
 Ubuntu, not under `/mnt/c`. WSL gets only half of the PC's RAM by default. To change that, put this in
