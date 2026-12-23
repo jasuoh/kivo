@@ -321,9 +321,7 @@ pub fn close_page_opened_tab(
     let space = space_of(state, tab_id);
     let was_active =
         space.is_some_and(|si| state.spaces[si].active_tab_id.as_deref() == Some(tab_id));
-    let effect = state.apply(Command::CloseTab {
-        tab_id: tab_id.to_owned(),
-    })?;
+    let effect = state.close_tab(tab_id)?;
     if let (true, Some(si), Some(opener)) = (was_active, space, opener)
         && space_of(state, opener) == Some(si)
     {
@@ -347,6 +345,17 @@ pub fn reopen_url(
         .flat_map(|s| s.pinned.iter().chain(&s.tabs))
         .find(|t| t.id == tab_id)?;
     Some(committed.get(tab_id).unwrap_or(&tab.url).clone())
+}
+
+/// Before the user closes a tab: puts the URL its page committed into the state, so that
+/// `ReopenTab` loads that page and not a typed target that was still pending. A tab that never
+/// committed a page keeps its target.
+pub fn show_committed_url(state: &mut State, committed: &HashMap<String, String>, tab_id: &str) {
+    if let Some(url) = committed.get(tab_id)
+        && let Some(tab) = state.tab_mut(tab_id)
+    {
+        tab.url = url.clone();
+    }
 }
 
 /// Applies a page event like [`apply_tab_event`] and, for an accepted `AddressChanged`, records
@@ -1007,6 +1016,7 @@ mod tests {
         let p = state.open_page_tab(&a, "https://p.example/", true).unwrap();
         let effect = close_page_opened_tab(&mut state, &p, Some(&a)).unwrap();
         assert_eq!(effect, Effect::Closed { tab_ids: vec![p] });
+        assert!(state.closed.is_empty(), "only the user's own closes");
         assert_eq!(
             visible_tabs(&state),
             std::slice::from_ref(&a),
@@ -1030,6 +1040,23 @@ mod tests {
             .unwrap();
         close_page_opened_tab(&mut state, &p, Some(&c)).unwrap();
         assert_eq!(visible_tabs(&state), [c]);
+    }
+
+    #[test]
+    fn a_closed_tab_reopens_at_the_page_it_showed() {
+        let (mut state, ids) = with_tabs(&["a.example", "b.example"]);
+        let committed = HashMap::from([(ids[1].clone(), "https://b.example/".to_string())]);
+        // Typed, but the page never got there.
+        let input = "https://pending.example/".into();
+        state.apply(Command::Navigate { input }).unwrap();
+        for (tab_id, url) in [
+            (ids[1].clone(), "https://b.example/"),
+            (ids[0].clone(), "https://a.example/"),
+        ] {
+            show_committed_url(&mut state, &committed, &tab_id);
+            state.apply(Command::CloseTab { tab_id }).unwrap();
+            assert_eq!(state.closed.last().unwrap().url, url);
+        }
     }
 
     #[test]

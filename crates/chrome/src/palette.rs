@@ -256,6 +256,15 @@ pub fn suggestions(
             true,
         ),
         (
+            "Reopen closed tab",
+            "Ctrl+Shift+T",
+            Command::ReopenTab,
+            state
+                .closed
+                .iter()
+                .any(|c| c.space_id == state.active_space_id),
+        ),
+        (
             "Open DevTools",
             "",
             Command::OpenDevTools,
@@ -607,6 +616,25 @@ mod tests {
                 input: Some("privacy browser".into())
             }
         );
+    }
+
+    #[test]
+    fn a_closed_tab_of_the_active_space_can_be_reopened() {
+        let mut state = state_with_tabs();
+        let offered = |state: &State| {
+            let s = suggestions("reopen", BarMode::Navigate, state, &[], &palette(), 200, 8);
+            s.into_iter().find(|s| s.command == Command::ReopenTab)
+        };
+        assert_eq!(offered(&state), None);
+        let tab_id = "https://rust-lang.org/".into();
+        state.apply(Command::CloseTab { tab_id }).unwrap();
+        let row = offered(&state).unwrap();
+        assert_eq!(
+            (row.label.as_str(), row.detail.as_str()),
+            ("Reopen closed tab", "Ctrl+Shift+T")
+        );
+        state.closed[0].space_id = "another".into();
+        assert_eq!(offered(&state), None);
     }
 
     #[test]

@@ -38,6 +38,21 @@ pub struct State {
     /// Where typed words are searched.
     #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
     pub search_engine: SearchEngine,
+    /// The tabs the user closed, newest last, for [`Command::ReopenTab`]. In memory only.
+    #[serde(skip)]
+    pub closed: Vec<ClosedTab>,
+}
+
+/// A tab the user closed: what it takes to open it again at its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosedTab {
+    pub space_id: String,
+    /// Position in the space's `pinned` or `tabs`.
+    pub index: usize,
+    pub pinned: bool,
+    /// `http(s)` only.
+    pub url: String,
+    pub title: String,
 }
 
 /// A space: its own pinned tabs, tabs, active tab and split view.
@@ -162,6 +177,8 @@ pub enum Command {
     CloseTab {
         tab_id: String,
     },
+    /// Open the last closed tab of the active space again, at its old place.
+    ReopenTab,
     MoveTab {
         tab_id: String,
         to_space_id: String,
