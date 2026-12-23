@@ -167,15 +167,15 @@ gh pr create --title "feat: login form" --body-file pr.md --label needs-review  
 
 - CI must be green (or, [when GitHub starts no jobs](#when-github-starts-no-ci-jobs), the same checks run
   locally). Red CI → `gh-fix-ci`. Review comments → `gh-address-comments`.
-- The **lead** merges (GitHub Free private repos have no branch protection, so nothing
-  enforces this except the team):
+- The **lead** merges (`main` has no branch protection yet, so nothing enforces this except
+  the team):
 
   ```bash
   gh pr merge 34 --squash --delete-branch --match-head-commit <reviewed-sha>
   ```
 
   `--match-head-commit` refuses the merge if someone pushed after the review.
-- If your plan has branch protection (Settings → Branches: required check `ci`, one approval
+- With branch protection (Settings → Branches: required check `ci`, one approval
   that new commits dismiss), auto-merge is allowed, still bound to the reviewed SHA:
   `gh pr merge 34 --auto --squash --delete-branch --match-head-commit <reviewed-sha>`.
 
@@ -201,8 +201,8 @@ Releases are built by CI from a tag and stay drafts until a person publishes the
 
 1. Tag the merged commit on `main` and push the tag (the tag is the version):
    `git fetch origin && git tag -a v0.1.0 origin/main -m "v0.1.0" && git push origin v0.1.0`.
-2. The `release` workflow builds the Linux package, fetches the current filter lists, writes
-   `SHA256SUMS` and creates a **draft** release named after the tag (a tag with a suffix, like
+2. The `release` workflow refuses a tag whose commit is not on `main`. Then it builds the Linux
+   package with the current filter lists, writes `SHA256SUMS` and creates a **draft** release named after the tag (a tag with a suffix, like
    `v0.1.0-beta.1`, as a pre-release). Watch it under Actions. If GitHub starts no runs, build the
    same files yourself, see below.
 3. Check the draft: download `kivo-linux-x86_64.tar.xz` and `SHA256SUMS`, run
@@ -227,10 +227,10 @@ than the image's.
 
 ## When GitHub starts no CI jobs
 
-Since 2026-12-23 every job fails at once because of the account's billing, and the owner decided to
-go on with local checks. Look at the job's annotation first: if it names payments or the spending
-limit, the red check says nothing about the change. Then run what the workflows run and put the
-results into the PR:
+On 2026-12-23 every job failed at once for some hours because of the account's billing
+([`pitfalls.md`](pitfalls.md)). If that happens again, look at the job's annotation first: if it names
+payments or the spending limit, the red check says nothing about the change. Then run what the
+workflows run and put the results into the PR:
 
 | Change | Run |
 |---|---|
@@ -242,9 +242,17 @@ results into the PR:
 | Markdown, YAML | `npx markdownlint-cli2@0.24.0`, `pipx run yamllint==1.38.0 --strict .` |
 | `Dockerfile`, `Makefile`, other files | the steps of `docker.yml` and `ci.yml` |
 
-GitHub's standard runners are free for public repositories, so this should end once the repository is
-public. Check then that all workflows pass. `release` has never run on GitHub: it starts only with a
-pushed `v*` tag, so its first run is the first release.
+The repository is public and GitHub's standard runners are free for public repositories, so this
+should stay an exception.
+
+## Which workflows run when
+
+`ci` and `app` run on every pull request. `package`, `docker` and `audit` run on a pull request only
+when it touches their files (`paths` in the workflow), so they cannot be required checks. `package`
+also runs on every push to `main`: a package that grew over its budget through code alone shows up
+there. A pull request that changes `release.yml` or `scripts/release.sh` runs the release build
+without creating a draft; the draft itself is only created for a pushed `v*` tag, so that part runs
+for the first time with the first release.
 
 ## Updating CEF
 
