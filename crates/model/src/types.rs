@@ -19,6 +19,10 @@ pub struct State {
     /// Google's Widevine CDM. Off by default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected_content: bool,
+    /// The user turned on security updates (#29): the browser fetches the current CRLSet and
+    /// certificate data from Google. Off by default; written to the session only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub security_updates: bool,
     /// The storage of every space without its own ([`Space::storage`]); `None` is the engine's
     /// default one. Clearing the shared site data replaces it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -246,6 +250,11 @@ pub enum Command {
     OpenSettings,
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
     SetProtectedContent {
+        enabled: bool,
+    },
+    /// Turn security updates (CRLSet, certificate data) on or off (#29). Off stops new requests at
+    /// once; on takes effect at the next start.
+    SetSecurityUpdates {
         enabled: bool,
     },
     ContentBounds {

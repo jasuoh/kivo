@@ -107,6 +107,7 @@ impl Default for State {
                 blocked_on_active_tab: 0,
             },
             protected_content: false,
+            security_updates: false,
             shared_storage: None,
             onboarding: false,
             developer_mode: false,
@@ -359,6 +360,10 @@ impl State {
             }
             Command::SetProtectedContent { enabled } => {
                 self.protected_content = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::SetSecurityUpdates { enabled } => {
+                self.security_updates = enabled;
                 Ok(Effect::SendState)
             }
             Command::GoBack => Ok(Effect::GoBack {

@@ -335,6 +335,22 @@ pub fn suggestions(
                 true,
             )
         },
+        // Security updates (#29): what it asks, and when it starts, is in the label.
+        if state.security_updates {
+            (
+                "Turn off security updates",
+                "",
+                Command::SetSecurityUpdates { enabled: false },
+                true,
+            )
+        } else {
+            (
+                "Turn on security updates (from Google, after a restart)",
+                "",
+                Command::SetSecurityUpdates { enabled: true },
+                true,
+            )
+        },
     ];
     for (label, detail, command, available) in actions {
         if available && label.to_lowercase().contains(&needle) {
@@ -579,7 +595,8 @@ mod tests {
                 "New space",
                 "Toggle compact mode",
                 "Open DevTools",
-                "Allow protected content (DRM)"
+                "Allow protected content (DRM)",
+                "Turn on security updates (from Google, after a restart)"
             ]
         );
         let s = suggestions("", BarMode::NewTab, &state, &[], &palette(), 200, 2);
@@ -610,6 +627,34 @@ mod tests {
             s.last().unwrap().command,
             Command::SetProtectedContent { enabled: false }
         );
+    }
+
+    #[test]
+    fn security_updates_are_switched_on_and_off_in_the_command_bar() {
+        let mut state = State::default();
+        let find = |state: &State| {
+            let s = suggestions(
+                "security updates",
+                BarMode::Navigate,
+                state,
+                &[],
+                &palette(),
+                200,
+                8,
+            );
+            s.last().unwrap().clone()
+        };
+        let on = find(&state);
+        // What it does and where it asks is in the label: the user decides on it.
+        assert_eq!(
+            on.label,
+            "Turn on security updates (from Google, after a restart)"
+        );
+        assert_eq!(on.command, Command::SetSecurityUpdates { enabled: true });
+        state.security_updates = true;
+        let off = find(&state);
+        assert_eq!(off.label, "Turn off security updates");
+        assert_eq!(off.command, Command::SetSecurityUpdates { enabled: false });
     }
 
     #[test]

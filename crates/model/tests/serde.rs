@@ -33,6 +33,7 @@ fn contract_example() -> State {
             blocked_on_active_tab: 12,
         },
         protected_content: false,
+        security_updates: false,
         shared_storage: None,
         ..State::default()
     }

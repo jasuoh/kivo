@@ -49,6 +49,10 @@ pub struct Chrome {
     fullscreen_notice: Option<u64>,
     fade: Fade,
     toast: Option<(String, u64)>,
+    /// The running build is outdated ([`Chrome::set_build_outdated`]).
+    build_outdated: bool,
+    /// The user closed that notice; it stays away until the browser restarts.
+    build_notice_dismissed: bool,
     toast_generation: u64,
     /// Space a keyboard switch (Ctrl+1..9) is heading to: shown without the cross-fade.
     /// Cleared by the next state update, whether or not the switch landed.
@@ -323,6 +327,8 @@ impl Chrome {
                 generation: 0,
             },
             toast: None,
+            build_outdated: false,
+            build_notice_dismissed: false,
             toast_generation: 0,
             instant_switch: None,
             peek: Peek {
@@ -595,6 +601,15 @@ impl Chrome {
     ) {
         if self.protected_prompts != prompts {
             self.protected_prompts = prompts;
+            cx.notify();
+        }
+    }
+
+    /// Whether the running build is outdated (#29): the sidebar then shows a quiet notice until
+    /// the user dismisses it, for this run.
+    pub fn set_build_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
+        if self.build_outdated != outdated {
+            self.build_outdated = outdated;
             cx.notify();
         }
     }
@@ -1769,8 +1784,59 @@ impl Chrome {
                 d.child(div().h(px(1.)).bg(look.line))
                     .child(self.downloads_panel(cx))
             })
+            .when(self.build_outdated && !self.build_notice_dismissed, |d| {
+                d.child(div().h(px(1.)).bg(look.line))
+                    .child(self.build_notice(cx))
+            })
             .child(div().h(px(1.)).bg(look.line))
             .child(switcher)
+    }
+
+    /// "This version is more than 60 days old" at the bottom of the sidebar (#29).
+    fn build_notice(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        const TITLE: &str = "Kivo needs an update";
+        const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
+        let t = self.theme.clone();
+        let look = self.look();
+        let dismiss = self
+            .icon_button("build-outdated-dismiss", "icons/close.svg", "Dismiss", cx)
+            .debug_selector(|| "build-outdated-dismiss".into())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.build_notice_dismissed = true;
+                cx.notify();
+            }));
+        div()
+            .id("build-outdated")
+            .debug_selector(|| "build-outdated".into())
+            .role(Role::Status)
+            .aria_label(format!("{TITLE}. {TEXT}"))
+            .pl(px(t.size.sidebar_padding))
+            .flex()
+            .items_start()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(4.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(t.font.caption))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(look.ink)
+                            .child(TITLE),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(t.font.small))
+                            .text_color(look.ink_2)
+                            .child(TEXT),
+                    ),
+            )
+            .child(dismiss)
     }
 
     /// A small icon button for one download's action.
@@ -2287,11 +2353,10 @@ impl Chrome {
                     .text_size(px(t.font.row))
                     .text_color(look.ink_2)
                     .child(
-                        "The page wants DRM-protected video or audio. Allow turns on Chromium\u{2019}s \
-                         component updater: it downloads Google\u{2019}s Widevine module and keeps \
-                         it and other built-in components (such as certificate revocation lists) \
-                         up to date from Google\u{2019}s servers. It works after a restart; turn it \
-                         off again in the command bar.",
+                        "The page wants DRM-protected video or audio. Allow downloads \
+                         Google\u{2019}s Widevine module and keeps it and the list of revoked \
+                         certificates up to date from Google\u{2019}s servers. It works after a \
+                         restart; turn it off again in the command bar.",
                     ),
             )
             .child(
