@@ -78,6 +78,8 @@ pub(crate) enum Step {
     /// Take the focus out of the page's text field.
     LeaveField,
     Do(VimAction),
+    /// Typed after `f`: for the link hints.
+    ToHints(Keystroke),
     /// The mode changed.
     Mode(VimMode),
 }
@@ -382,6 +384,9 @@ impl Vim {
                 continue;
             };
             steps.push(Step::Do(action));
+            if let VimAction::Hints { .. } = action {
+                steps.extend(self.queue.drain(..).map(Step::ToHints));
+            }
             if !action.stays() {
                 self.queue.clear();
             }
@@ -780,6 +785,21 @@ mod tests {
                 Do(A::FindNext { forward: true }),
                 Do(A::Bottom),
                 Do(A::Reload)
+            ]
+        );
+    }
+
+    #[test]
+    fn keys_after_f_are_for_the_hints() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("jfsa"));
+        assert_eq!(
+            d.vim.answer(id, false),
+            [
+                Do(A::Scroll { x: 0, y: 1 }),
+                Do(A::Hints { new_tab: false }),
+                ToHints(typed('s')),
+                ToHints(typed('a'))
             ]
         );
     }

@@ -5,8 +5,9 @@ use gpui::Keystroke;
 use crate::ask::Target;
 use crate::vim::types_text;
 
-/// The letters of the labels, easiest to reach first.
-const LETTERS: &[u8] = b"sadfjklewcmpgh";
+/// The letters of the labels, easiest to reach first. Not `f`: a held `f` repeats, and must not
+/// choose a label by itself (GPUI does not mark repeated keys on X11).
+const LETTERS: &[u8] = b"sadjklewcmpgh";
 
 /// One label on screen, in view pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +114,67 @@ impl Hints {
     }
 }
 
+/// Link hints between `f` and the click.
+pub(crate) struct Hinting {
+    pub new_tab: bool,
+    /// `None` while the page is asked what can be clicked, or where the target is now.
+    shown: Option<Hints>,
+    /// Whether a label is complete.
+    chosen: bool,
+    /// Keys typed while the page is asked. After the label they are for the field it opens.
+    waiting: Vec<Keystroke>,
+}
+
+impl Hinting {
+    pub(crate) fn new(new_tab: bool) -> Self {
+        Self {
+            new_tab,
+            shown: None,
+            chosen: false,
+            waiting: Vec::new(),
+        }
+    }
+
+    /// The page's answer. Returns the keys typed since `f`; they belong to the hints.
+    pub(crate) fn show(&mut self, hints: Hints) -> Vec<Keystroke> {
+        self.shown = Some(hints);
+        std::mem::take(&mut self.waiting)
+    }
+
+    pub(crate) fn shown(&self) -> Vec<Hint> {
+        self.shown.as_ref().map(Hints::shown).unwrap_or_default()
+    }
+
+    /// Whether the page is asked something.
+    pub(crate) fn is_asking(&self) -> bool {
+        self.shown.is_none()
+    }
+
+    /// The keys typed after the label.
+    pub(crate) fn into_waiting(self) -> Vec<Keystroke> {
+        self.waiting
+    }
+
+    pub(crate) fn key(&mut self, key: &Keystroke) -> Typed {
+        if let Some(hints) = &mut self.shown {
+            let typed = hints.key(key);
+            if let Typed::Click(_) = typed {
+                self.shown = None;
+                self.chosen = true;
+            }
+            return typed;
+        }
+        if key.key == "escape" && (!self.chosen || self.waiting.is_empty()) {
+            return Typed::Close;
+        }
+        if !self.chosen && !types_text(key) && key.key != "backspace" {
+            return Typed::CloseAndGoOn;
+        }
+        self.waiting.push(key.clone());
+        Typed::Nothing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -147,7 +209,7 @@ mod tests {
 
     #[test]
     fn labels_are_unique_equally_long_and_use_the_home_row() {
-        for (count, length) in [(1, 1), (14, 1), (15, 2), (196, 2), (197, 3), (1000, 3)] {
+        for (count, length) in [(1, 1), (13, 1), (14, 2), (169, 2), (170, 3), (1000, 3)] {
             let labels = labels(count);
             assert_eq!(labels.len(), count);
             assert!(labels.iter().all(|l| l.len() == length), "{count}");
@@ -184,8 +246,56 @@ mod tests {
             Typed::Changed,
             "capital letters too"
         );
-        assert_eq!(hints.key(&typed('a')), Typed::Click(14));
-        assert_eq!(hints.shown()[0].x, 14);
+        assert_eq!(hints.key(&typed('a')), Typed::Click(13));
+        assert_eq!(hints.shown()[0].x, 13);
+    }
+
+    #[test]
+    fn a_held_f_chooses_nothing() {
+        for count in [4, 60, 1000] {
+            let mut hints = Hints::new(targets(count));
+            for c in ['f', 'F', 'f'] {
+                assert_eq!(hints.key(&typed(c)), Typed::Nothing);
+            }
+            assert_eq!(hints.shown().len(), count as usize);
+        }
+    }
+
+    #[test]
+    fn letters_typed_before_the_labels_appear_count() {
+        let mut hinting = Hinting::new(false);
+        assert_eq!(hinting.key(&typed('s')), Typed::Nothing);
+        assert_eq!(hinting.key(&named("backspace")), Typed::Nothing);
+        let keys = hinting.show(Hints::new(targets(3)));
+        assert_eq!(keys, [typed('s'), named("backspace")]);
+        assert_eq!(hinting.key(&typed('a')), Typed::Click(1));
+        assert!(hinting.is_asking());
+    }
+
+    #[test]
+    fn while_the_page_is_asked_for_labels_other_keys_go_on() {
+        let mut hinting = Hinting::new(false);
+        hinting.key(&typed('s'));
+        assert_eq!(hinting.key(&named("down")), Typed::CloseAndGoOn);
+        assert_eq!(hinting.key(&named("escape")), Typed::Close);
+    }
+
+    #[test]
+    fn after_a_label_escape_stops_the_click_unless_text_came_first() {
+        let chosen = || {
+            let mut hinting = Hinting::new(false);
+            hinting.show(Hints::new(targets(3)));
+            hinting.key(&typed('s'));
+            hinting
+        };
+        assert_eq!(chosen().key(&named("escape")), Typed::Close);
+        // For a field: its text, then Enter or Escape.
+        let mut hinting = chosen();
+        let keys = [typed('x'), named("enter"), named("escape")];
+        for key in &keys {
+            assert_eq!(hinting.key(key), Typed::Nothing);
+        }
+        assert_eq!(hinting.into_waiting(), keys);
     }
 
     #[test]

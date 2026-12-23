@@ -16,8 +16,13 @@
   const textOf = getter(Node, "textContent");
   const nameOf = getter(Element, "localName");
   const shadowOf = getter(Element, "shadowRoot");
+  const slotOf = getter(Element, "assignedSlot");
+  const zoomOf = getter(Element, "currentCSSZoom");
+  const width = getter(HTMLElement, "offsetWidth");
+  const height = getter(HTMLElement, "offsetHeight");
   const attribute = method(Element, "getAttribute");
   const matches = method(Element, "matches");
+  const allIn = method(Element, "querySelectorAll");
   const boxes = method(Element, "getClientRects");
   const outerBox = method(Element, "getBoundingClientRect");
   const leftBorder = getter(Element, "clientLeft");
@@ -94,7 +99,10 @@
     " [role=tab i], [role=option i], [role=menuitem i], [role=combobox i], [role=textbox i])";
   const MOST = 1000;
 
+  // The parent on screen: for an element in a slot, the slot.
   const up = (node) => {
+    const slot = nodeType(node) === 1 && slotOf(node);
+    if (slot) return slot;
     const parent = parentOf(node);
     if (parent) return parent;
     try {
@@ -104,14 +112,32 @@
     }
   };
 
-  // Where the inside of a frame starts, in the coordinates around it.
+  // Whether the element is drawn as it is, only moved: not scaled, turned or mirrored.
+  const straight = (el, box) => {
+    if (Math.abs(box.width - width(el)) > 1 || Math.abs(box.height - height(el)) > 1) return false;
+    if (zoomOf(el) !== 1) return false;
+    for (let node = el; node; node = up(node)) {
+      if (nodeType(node) !== 1) continue;
+      const { transform, scale, rotate, offsetPath } = getComputedStyle(node);
+      if (transform !== "none" && !transform.startsWith("matrix(1, 0, 0, 1, ")) return false;
+      if (scale !== "none" || rotate !== "none" || offsetPath !== "none") return false;
+    }
+    return true;
+  };
+
+  // Where the inside of a frame starts, in the coordinates around it; null if it is not straight.
+  const origins = new Map();
   const origin = (frame) => {
-    const box = outerBox(frame);
-    const style = getComputedStyle(frame);
-    return {
-      x: box.left + leftBorder(frame) + parseFloat(style.paddingLeft),
-      y: box.top + topBorder(frame) + parseFloat(style.paddingTop),
-    };
+    if (!origins.has(frame)) {
+      const box = outerBox(frame);
+      const style = getComputedStyle(frame);
+      const start = straight(frame, box) && {
+        x: box.left + leftBorder(frame) + parseFloat(style.paddingLeft),
+        y: box.top + topBorder(frame) + parseFloat(style.paddingTop),
+      };
+      origins.set(frame, start || null);
+    }
+    return origins.get(frame);
   };
 
   // What a click at this place of the view reaches.
@@ -125,6 +151,7 @@
       const frame = inside(el);
       if (frame) {
         const from = origin(el);
+        if (!from) return found;
         x -= from.x;
         y -= from.y;
         root = frame;
@@ -167,8 +194,14 @@
   };
 
   // What an element is: a list may use the same element for something else later.
-  const identity = (el) =>
-    JSON.stringify([nameOf(el), attribute(el, "href"), (textOf(el) || "").slice(0, 200)]);
+  // A button may show only its value or a picture.
+  const SAYS = ["href", "type", "name", "value", "role", "aria-label", "title", "alt", "src", "d"];
+  const says = (el) => SAYS.map((name) => attribute(el, name)?.slice(0, 200));
+  const identity = (el) => {
+    const pictures = [...allIn(el, "img, use, path")].slice(0, 5);
+    const text = (textOf(el) || "").slice(0, 200);
+    return JSON.stringify([nameOf(el), text, says(el), pictures.map(says)]);
+  };
   const kept = Symbol.for("kivo");
 
   const hints = () => {
@@ -187,7 +220,7 @@
         const frame = inside(el);
         if (frame) {
           const start = origin(el);
-          walk(frame, { x: from.x + start.x, y: from.y + start.y }, [...path, el]);
+          if (start) walk(frame, { x: from.x + start.x, y: from.y + start.y }, [...path, el]);
         }
         const shadow = shadowOf(el);
         if (shadow) walk(shadow, from, path);
@@ -204,6 +237,7 @@
     const from = { x: 0, y: 0 };
     for (const frame of target.path) {
       const start = origin(frame);
+      if (!start) return { target: null };
       from.x += start.x;
       from.y += start.y;
     }

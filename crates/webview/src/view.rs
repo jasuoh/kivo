@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use crate::ask::{Answer, Question, Target};
-use crate::hints::{Hints, Typed};
+use crate::hints::{Hinting, Hints, Typed};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
 use crate::vim::{Step, Vim, VimAction, VimMode, types_text};
@@ -216,6 +216,11 @@ impl WebView {
                 }
                 Step::LeaveField => self.page.ask(0, Question::LeaveField),
                 Step::Do(action) => self.vim_do(action, cx),
+                Step::ToHints(key) => {
+                    if !self.hint_key(&key, cx) {
+                        self.vim(cx, |vim| vim.key(key, Instant::now()));
+                    }
+                }
                 Step::Mode(mode) => cx.emit(Event::VimMode(mode)),
             }
         }
@@ -242,11 +247,7 @@ impl WebView {
             VimAction::Bottom => self.press(&named("end")),
             VimAction::Hints { new_tab } => {
                 self.close_hints(cx);
-                self.hinting = Some(Hinting {
-                    new_tab,
-                    shown: None,
-                    waiting: Vec::new(),
-                });
+                self.hinting = Some(Hinting::new(new_tab));
                 self.ask_for_hints(Question::Hints, cx);
             }
             action => cx.emit(Event::Vim(action)),
@@ -260,7 +261,7 @@ impl WebView {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HINTS_ANSWER).await;
             this.update(cx, |this, cx| {
-                let waits = this.hinting.as_ref().is_some_and(|h| h.shown.is_none());
+                let waits = this.hinting.as_ref().is_some_and(Hinting::is_asking);
                 if waits && this.hint_question == id {
                     this.close_hints(cx);
                 }
@@ -280,13 +281,10 @@ impl WebView {
             self.close_hints(cx);
             return;
         }
-        let hints = Hints::new(targets);
-        cx.emit(Event::Hints(hints.shown()));
-        hinting.shown = Some(hints);
-        for key in std::mem::take(&mut hinting.waiting) {
-            if !self.hint_key(&key, cx) {
-                break;
-            }
+        let typed = hinting.show(Hints::new(targets));
+        cx.emit(Event::Hints(hinting.shown()));
+        for key in typed {
+            self.hint_key(&key, cx);
         }
     }
 
@@ -295,20 +293,15 @@ impl WebView {
         let Some(hinting) = &mut self.hinting else {
             return false;
         };
-        let Some(hints) = &mut hinting.shown else {
-            hinting.waiting.push(key.clone());
-            return true;
-        };
-        match hints.key(key) {
+        match hinting.key(key) {
             Typed::Nothing => {}
-            Typed::Changed => cx.emit(Event::Hints(hints.shown())),
+            Typed::Changed => cx.emit(Event::Hints(hinting.shown())),
             Typed::Close => self.close_hints(cx),
             Typed::CloseAndGoOn => {
                 self.close_hints(cx);
                 return false;
             }
             Typed::Click(number) => {
-                hinting.shown = None;
                 cx.emit(Event::Hints(Vec::new()));
                 // The page may have moved it, or put something else there.
                 self.ask_for_hints(Question::Where(number), cx);
@@ -342,7 +335,7 @@ impl WebView {
         self.page.mouse_click(x, y, left, true, 1, up);
         self.vim(cx, Vim::clicked);
         // Typed after the label: for the field it opened.
-        for key in hinting.waiting {
+        for key in hinting.into_waiting() {
             self.vim(cx, |vim| vim.key(key, Instant::now()));
         }
     }
@@ -466,15 +459,6 @@ impl WebView {
     }
 }
 
-/// Link hints between `f` and the click.
-struct Hinting {
-    new_tab: bool,
-    /// The labels; `None` while the page is asked what can be clicked, or where the target is now.
-    shown: Option<Hints>,
-    /// Keys typed while the page is asked.
-    waiting: Vec<Keystroke>,
-}
-
 /// A key without modifiers or text.
 fn named(key: &str) -> Keystroke {
     Keystroke {
@@ -550,6 +534,7 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_hints(cx);
         self.vim(cx, |vim| vim.text(Instant::now()));
         if self.composing.take().is_some() {
             self.page.ime_commit(text);
@@ -566,6 +551,7 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_hints(cx);
         self.vim(cx, |vim| vim.text(Instant::now()));
         let len = text.encode_utf16().count();
         if len == 0 {
@@ -755,7 +741,8 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
+            // `is_hovered` is false after a key press until the mouse moves.
+            if phase != DispatchPhase::Bubble || !hb.should_handle_scroll(window) {
                 return;
             }
             let (dx, dy) = match e.delta {
