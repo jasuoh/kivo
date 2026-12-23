@@ -34,7 +34,7 @@ Notes:
   (`app/src/filter_update.rs`, #82), with the same licence text and credits. Its sources must match
   `scripts/fetch_filters.py`; a test compares them.
 - Release builds are the one place CI downloads: `.github/workflows/release.yml` runs
-  `scripts/fetch_filters.py` on a pushed tag, so a release ships fresh lists. Tests and the
+  `scripts/release.sh`, and with it `scripts/fetch_filters.py`, on a pushed tag, so a release ships fresh lists. Tests and the
   checks on pull requests never download; they use `data/sample/filters`.
 
 ### Sample

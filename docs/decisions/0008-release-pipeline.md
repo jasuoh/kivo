@@ -17,6 +17,10 @@ release build and `scripts/package.sh` as the `package` check) and creates a **d
 release with `kivo-linux-x86_64.tar.xz` and `SHA256SUMS`. A person checks and publishes the
 draft. Only the job that creates the draft gets `contents: write`; the build job stays read-only.
 
+Addition 2026-12-23: the build is one script, `scripts/release.sh`, so a release does not depend on
+GitHub Actions. `make release` runs it in the pinned Ubuntu 24.04 image and a person creates the
+draft from the result ([`workflow.md`](../workflow.md#releasing)).
+
 ## Consequences
 
 Releasing is tag, wait, check, publish. Checksums catch broken downloads but do not prove who

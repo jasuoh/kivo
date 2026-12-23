@@ -334,6 +334,7 @@ impl Browser {
                     fullscreen: self.fullscreen.contains(*id),
                     dialog: self.dialogs.contains_key(*id),
                     typed: page.typed(),
+                    downloading: page.downloading(),
                 };
                 let hidden_for = self.hidden_since.get(*id).map(|since| now - *since);
                 should_discard(hidden_for, self.discard_after, keep)
@@ -374,6 +375,8 @@ impl Browser {
             return;
         }
         let before = changes_storage(&command).then(|| self.state.clone());
+        let active_before = self.active_tab_id();
+        let mut active_closed = false;
         let effect = match self.state.apply(command) {
             Ok(effect) => effect,
             Err(error) => {
@@ -424,6 +427,7 @@ impl Browser {
                 return;
             }
             Effect::Closed { tab_ids } => {
+                active_closed = active_before.is_some_and(|id| tab_ids.contains(&id));
                 for id in tab_ids {
                     // Dropping the webview closes its browser.
                     self.pages.remove(&id);
@@ -438,10 +442,21 @@ impl Browser {
         let reopened = before.map(|before| self.storage_changed(&before, cx));
         self.sync(window, cx);
         // The page that had the focus is gone: its successor takes it.
-        if let Some(active) = self.active_tab_id()
-            && reopened.is_some_and(|tabs| tabs.contains(&active))
-        {
-            self.focus_tab(&active, window, cx);
+        let reopened = reopened.is_some_and(|tabs| {
+            self.active_tab_id()
+                .is_some_and(|active| tabs.contains(&active))
+        });
+        if active_closed || reopened {
+            self.focus_active(window, cx);
+        }
+    }
+
+    /// Gives keyboard focus to the active tab, or to the chrome if no page is shown: without a
+    /// focused element no key arrives, not even a shortcut.
+    fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_tab_id() {
+            Some(id) if self.pages.contains_key(&id) => self.focus_tab(&id, window, cx),
+            _ => window.focus(&self.chrome.focus_handle(cx), cx),
         }
     }
 
@@ -669,6 +684,10 @@ impl Browser {
                     self.sync(window, cx);
                     return;
                 }
+                let had_focus = self
+                    .pages
+                    .get(tab_id)
+                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
                 // Its opener is shown again, not the neighbour (which may be discarded).
                 let opener = self.opened_by_page.get(tab_id).cloned();
                 if let Ok(Effect::Closed { tab_ids }) =
@@ -678,6 +697,11 @@ impl Browser {
                         self.pages.remove(&id);
                         self.forget(&id, cx);
                     }
+                }
+                if had_focus {
+                    self.sync(window, cx);
+                    self.focus_active(window, cx);
+                    return;
                 }
             }
             Event::ProtectedContentRequested { page_url, load } => {

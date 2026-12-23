@@ -139,7 +139,7 @@ the browser.** Therefore:
     download folder under a sanitised name (last path segment, no control, bidi or reserved
     characters, no leading dots, at most 200 bytes) that never overwrites an existing file; data
     goes to `<name>.part` until complete, and the `.part` file is deleted on cancel, failure or
-    quit (kept if only the final move fails, so a finished download is never lost); execute bits are cleared. The sidebar panel shows file name, origin (of the file URL;
+    quit, and when its tab closes, which cancels the download (kept if only the final move fails, so a finished download is never lost); execute bits are cleared. The sidebar panel shows file name, origin (of the file URL;
     the page's for opaque URLs), progress and state. Nothing is opened automatically; "Open"
     exists only for finished files whose type does not run code and that have no execute bit,
     otherwise only "Show in folder". The list is kept in memory only.
@@ -169,6 +169,7 @@ the browser.** Therefore:
     or selects, are not), `about:blank` content its opener wrote, and a live `window.opener`
     relationship (the reloaded page has no opener and cannot close itself).
   - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog,
+    tabs with a running download,
     tabs whose current document played sound (CEF reports only the start of sound, so this
     holds until the next document), and tabs whose current document the user edited text in:
     printable characters, IME text, Backspace, Delete, cut or paste. CEF cannot tell whether a

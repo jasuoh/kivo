@@ -3,6 +3,8 @@
 //! the chrome shows. Nothing here touches the file system or CEF.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a user gesture (click, key press, typed navigation) allows one download; the
@@ -169,22 +171,24 @@ pub fn download_dir(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     if ok { path } else { fallback }
 }
 
-/// Allows one download per user gesture, within [`GESTURE_WINDOW`] of it.
-#[derive(Debug, Default)]
+/// Allows one download per user gesture, within [`GESTURE_WINDOW`] of it. A clone, for the popup
+/// the gesture opened, shares the gesture: one of the two pages can use it, later ones are its own.
+#[derive(Clone, Debug, Default)]
 pub struct GestureGate {
-    gesture: Option<Instant>,
+    gesture: Option<(Instant, Arc<AtomicBool>)>,
 }
 
 impl GestureGate {
     pub fn note_gesture(&mut self, now: Instant) {
-        self.gesture = Some(now);
+        self.gesture = Some((now, Arc::default()));
     }
 
     /// Whether a download may start now; uses up the gesture either way.
     pub fn allow_download(&mut self, now: Instant) -> bool {
-        self.gesture
-            .take()
-            .is_some_and(|at| now.saturating_duration_since(at) <= GESTURE_WINDOW)
+        self.gesture.take().is_some_and(|(at, used)| {
+            now.saturating_duration_since(at) <= GESTURE_WINDOW
+                && !used.swap(true, Ordering::SeqCst)
+        })
     }
 }
 

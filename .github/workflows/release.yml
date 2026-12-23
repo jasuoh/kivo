@@ -1,7 +1,8 @@
 name: release
 # A pushed tag v* builds the Linux package and creates a DRAFT GitHub release with the archive and
-# SHA256SUMS. A person checks the draft and publishes it (docs/workflow.md, "Releasing";
-# docs/decisions/0008-release-pipeline.md). Nothing is published automatically.
+# SHA256SUMS. Without CI, `make release` builds the same files. A person checks the draft and
+# publishes it (docs/workflow.md, "Releasing"; docs/decisions/0008-release-pipeline.md). Nothing is
+# published automatically.
 on:
   push:
     tags: ["v*"]
@@ -37,20 +38,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-      - name: Release build
-        run: cargo build --release -p kivo
-      - name: Fetch filter lists
+      - name: Build, package, check the size budget, write SHA256SUMS
         # The one place CI downloads: a release ships the real lists (data/README.md).
-        env:
-          DATA_DIR: ${{ runner.temp }}/data
-        run: python3 scripts/fetch_filters.py
-      - name: Package and check the size budget
-        env:
-          FILTERS_DIR: ${{ runner.temp }}/data/filters
-        run: scripts/package.sh target/release dist
-      - name: Checksums
-        working-directory: dist
-        run: sha256sum kivo-linux-x86_64.tar.xz | tee SHA256SUMS
+        run: scripts/release.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux
@@ -78,5 +68,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          # A tag with a suffix (v0.1.0-beta.1) is a pre-release.
+          case $TAG in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
           gh release create "$TAG" kivo-linux-x86_64.tar.xz SHA256SUMS \
-            --draft --verify-tag --title "$TAG" --generate-notes
+            --draft --verify-tag --title "$TAG" --generate-notes $prerelease

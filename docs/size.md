@@ -52,9 +52,10 @@ in the profile's `updated-filters/`, unless `kivo/filters/` has a later `DATE`, 
 6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
 in the background.
 
-The package measures size; it is not an installer. Its `chrome-sandbox` is not setuid, so where
-unprivileged user namespaces are blocked (Ubuntu 24.04, AppArmor) it needs `chown root` and
-`chmod 4755`, or an AppArmor profile (#17). Only en-US ships, so `navigator.language` and
+The package is not an installer. Its `chrome-sandbox` is not setuid, so where unprivileged user
+namespaces are blocked (Ubuntu 24.04, AppArmor) the user sets it up once: [`install.md`](install.md).
+It also carries that guide, our licence and `THIRD_PARTY_LICENSES.txt`, the licences of the Rust
+crates in the binary (`scripts/crate_licenses.py`, 0.9 MB unpacked). Only en-US ships, so `navigator.language` and
 `Accept-Language` are en-US for everyone, which also gives sites less to fingerprint.
 
 CI never calls external services, so the CI job `package` packages the committed sample list

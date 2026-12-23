@@ -401,6 +401,12 @@ impl Page {
         self.0.played_audio.load(Ordering::SeqCst)
     }
 
+    /// Whether a download that this page started is running.
+    pub fn downloading(&self) -> bool {
+        self.browser()
+            .is_some_and(|b| crate::download::is_downloading(b.identifier()))
+    }
+
     pub(crate) fn take_receiver(&self) -> Option<UnboundedReceiver<Msg>> {
         lock(&self.0.rx).take()
     }
@@ -901,6 +907,8 @@ wrap_life_span_handler! {
             let opener_url = frame.map(|f| opener_url(f)).unwrap_or_default();
             *lock(&popup.opener) = Some((self.shared.tx.clone(), url, opener_url));
             popup.opened_by_page.store(true, Ordering::SeqCst);
+            // The click that opened it may be for a download (`target="_blank"`).
+            *lock(&popup.gesture) = lock(&self.shared.gesture).clone();
             window_info.windowless_rendering_enabled = 1;
             window_info.runtime_style = RuntimeStyle::ALLOY;
             *client = Some(PageClient::new(popup));
@@ -964,8 +972,13 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let mut closed = None;
             if let (Some(open), Some(browser)) = (lock(&OPEN_BROWSERS).as_mut(), browser) {
                 open.remove(&browser.identifier());
+                closed = Some(browser.identifier());
+            }
+            if let Some(id) = closed {
+                crate::download::browser_closed(id);
             }
             *lock(&self.shared.browser) = None;
             self.shared.send(Event::Closed);

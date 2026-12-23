@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Release package for Linux x86_64 (#66): the release binary plus only the CEF runtime files it
 # loads, with `libcef.so` stripped and only the locales the UI ships (IDEA.md: English), plus the
-# shield's filter lists with their licence and credits (docs/decisions/0003-ship-filter-lists.md).
+# shield's filter lists with their licence and credits (docs/decisions/0003-ship-filter-lists.md),
+# the install guide (docs/install.md) and the licences.
 # Fails when the package is larger than the budget (docs/size.md) or no filter lists are found.
 #
 # Usage: scripts/package.sh [release-dir] [out-dir]
@@ -82,6 +83,11 @@ ubo="uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAsse
 # The day the lists were downloaded (UTC, the oldest one's): what the app compares with the date of
 # the user's last update. File times would not survive unpacking.
 for list in "${lists[@]}"; do date -u -r "$list" +%F; done | sort | head -n 1 >"$pkg/filters/DATE"
+
+# How to install and start it, our licence, and those of the Rust crates in the binary.
+cp "$root/docs/install.md" "$pkg/README.md"
+cp "$root/LICENSE" "$pkg/"
+python3 "$root/scripts/crate_licenses.py" >"$pkg/THIRD_PARTY_LICENSES.txt"
 
 # What CEF loads at runtime; the headers, CMake files and wrapper sources next to it are build
 # input only. CREDITS.html carries Chromium's third-party licenses.

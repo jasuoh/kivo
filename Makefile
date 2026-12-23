@@ -83,8 +83,8 @@ RUN_SCRIPT = if [ -f /tmp/host-xauth ]; then \
 	exec cargo run -p kivo -- --no-sandbox "$$@"
 
 .DEFAULT_GOAL := help
-.PHONY: help image prepare test lint fmt build shell run smoke clean
-TARGETS_42 = image test lint fmt build shell run smoke clean
+.PHONY: help image prepare test lint fmt build release shell run smoke clean
+TARGETS_42 = image test lint fmt build release shell run smoke clean
 .PHONY: $(addsuffix -42,$(TARGETS_42))
 
 help: ## Show this help
@@ -125,6 +125,9 @@ fmt: prepare ## cargo fmt --all
 
 build: prepare ## Release build of kivo (binary in the cache: target/release)
 	$(CONTAINER) $(IMAGE) cargo build --release -p kivo
+
+release: prepare ## Release archive with SHA256SUMS in dist/ (current commit; downloads the filter lists)
+	$(CONTAINER) $(IMAGE) scripts/release.sh dist
 
 shell: prepare ## Interactive shell in the container
 	$(CONTAINER) $(IMAGE) bash
