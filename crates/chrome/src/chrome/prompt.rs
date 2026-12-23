@@ -1,5 +1,5 @@
-//! Prompts a page causes at the top of the content card: camera and microphone (#150), protected
-//! content (#89). They are not modal; the origin shown comes from CEF, never from page text. The
+//! Prompts a page causes at the top of the content card: camera and microphone, notifications
+//! (#150), protected content (#89). They are not modal; the origin shown comes from CEF, never from page text. The
 //! page chooses when one appears, so its buttons wait ([`PROMPT_INPUT_DELAY`]).
 
 use super::*;
@@ -21,6 +21,8 @@ enum Activation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Prompt {
     Devices(DeviceUse),
+    /// The origin.
+    Notifications(String),
     /// The origin.
     ProtectedContent(String),
 }
@@ -46,9 +48,21 @@ pub struct DeviceReply {
 
 impl EventEmitter<DeviceReply> for Chrome {}
 
+/// The user answered whether the page of `tab_id` may show notifications
+/// ([`Chrome::set_notification_prompts`]). `allow` is `None` if they only closed the prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationReply {
+    pub tab_id: String,
+    pub allow: Option<bool>,
+}
+
+impl EventEmitter<NotificationReply> for Chrome {}
+
 pub(super) struct Prompts {
     /// By tab id.
     devices: HashMap<String, DeviceUse>,
+    /// By tab id: the origin.
+    notifications: HashMap<String, String>,
     /// By tab id: the origin.
     protected_content: HashMap<String, String>,
     allow: FocusHandle,
@@ -84,6 +98,7 @@ impl Prompts {
         });
         let prompts = Self {
             devices: HashMap::new(),
+            notifications: HashMap::new(),
             protected_content: HashMap::new(),
             allow,
             refuse,
@@ -97,11 +112,11 @@ impl Prompts {
 
     /// The tab's prompt, one at a time.
     fn of(&self, tab_id: &str) -> Option<Prompt> {
+        let origin = |prompts: &HashMap<String, String>| prompts.get(tab_id).cloned();
         let devices = self.devices.get(tab_id).cloned().map(Prompt::Devices);
-        devices.or_else(|| {
-            let origin = self.protected_content.get(tab_id)?;
-            Some(Prompt::ProtectedContent(origin.clone()))
-        })
+        devices
+            .or_else(|| origin(&self.notifications).map(Prompt::Notifications))
+            .or_else(|| origin(&self.protected_content).map(Prompt::ProtectedContent))
     }
 
     /// Every frame: the tab whose prompt can be seen. The input delay starts whenever another
@@ -171,6 +186,19 @@ impl Chrome {
         }
     }
 
+    /// The pages that ask to show notifications (#150): tab id to the origin shown, drawn like the
+    /// prompt above. Answered with a [`NotificationReply`].
+    pub fn set_notification_prompts(
+        &mut self,
+        prompts: HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.prompts.notifications != prompts {
+            self.prompts.notifications = prompts;
+            cx.notify();
+        }
+    }
+
     /// The tabs whose page uses the camera or the microphone right now, in every space. Always
     /// visible: in the sidebar, or over the page in compact mode.
     pub fn set_devices_in_use(&mut self, tabs: Vec<(String, DeviceUse)>, cx: &mut Context<Self>) {
@@ -181,7 +209,8 @@ impl Chrome {
     }
 
     /// Whether the keyboard focus is on a control of a prompt that is not there any more (another
-    /// tab, another page, an answer): the page shown has to get it.
+    /// tab, another page, an answer), or on such a row about a device in use: the page shown has to
+    /// get it.
     pub fn is_focus_on_a_gone_prompt(&self, window: &Window) -> bool {
         let Prompts {
             allow,
@@ -196,8 +225,14 @@ impl Chrome {
         let shown = shown.as_ref().map(|(tab, prompt, _)| (tab, prompt));
         let now = active_tab(&self.state).and_then(|t| Some((&t.id, self.prompts.of(&t.id)?)));
         let now = now.as_ref().map(|(tab, prompt)| (*tab, prompt));
-        // `shown` is of the last frame.
-        focused && (now.is_none() || now != shown)
+        // `shown` is of the last frame; without one the settings covered the prompt.
+        let gone_prompt = focused && (now.is_none() || (shown.is_some() && now != shown));
+        let gone_row = self.handles.iter().any(|(key, handle)| {
+            key.strip_prefix("in-use:")
+                .is_some_and(|id| self.devices_in_use.iter().all(|(tab, _)| tab != id))
+                && handle.is_focused(window)
+        });
+        gone_prompt || gone_row
     }
 
     fn answer_prompt(
@@ -211,12 +246,18 @@ impl Chrome {
             return;
         }
         let tab = tab_id.to_owned();
+        let closed = matches!(activation, Activation::Escape);
         if self.prompts.devices.remove(tab_id).is_some() {
             cx.emit(DeviceReply {
                 tab_id: tab,
                 allow,
                 // Escape closes the prompt: no decision for good.
-                remember: self.prompts.remember && !matches!(activation, Activation::Escape),
+                remember: self.prompts.remember && !closed,
+            });
+        } else if self.prompts.notifications.remove(tab_id).is_some() {
+            cx.emit(NotificationReply {
+                tab_id: tab,
+                allow: (!closed).then_some(allow),
             });
         } else if self.prompts.protected_content.remove(tab_id).is_some() {
             cx.emit(ProtectedContentReply { tab_id: tab, allow });
@@ -242,6 +283,18 @@ impl Chrome {
                 ["devices", "devices-title", "devices-block", "devices-allow"],
                 format!("Let {origin} use your {}?", devices.label()),
                 "Your answer counts until you leave or reload the page, unless Kivo remembers it.",
+                "Block",
+            ),
+            Prompt::Notifications(origin) => (
+                [
+                    "notifications",
+                    "notifications-title",
+                    "notifications-block",
+                    "notifications-allow",
+                ],
+                format!("Let {origin} show notifications?"),
+                "Your desktop shows them, also while you use another program. Kivo remembers your \
+                 answer; you can remove it in the settings.",
                 "Block",
             ),
             Prompt::ProtectedContent(origin) => (

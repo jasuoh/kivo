@@ -306,6 +306,8 @@ pub struct Keep {
     pub dialog: bool,
     /// The page uses the camera or the microphone.
     pub capturing: bool,
+    /// The site may show notifications: a discarded page shows none.
+    pub notifies: bool,
     /// The user typed into the page: it may hold unsubmitted input (CEF cannot tell whether a
     /// form is dirty or a `beforeunload` handler would ask).
     pub typed: bool,
@@ -321,12 +323,13 @@ pub fn should_discard(hidden_for: Option<Duration>, threshold: Duration, keep: K
         fullscreen,
         dialog,
         capturing,
+        notifies,
         typed,
         downloading,
     } = keep;
     !threshold.is_zero()
         && hidden_for.is_some_and(|hidden| hidden >= threshold)
-        && !(audio || fullscreen || dialog || capturing || typed || downloading)
+        && !(audio || fullscreen || dialog || capturing || notifies || typed || downloading)
 }
 
 /// The tabs that use the camera or the microphone, in the order of the sidebar and its spaces, with
@@ -999,6 +1002,10 @@ mod tests {
             },
             Keep {
                 capturing: true,
+                ..free
+            },
+            Keep {
+                notifies: true,
                 ..free
             },
             Keep {

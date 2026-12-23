@@ -79,3 +79,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends dbus xdg-desktop-portal xdg-desktop-portal-gtk
           xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- python3 scripts/check_browser.py --need-portal target/debug/kivo
+      - name: Notifications (against a local server and the desktop portal)
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-dbus python3-gi
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python3 scripts/check_notifications.py target/debug/kivo

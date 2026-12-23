@@ -242,6 +242,11 @@ impl Chrome {
     fn forget_site(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(site) = self.state.site_devices.get(index) {
             let (storage, origin) = (site.storage.clone(), site.origin.clone());
+            // A screen reader presses the button without a frame that would notice its focus.
+            if let Some(settings) = &mut self.settings {
+                let stop = |(stop, _): &(Stop, _)| *stop == Stop::Site(index);
+                settings.current = settings.stops.iter().position(stop).unwrap_or(0);
+            }
             self.send(Command::ForgetSiteDevices { storage, origin }, cx);
         }
     }
@@ -570,16 +575,25 @@ impl Chrome {
             )
     }
 
-    /// The remembered answers about camera and microphone (#150), each with "Remove".
+    /// The remembered answers about camera, microphone and notifications (#150), each with "Remove".
     fn sites(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let look = self.look();
         let rows = self.state.site_devices.iter().enumerate();
         let rows = rows.map(|(index, site)| {
             let mut answers = Vec::new();
-            for (word, devices) in [("Allowed", site.allowed), ("Blocked", site.blocked)] {
-                if devices.any() {
-                    answers.push(format!("{word}: {}", devices.label()));
+            for (word, allow, devices) in [
+                ("Allowed", true, site.allowed),
+                ("Blocked", false, site.blocked),
+            ] {
+                let devices = devices.any().then(|| devices.label());
+                let notifications = site.notifications == Some(allow);
+                let list: Vec<_> = devices
+                    .into_iter()
+                    .chain(notifications.then_some("notifications"))
+                    .collect();
+                if !list.is_empty() {
+                    answers.push(format!("{word}: {}", list.join(", ")));
                 }
             }
             // Only spaces with their own logins need a name: the others share one storage.
@@ -622,7 +636,7 @@ impl Chrome {
                     cx,
                 ))
         });
-        self.section("Camera and microphone")
+        self.section("Site permissions")
             .debug_selector(|| "site-devices".into())
             .child(self.hint("Sites Kivo remembers your answer for. Removed, they ask again."))
             .children(rows.collect::<Vec<_>>())

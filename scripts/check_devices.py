@@ -9,8 +9,8 @@ Run under Xvfb with a built binary (needs `xdotool`):
 Two servers on 127.0.0.1 are two sites. The script answers the prompt like a user and checks: Block
 and Escape refuse, and the page cannot ask again until it is reloaded; Allow gives picture and sound,
 which a call to itself carries; a remembered answer needs no prompt and is in the session file; a
-frame of another site, the screen, the location and notifications are refused without a prompt; and a
-page in the background keeps its camera and is not discarded.
+frame of another site, the screen and the location are refused without a prompt; and a page in the
+background keeps its camera and is not discarded.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
 `--no-sandbox`). Standard library only; never contacts anything but 127.0.0.1.
@@ -75,7 +75,6 @@ const act = {{
     document.body.append(frame);
   }},
   g: () => ask('location', new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, no))),
-  n: () => Notification.requestPermission().then(p => say('notifications', p)),
   r: () => location.reload(),
   s: () => ask('screen', navigator.mediaDevices.getDisplayMedia()),
 }};
@@ -211,8 +210,7 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     time.sleep(2)
     click(700, 600)
 
-    for what, name, no in [("screen", "s", "NotAllowedError"), ("location", "g", "1"),
-                           ("notifications", "n", "denied")]:
+    for what, name, no in [("screen", "s", "NotAllowedError"), ("location", "g", "1")]:
         check(f"{what}: refused", answered(what, name) == no and not prompt_bottom())
     key("f")
     wait("no answer to the frame", lambda: said("frame"))

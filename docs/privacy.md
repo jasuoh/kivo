@@ -40,7 +40,7 @@ Passed to CEF's command line, without the leading `--`.
 | `--no-pings` | | No hyperlink auditing (`<a ping>`) requests. | `chrome/common/chrome_switches.h` |
 | `--disable-chrome-login-prompt` | | HTTP sign-ins (Basic, Digest) go to our own prompt, never to Chromium's, which also offers saved passwords (#142). | CEF: `libcef/common/cef_switches.cc`, used in `libcef/browser/chrome/chrome_content_browser_client_cef.cc` (read on CEF's `master`) |
 | `--webrtc-ip-handling-policy` | `default_public_interface_only` | WebRTC uses only the default route's public interface: local IP addresses stay hidden, calls keep working. Chrome maps it to the pref of the same name (`chrome_command_line_pref_store.cc`). | `chrome/common/chrome_switches.h`, values in `third_party/blink/common/peerconnection/webrtc_ip_handling_policy.cc` |
-| `--disable-blink-features` | `FileSystemAccessLocal` | No `showOpenFilePicker`, `showSaveFilePicker` or `showDirectoryPicker`: they hand a page lasting access to files and folders, also to write. Sites use the plain file field instead. | `content/public/common/content_switches.h`, feature in `third_party/blink/renderer/platform/runtime_enabled_features.json5` |
+| `--disable-blink-features` | `FileSystemAccessLocal,PushMessaging` | No `showOpenFilePicker`, `showSaveFilePicker` or `showDirectoryPicker`: they hand a page lasting access to files and folders, also to write. Sites use the plain file field instead. No `PushManager`: push messages come through Google's servers. | `content/public/common/content_switches.h`, feature in `third_party/blink/renderer/platform/runtime_enabled_features.json5` |
 | `--disable-features` | the features below, comma-separated | Turns off the features below. | `base/base_switches.h` |
 
 `--force-webrtc-ip-handling-policy` (content) is not used: only content_shell and headless read it.
@@ -296,7 +296,7 @@ needed.
 - The #49 measurement (25 s, no typing) missed the dictionary download: it only starts once a
   page asks for spellchecking. Idle alone is not enough; the check script types.
 
-## Camera, microphone and location
+## Camera, microphone, location and notifications
 
 A page gets the camera or the microphone only after you allow it, for that visit or, if you tick it, for
 the site (#150). The settings list the remembered sites; clearing a space's site data removes its own.
@@ -304,6 +304,10 @@ the site (#150). The settings list the remembered sites; clearing a space's site
 Location is refused for every site. On Linux Chromium has no source of its own for it: it sends the
 networks around you to Google's location service (checked live in #150 with permission granted: the page
 gets "Failed to query location from network service", because Kivo has no Google API key).
+
+A site shows notifications only after you allow it; the settings list these sites too (#150). Your desktop
+shows them, and may keep them in its own history. Push messages, which arrive without an open tab, come
+through Google's servers, so pages do not have them.
 
 Known gap: a page can read the names of the connected cameras, microphones and speakers without a
 permission. Chromium hides them until the user allows a device, CEF does not.
@@ -316,7 +320,7 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates), the **sites** you had Kivo remember an answer for about camera and microphone (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates), the **sites** you had Kivo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |

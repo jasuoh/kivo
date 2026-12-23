@@ -500,6 +500,10 @@ wrap_browser_process_handler! {
             }
         }
 
+        fn default_client(&self) -> Option<cef::Client> {
+            Some(crate::page::unwanted_window_client())
+        }
+
         fn on_already_running_app_relaunch(
             &self,
             command_line: Option<&mut CommandLine>,

@@ -9,11 +9,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 
 use cef::{
-    Browser, CefString, Frame, ImplCookieManager, ImplRequestContext, ImplRequestContextHandler,
-    Request, RequestContext, RequestContextHandler, RequestContextSettings, ResourceRequestHandler,
-    WrapRequestContextHandler, rc::Rc as _, request_context_cef_create_context_shared,
-    request_context_create_context, request_context_get_global_context,
-    wrap_request_context_handler,
+    Browser, CefString, ContentSettingTypes, ContentSettingValues, Frame, ImplCookieManager,
+    ImplRequestContext, ImplRequestContextHandler, Request, RequestContext, RequestContextHandler,
+    RequestContextSettings, ResourceRequestHandler, WrapRequestContextHandler, rc::Rc as _,
+    request_context_cef_create_context_shared, request_context_create_context,
+    request_context_get_global_context, wrap_request_context_handler,
 };
 
 use crate::shield::worker_requests;
@@ -275,6 +275,31 @@ pub fn delete_storage(storage: Option<&str>) -> io::Result<()> {
         cookies.delete_cookies(None, None, None);
     }
     marked
+}
+
+/// Sets whether `origin` may show notifications in `storage`; `None`: it has to ask. Chromium keeps
+/// its own copy of the answer in the profile, and this makes it follow the session's. It also counts
+/// prompts closed without an answer and then blocks the site for days, unseen: that starts again at 0.
+pub fn set_notifications(storage: Option<&str>, origin: &str, allowed: Option<bool>) {
+    let origin = origin.to_owned();
+    let value = match allowed {
+        Some(true) => ContentSettingValues::ALLOW,
+        Some(false) => ContentSettingValues::BLOCK,
+        None => ContentSettingValues::DEFAULT,
+    };
+    with_context(
+        storage,
+        Box::new(move |context| {
+            let Ok(context) = context else { return };
+            if let Some(context) = context.or_else(request_context_get_global_context) {
+                let origin = CefString::from(origin.as_str());
+                let kind = ContentSettingTypes::NOTIFICATIONS;
+                context.set_content_setting(Some(&origin), Some(&origin), kind, value);
+                let count = ContentSettingTypes::PERMISSION_AUTOBLOCKER_DATA;
+                context.set_website_setting(Some(&origin), Some(&origin), count, None);
+            }
+        }),
+    );
 }
 
 fn mark(root: &Path, storage: Option<&str>) -> io::Result<()> {

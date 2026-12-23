@@ -107,7 +107,7 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   a `line` edge, `radius.overlay` and the card's shadow. Entries are `icon_button` high (`row`), without
   icons; a `line` separates link, image, text, navigation and "Inspect element" (Developer mode only).
   Pointer and arrow keys share one `fill_active` highlight. No animation.
-- Prompt of a page (camera and microphone, protected content): at the top of the card, 16 px from its edge,
+- Prompt of a page (camera and microphone, notifications, protected content): at the top of the card, 16 px from its edge,
   three quarters of `command_bar_width` wide, on `overlay` with a `line` edge, `radius.overlay` and a shadow:
   a question with the origin (`input`, medium, `ink`), one sentence (`row`, `ink_2`), a check box if the
   answer can be remembered, and two buttons, the one that allows on `fill_active`. No animation.

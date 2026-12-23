@@ -17,8 +17,8 @@ pub mod theme;
 pub use assets::Assets;
 pub use chrome::{
     Chrome, DeviceReply, DownloadAction, ExitFullscreen, FindAction, FindKind, Hint,
-    PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply, ProtectedContentReply,
-    VimLabel,
+    NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply,
+    ProtectedContentReply, VimLabel,
 };
 pub use dialog::{DialogKind, DialogReply, DialogRequest};
 pub use palette::{BarMode, without_userinfo};

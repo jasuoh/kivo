@@ -541,7 +541,7 @@ impl State {
         self.site_devices.retain(|s| storages.contains(&s.storage));
     }
 
-    /// The remembered answers about camera and microphone for `origin` in the tab's storage.
+    /// The remembered answers about camera, microphone and notifications for `origin` in the tab's storage.
     pub fn site_devices(&self, tab_id: &str, origin: &str) -> Option<&SiteDevices> {
         let storage = self.storage_of_tab(tab_id);
         self.site_devices
@@ -551,6 +551,22 @@ impl State {
 
     /// Remembers the user's answer about `devices` for `origin` in the tab's storage.
     pub fn remember_devices(&mut self, tab_id: &str, origin: &str, devices: Devices, allow: bool) {
+        self.site_devices_mut(tab_id, origin)
+            .remember(devices, allow);
+    }
+
+    /// Whether `origin` may show notifications in the tab's storage; `None`: not answered yet.
+    pub fn site_notifications(&self, tab_id: &str, origin: &str) -> Option<bool> {
+        self.site_devices(tab_id, origin)?.notifications
+    }
+
+    /// Remembers whether `origin` may show notifications in the tab's storage.
+    pub fn remember_notifications(&mut self, tab_id: &str, origin: &str, allow: bool) {
+        self.site_devices_mut(tab_id, origin).notifications = Some(allow);
+    }
+
+    /// The entry of `origin` in the tab's storage, a new one if it has none.
+    fn site_devices_mut(&mut self, tab_id: &str, origin: &str) -> &mut SiteDevices {
         let storage = self.storage_of_tab(tab_id).map(str::to_owned);
         let known = self
             .site_devices
@@ -562,10 +578,11 @@ impl State {
                 origin: origin.to_owned(),
                 allowed: Devices::default(),
                 blocked: Devices::default(),
+                notifications: None,
             });
             self.site_devices.len() - 1
         });
-        self.site_devices[index].remember(devices, allow);
+        &mut self.site_devices[index]
     }
 
     /// The space that holds the tab, if any.

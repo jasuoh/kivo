@@ -99,8 +99,8 @@ not start on current Ubuntu without it.
 
 - **Some videos.** Sites that offer only H.264 or AAC do not play
   ([#131](https://github.com/jasuoh/browser/issues/131)).
-- **Location, notifications and screen sharing.** They are refused for every site. Camera and microphone
-  work: Kivo asks you first.
+- **Location and screen sharing.** They are refused for every site. Camera, microphone and notifications
+  work: Kivo asks you first. Notifications come only from sites open in a tab.
 - **Phishing warnings.** Google Safe Browsing is off, because it contacts Google. The filter lists do not
   replace it.
 - **Extensions and a password manager.** Extensions start with a developer mode

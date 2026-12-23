@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Bounds, Entity, FocusHandle, Focusable as _, Modifiers, MouseButton,
-    MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext,
+    point, px,
 };
 use kivo_chrome::{
     Chrome, DeviceReply, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    FindAction, FindKind, Hint, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply,
-    ProtectedContentReply, Theme, VimLabel, in_memory,
+    FindAction, FindKind, Hint, NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction,
+    PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use kivo_model::downloads::{Download, DownloadState};
 use kivo_model::{Command, SearchEngine, State};
@@ -2735,11 +2736,15 @@ async fn the_settings_list_remembered_sites_and_remove_them(cx: &mut TestAppCont
     assert!(!shown(&mut h, "site-devices"), "nothing to list");
     state.remember_devices(&tab, "https://a.example", BOTH, true);
     state.remember_devices(&tab, "https://b.example", CAMERA, false);
+    state.remember_notifications(&tab, "https://b.example", false);
     *h.state.borrow_mut() = state.clone();
     h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
     assert!(shown(&mut h, "site-devices"));
     let json = a11y(&mut h);
-    for text in ["Allowed: camera and microphone", "Blocked: camera"] {
+    for text in [
+        "Allowed: camera and microphone",
+        "Blocked: camera, notifications",
+    ] {
         assert!(json.contains(text), "{text}: {json}");
     }
     click(&mut h, "forget-site-1".into());
@@ -2794,6 +2799,124 @@ async fn the_page_gets_the_focus_back_after_the_last_site_was_removed(cx: &mut T
     h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
     h.cx.run_until_parked();
     click(&mut h, "forget-site-0".into());
+    assert!(!shown(&mut h, "site-devices"));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+/// Asks for notifications in `tab` (as the app does) and collects the answers.
+fn ask_for_notifications(h: &mut Harness<'_>, tab: &str) -> Rc<RefCell<Vec<Option<bool>>>> {
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let (log, chrome) = (replies.clone(), h.chrome.clone());
+    let expected = tab.to_owned();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, reply: &NotificationReply, _| {
+            assert_eq!(reply.tab_id, expected);
+            log.borrow_mut().push(reply.allow)
+        })
+        .detach();
+    });
+    let prompts = [(tab.to_owned(), "https://a.example".to_owned())].into();
+    h.chrome
+        .update(h.cx, |c, cx| c.set_notification_prompts(prompts, cx));
+    h.cx.run_until_parked();
+    replies
+}
+
+#[gpui::test]
+async fn the_notification_prompt_names_the_site_and_waits(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let id = tab_ids(&h)[0].clone();
+    for (button, allow) in [
+        ("notifications-allow", true),
+        ("notifications-block", false),
+    ] {
+        let replies = ask_for_notifications(&mut h, &id);
+        let json = a11y(&mut h);
+        assert!(json.contains("Let https://a.example show notifications?"));
+        assert!(!shown(&mut h, "devices-remember"), "always remembered");
+        click(&mut h, button.into());
+        assert_eq!(*replies.borrow(), [], "a click meant for the page");
+        wait_out_the_input_delay(&mut h);
+        click(&mut h, button.into());
+        assert_eq!(*replies.borrow(), [Some(allow)]);
+        assert!(!shown(&mut h, "notifications"));
+    }
+    // Escape is no answer for good.
+    let replies = ask_for_notifications(&mut h, &id);
+    click(&mut h, "notifications-allow".into());
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(*replies.borrow(), [None]);
+}
+
+#[gpui::test]
+async fn focus_is_stranded_only_when_its_prompt_or_row_is_gone(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.update(|window, _| window.activate_window());
+    let id = tab_ids(&h)[0].clone();
+    let stranded = |h: &mut Harness<'_>| {
+        let chrome = h.chrome.clone();
+        h.cx.update(|window, cx| chrome.read(cx).is_focus_on_a_gone_prompt(window))
+    };
+    // The settings covered the prompt for a while, and gave it the focus back.
+    ask_for_notifications(&mut h, &id);
+    click(&mut h, "notifications-allow".into());
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(shown(&mut h, "settings"));
+    // The app looks before the next frame is drawn.
+    let chrome = h.chrome.clone();
+    h.cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+        window.defer(cx, move |window, cx| {
+            assert!(!chrome.read(cx).is_focus_on_a_gone_prompt(window))
+        });
+    });
+    assert!(!stranded(&mut h), "the prompt is still open");
+    h.chrome
+        .update(h.cx, |c, cx| c.set_notification_prompts([].into(), cx));
+    assert!(stranded(&mut h));
+    // The row of a tab whose page stopped using the camera.
+    set_in_use(&mut h, &[(&id, "https://a.example", CAMERA)]);
+    click(&mut h, format!("in-use-{id}"));
+    assert!(!stranded(&mut h));
+    set_in_use(&mut h, &[]);
+    assert!(stranded(&mut h));
+}
+
+#[gpui::test]
+async fn a_screen_reader_removes_a_site_and_the_focus_stays_in_the_settings(
+    cx: &mut TestAppContext,
+) {
+    // "Remove" of the last site, pressed without a frame that saw it focused.
+    let (mut h, page) = settings_over_a_focused_page(cx).await;
+    let mut state = h.state.borrow().clone();
+    let tab = tab_ids(&h)[0].clone();
+    state.remember_notifications(&tab, "https://a.example", true);
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    let bounds = h.cx.debug_bounds("forget-site-0").unwrap();
+    h.cx.update(|window, cx| {
+        for event in [
+            gpui::PlatformInput::MouseDown(MouseDownEvent {
+                position: bounds.center(),
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: bounds.center(),
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    });
+    h.cx.run_until_parked();
     assert!(!shown(&mut h, "site-devices"));
     h.cx.simulate_keystrokes("escape");
     h.cx.run_until_parked();

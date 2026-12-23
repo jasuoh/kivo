@@ -21,7 +21,7 @@ use crate::hints::Hint;
 use crate::keys;
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
-use crate::permission::{DeviceRequest, PagePermissions};
+use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -112,6 +112,8 @@ pub enum Event {
     },
     /// The page asks for the camera or the microphone: ask the user, with the origin.
     DeviceRequest(DeviceRequest),
+    /// The page asks to show notifications.
+    NotificationRequest(NotificationRequest),
     /// The page uses the camera or the microphone, or stopped.
     DevicesInUse(Devices),
     /// A new document: what the last one asked for, and what it was allowed, is void.
@@ -2054,6 +2056,57 @@ wrap_task! {
                 // The view keeps its size: the page is drawn in its card either way.
                 host.exit_fullscreen(0);
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Windows of Chromium's own UI
+
+/// The client of a window Chromium opens by itself, such as its settings after "Settings" in a
+/// notification. Trust: none stays open; it would have none of our rules.
+pub(crate) fn unwanted_window_client() -> Client {
+    UnwantedWindow::new()
+}
+
+wrap_client! {
+    struct UnwantedWindow;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(CloseAtOnce::new())
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(LoadNothing::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct CloseAtOnce;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            eprintln!("webview: a window of Chromium closed");
+            if let Some(host) = browser.and_then(|b| b.host()) {
+                host.close_browser(1);
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct LoadNothing;
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _user_gesture: i32,
+            _is_redirect: i32,
+        ) -> i32 {
+            1
         }
     }
 }

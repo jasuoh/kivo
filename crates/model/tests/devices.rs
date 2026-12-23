@@ -1,4 +1,4 @@
-//! Remembered answers about camera and microphone (#150): per site and storage.
+//! Remembered answers about camera, microphone and notifications (#150): per site and storage.
 
 use kivo_model::{Command, Devices, Icon, State};
 
@@ -110,4 +110,32 @@ fn answers_survive_a_restart_and_a_damaged_file_adds_none() {
     let loaded = State::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(loaded.site_devices, kept);
+}
+
+#[test]
+fn notifications_are_answered_per_site_and_storage() {
+    let mut state = State::default();
+    let (shared, isolated) = (tab(&mut state, false), tab(&mut state, true));
+    assert_eq!(state.site_notifications(&shared, SITE), None);
+    state.remember_notifications(&shared, SITE, true);
+    assert_eq!(state.site_notifications(&shared, SITE), Some(true));
+    assert_eq!(state.site_notifications(&isolated, SITE), None);
+    assert_eq!(state.site_notifications(&shared, "https://a.example"), None);
+    // One entry per site, and one answer does not touch the others.
+    state.remember_devices(&shared, SITE, CAMERA, true);
+    state.remember_notifications(&shared, SITE, false);
+    assert_eq!(state.site_devices.len(), 1);
+    assert_eq!(allowed(&state, &shared), Some(CAMERA));
+
+    let path = std::env::temp_dir().join(format!("kivo-notify-{}.json", std::process::id()));
+    state.save(&path).unwrap();
+    let mut loaded = State::load(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(loaded.site_devices, state.site_devices);
+
+    let (storage, origin) = (None, SITE.to_owned());
+    loaded
+        .apply(Command::ForgetSiteDevices { storage, origin })
+        .unwrap();
+    assert_eq!(loaded.site_notifications(&shared, SITE), None);
 }

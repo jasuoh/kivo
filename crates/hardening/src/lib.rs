@@ -268,10 +268,11 @@ pub fn switches() -> Vec<Switch> {
         },
         Switch {
             name: "disable-blink-features",
-            value: Some("FileSystemAccessLocal".into()),
+            value: Some("FileSystemAccessLocal,PushMessaging".into()),
             reason: "No `showOpenFilePicker`, `showSaveFilePicker` or `showDirectoryPicker`: they \
                      hand a page lasting access to files and folders, also to write. Sites use \
-                     the plain file field instead, which gives them a copy of the chosen files.",
+                     the plain file field instead, which gives them a copy of the chosen files. \
+                     No `PushManager`: push messages come through Google's servers.",
         },
         Switch {
             name: "disable-features",

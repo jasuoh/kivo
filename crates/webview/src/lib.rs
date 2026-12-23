@@ -32,12 +32,12 @@ pub use hints::Hint;
 pub use kivo_hardening::ComponentOptIns;
 pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
-pub use permission::DeviceRequest;
+pub use permission::{DeviceRequest, NotificationRequest};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_protected_content, shutdown,
 };
 pub use shield::{set_shield, set_shield_enabled};
-pub use storage::{delete_storage, shared_storage_blocked};
+pub use storage::{delete_storage, set_notifications, shared_storage_blocked};
 pub use view::WebView;
 pub use vim::{VimAction, VimMode};
