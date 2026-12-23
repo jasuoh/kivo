@@ -268,7 +268,8 @@ preference stops working.
    Chromium, and change the version named there and in `THIRD_PARTY_NOTICES.md`.
 4. Run `scripts/check_network.py` and `scripts/check_filter_update.py`, and repeat the measurement in
    `docs/privacy.md`, "Component updates".
-5. Build the package, check the size budget and measure again ([`size.md`](size.md)).
+5. From CEF 160 on: remove the wheel event in `crates/webview/src/find.rs`; CEF scrolls to a match itself.
+6. Build the package, check the size budget and measure again ([`size.md`](size.md)).
 
 ## Data
 

@@ -121,3 +121,12 @@ Format:
   `.part` file can still stay when a tab closes in the moment its download finishes.
 - **Prevent:** never take the order of events from two channels for granted, and try timing-dependent
   behaviour at least 20 times.
+
+## 2026-12-23 – CEF's find neither went to the first match nor scrolled
+
+- **Symptom:** `BrowserHost::find` reported "0 of 3" for a new search, and going on to a match outside
+  the view did not scroll there.
+- **Cause:** CEF 158 passes its arguments to Chromium's `StartFinding` one place off: `find_next` means
+  "go to a match", and "scroll to the match" is always off. Fixed in CEF 160.
+- **Fix:** `crates/webview/src/find.rs` always passes `find_next` and scrolls with a wheel event.
+- **Prevent:** drop the wheel event with the update to CEF 160 (`docs/workflow.md`, "Updating CEF").
