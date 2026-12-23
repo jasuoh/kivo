@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod find_bar;
 mod settings;
+mod vim;
 
 use gpui::{
     Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
@@ -32,6 +33,8 @@ use crate::theme::{Theme, mix};
 use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
 use settings::{Settings, shows_a_page};
+use vim::VimHelp;
+pub use vim::VimLabel;
 
 /// The browser chrome. Render it as the window's root view, feed it every new
 /// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
@@ -41,6 +44,8 @@ pub struct Chrome {
     state: State,
     theme: Theme,
     focus: FocusHandle,
+    /// Has the focus after a page ended a sign-in ([`Chrome::rest_focus`]).
+    resting: FocusHandle,
     input: Entity<TextInput>,
     bar: Option<Bar>,
     /// Focus handles of the focusable controls, by a stable key ("tab:<id>", "back", ...).
@@ -70,7 +75,7 @@ pub struct Chrome {
     tab_drag: bool,
     /// The `State::glass` the window's background was last set to.
     glass_shown: Option<bool>,
-    /// JavaScript dialogs, tab-modal: drawn over their tab's slot only.
+    /// JavaScript dialogs and sign-ins, tab-modal: drawn over their tab's slot only.
     dialogs: Dialogs,
     dialog_ui: HashMap<String, DialogUi>,
     /// A tab whose dialog takes keyboard focus at the next frame if the tab is on screen.
@@ -81,6 +86,10 @@ pub struct Chrome {
     settings: Option<Settings>,
     /// Find in page, by tab id.
     finds: HashMap<String, Find>,
+    /// Tabs whose page is in insert mode ([`Chrome::set_vim_label`]).
+    vim_insert: HashSet<String>,
+    /// The list of Vim keys, while it is open.
+    vim_help: Option<VimHelp>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -132,7 +141,9 @@ impl Confirm {
 
 /// The controls of an open dialog.
 struct DialogUi {
+    /// The prompt's answer or the sign-in's user name.
     input: Entity<TextInput>,
+    password: Entity<TextInput>,
     accept: FocusHandle,
     cancel: FocusHandle,
     block_box: FocusHandle,
@@ -383,10 +394,13 @@ impl Chrome {
             glass_shown: None,
             dialogs: Dialogs::default(),
             dialog_ui: HashMap::new(),
+            resting: cx.focus_handle(),
             focus_dialog: None,
             confirm: None,
             settings,
             finds: HashMap::new(),
+            vim_insert: HashSet::new(),
+            vim_help: None,
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -526,7 +540,10 @@ impl Chrome {
                 generation: self.fade.generation + 1,
             };
             let colors = input_colors(&self.theme, &new_color);
-            self.input.update(cx, |input, _| input.colors = colors);
+            let finds = self.finds.values().map(|find| &find.input);
+            for input in finds.chain([&self.input]) {
+                input.update(cx, |input, _| input.colors = colors);
+            }
         }
         // Used once: a switch that never lands must not make a later one instant.
         self.instant_switch = None;
@@ -558,6 +575,7 @@ impl Chrome {
         self.dialogs.retain_tabs(&tab_ids);
         self.dialog_ui.retain(|id, _| tab_ids.contains(id));
         self.finds.retain(|id, _| tab_ids.contains(id));
+        self.vim_insert.retain(|id| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
         // A popup shows its opener's origin only until it commits another URL.
         let state = &self.state;
@@ -602,10 +620,11 @@ impl Chrome {
         cx.notify();
     }
 
-    /// A page in `tab_id` asks for a JavaScript dialog. It is drawn over that tab's content
-    /// slot only (tab-modal: other tabs and the chrome stay usable) with the origin of
+    /// A page in `tab_id` asks for a JavaScript dialog, or its server for a sign-in. It is
+    /// drawn over that tab's content slot only (tab-modal: other tabs and the chrome stay usable) with the origin of
     /// `request.url`, and answered with a [`DialogReply`] event. Returns the answer to give the
-    /// page right away instead when the user blocked this page's dialogs in this tab.
+    /// page right away instead when the user blocked this page's dialogs in this tab, or while a
+    /// sign-in is open there.
     ///
     /// The dialog takes keyboard focus only if focus already is in that tab: in its page
     /// (`page_focused`, which the app knows) or in its previous dialog. Otherwise a page could
@@ -619,16 +638,20 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<bool> {
+        let request_kind = request.kind;
         if let Some(answer) = self.dialogs.request(tab_id, request) {
             return Some(answer);
         }
         let take_focus = page_focused || self.is_dialog_focused(tab_id, window, cx);
+        let sign_in = matches!(request_kind, DialogKind::SignIn { .. });
         let (default, label) = self
             .dialogs
             .get(tab_id)
             .map(|d| {
                 // The field is named by the page's (plain, capped) question, else the title.
-                let label = if d.message.is_empty() {
+                let label = if sign_in {
+                    "User name".to_owned()
+                } else if d.message.is_empty() {
                     says(&d.origin)
                 } else {
                     d.message.clone()
@@ -639,11 +662,21 @@ impl Chrome {
         let colors = input_colors(&self.theme, &active_space(&self.state).color);
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", colors, cx).labelled(label);
+            if sign_in {
+                input = input.tab_stop();
+            }
             input.set_text(default, cx);
             input
         });
+        let password = cx.new(|cx| {
+            TextInput::new("", colors, cx)
+                .labelled("Password")
+                .masked()
+                .tab_stop()
+        });
         let ui = DialogUi {
             input,
+            password,
             accept: cx.focus_handle().tab_stop(true),
             cancel: cx.focus_handle().tab_stop(true),
             block_box: cx.focus_handle().tab_stop(true),
@@ -740,15 +773,31 @@ impl Chrome {
                 &ui.cancel,
                 &ui.block_box,
                 &ui.input.focus_handle(cx),
+                &ui.password.focus_handle(cx),
             ]
             .iter()
             .any(|h| h.is_focused(window))
         })
     }
 
-    /// Whether a JavaScript dialog is open for `tab_id`.
+    /// Whether a dialog is open for `tab_id`.
     pub fn has_dialog(&self, tab_id: &str) -> bool {
         self.dialogs.get(tab_id).is_some()
+    }
+
+    /// The control of `tab_id`'s open dialog that takes the keyboard focus first.
+    pub fn dialog_focus(&self, tab_id: &str, cx: &App) -> Option<FocusHandle> {
+        let ui = self.dialog_ui.get(tab_id)?;
+        Some(match self.dialogs.get(tab_id)?.kind {
+            DialogKind::Prompt | DialogKind::SignIn { .. } => ui.input.focus_handle(cx),
+            _ => ui.accept.clone(),
+        })
+    }
+
+    fn lacks_password(&self, tab_id: &str, cx: &App) -> bool {
+        self.dialog_ui
+            .get(tab_id)
+            .is_some_and(|ui| ui.password.read(cx).text().is_empty())
     }
 
     fn answer_dialog(&mut self, tab_id: &str, accept: bool, cx: &mut Context<Self>) {
@@ -756,7 +805,11 @@ impl Chrome {
             return;
         };
         let input = ui.input.read(cx).text().to_owned();
-        if let Some(reply) = self.dialogs.answer(tab_id, accept, &input, ui.block) {
+        let password = ui.password.read(cx).text();
+        if let Some(reply) = self
+            .dialogs
+            .answer(tab_id, accept, &input, password, ui.block)
+        {
             cx.emit(reply);
         }
         cx.notify();
@@ -943,6 +996,23 @@ impl Chrome {
         true
     }
 
+    /// No dialog takes the focus at the next frame: a page, not the user, changed the tab shown.
+    pub fn keep_focus_from_dialogs(&mut self) {
+        self.focus_dialog = None;
+    }
+
+    /// Takes the focus from a sign-in that a page ended. The user may go on typing the password:
+    /// Tab leads nowhere from here (it could reach that page) until Escape, a click or a shortcut.
+    pub fn rest_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_focus_from_dialogs();
+        window.focus(&self.resting, cx);
+    }
+
+    /// Whether the focus is where [`Chrome::rest_focus`] put it.
+    pub fn is_focus_resting(&self, window: &Window) -> bool {
+        self.resting.is_focused(window)
+    }
+
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let Some(bar) = &mut self.bar else { return };
         let query = self.input.read(cx).text().to_owned();
@@ -1079,6 +1149,9 @@ impl Chrome {
             self.on_confirm_key(key, window, cx);
             return true;
         }
+        if self.bar.is_none() && self.on_vim_help_key(k, window, cx) {
+            return true;
+        }
         if self.bar.is_none() && self.on_settings_key(k, window, cx) {
             return true;
         }
@@ -1095,9 +1168,7 @@ impl Chrome {
             };
             if let Some(step) = step {
                 self.close_command_bar(window, cx);
-                if let Some(tab_id) = neighbour_tab(&self.state, step) {
-                    self.send(Command::ActivateTab { tab_id }, cx);
-                }
+                self.step_tab(step, cx);
                 return true;
             }
         }
@@ -1152,6 +1223,13 @@ impl Chrome {
         true
     }
 
+    /// Activates the tab `step` places after the active one.
+    pub fn step_tab(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some(tab_id) = neighbour_tab(&self.state, step) {
+            self.send(Command::ActivateTab { tab_id }, cx);
+        }
+    }
+
     /// Focus traversal (bubble phase, so a focused page gets Tab first once webviews exist).
     ///
     /// Ctrl+F too: a focused page gets it first and may use it (web editors have their own search).
@@ -1161,6 +1239,14 @@ impl Chrome {
         if event.keystroke.key == "f" && m.secondary(cx) && !m.alt && !m.shift {
             self.open_find(window, cx);
             cx.stop_propagation();
+        }
+        if self.is_focus_resting(window) && matches!(event.keystroke.key.as_str(), "tab" | "escape")
+        {
+            if event.keystroke.key == "escape" {
+                window.focus(&self.focus, cx);
+            }
+            cx.stop_propagation();
+            return;
         }
         if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform {
             if m.shift {
@@ -2246,6 +2332,7 @@ impl Chrome {
                         .when(!is_active, |d| d.opacity(0.7))
                         .child(self.placeholder(tab.as_ref())),
                 })
+                .children(self.vim_label_view(tab_id))
                 .children(self.find_overlay(tab_id, cx))
                 .children(self.dialog_overlay(tab_id, cx))
         };
@@ -2374,13 +2461,14 @@ impl Chrome {
             .is_settings_open()
             .then(|| self.settings_view(cx))
             .flatten();
-        // In split view each slot draws its own tab's find bar and dialog.
-        let (find, dialog) = match (&split, tab) {
+        // In split view each slot draws its own tab's Vim label, find bar and dialog.
+        let (vim, find, dialog) = match (&split, tab) {
             (None, Some(tab)) => (
+                self.vim_label_view(&tab.id),
                 self.find_overlay(&tab.id, cx),
                 self.dialog_overlay(&tab.id, cx),
             ),
-            _ => (None, None),
+            _ => (None, None, None),
         };
         let body = match (&split, tab.and_then(|t| self.views.get(&t.id))) {
             (Some(split), _) => self.split_view(split, cx).into_any_element(),
@@ -2432,10 +2520,12 @@ impl Chrome {
                         .size_full(),
                     )
                     .child(body)
+                    .children(vim)
                     .children(find)
                     .when_some(dialog, |d, dialog| d.child(dialog))
                     .when_some(protected_prompt, |d, prompt| d.child(prompt))
                     .children(settings)
+                    .children(self.vim_help_view(cx))
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
                     })
@@ -2884,7 +2974,7 @@ impl Chrome {
 }
 
 impl Chrome {
-    /// The tab's JavaScript dialog over its content slot: a scrim that keeps the pointer from
+    /// The tab's dialog over its content slot: a scrim that keeps the pointer from
     /// the page, and a panel with the origin (from the URL the chrome was given, never from
     /// the page's text), the message as plain text and the buttons.
     fn dialog_overlay(&self, tab_id: &str, cx: &Context<Self>) -> Option<gpui::AnyElement> {
@@ -2904,6 +2994,19 @@ impl Chrome {
                 Some(dialog.origin.clone()),
                 "Changes you made may not be saved.".to_owned(),
             ),
+            DialogKind::SignIn { proxy: false } => (
+                format!("Sign in to {}", dialog.origin),
+                None,
+                "This site asks for a user name and password.".to_owned(),
+            ),
+            DialogKind::SignIn { proxy: true } => (
+                format!(
+                    "Sign in to the proxy {}",
+                    dialog.origin.trim_start_matches("http://")
+                ),
+                None,
+                "Your network’s proxy asks for a user name and password.".to_owned(),
+            ),
             _ => (says(&dialog.origin), None, dialog.message.clone()),
         };
         let (accept_label, cancel_label) = match dialog.kind {
@@ -2911,6 +3014,7 @@ impl Chrome {
             DialogKind::Confirm | DialogKind::Prompt => ("OK", Some("Cancel")),
             DialogKind::Leave { reload: false } => ("Leave", Some("Stay")),
             DialogKind::Leave { reload: true } => ("Reload", Some("Stay")),
+            DialogKind::SignIn { .. } => ("Sign in", Some("Cancel")),
         };
         let button = |key: &'static str,
                       label: &'static str,
@@ -2992,9 +3096,27 @@ impl Chrome {
                 .child("Don’t allow more dialogs from this site")
         });
         let id = tab_id.to_owned();
-        let prompt = dialog.kind == DialogKind::Prompt;
+        let sign_in = matches!(dialog.kind, DialogKind::SignIn { .. });
+        let fields = match dialog.kind {
+            DialogKind::Prompt => vec![(None, &ui.input)],
+            // The names are drawn too: unlike a prompt, no message says what to type.
+            DialogKind::SignIn { .. } => vec![
+                (Some("User name"), &ui.input),
+                (Some("Password"), &ui.password),
+            ],
+            _ => vec![],
+        };
         let (accept, cancel, block_box) =
             (ui.accept.clone(), ui.cancel.clone(), ui.block_box.clone());
+        let (user, password) = (ui.input.focus_handle(cx), ui.password.focus_handle(cx));
+        // What Tab goes through, in the order drawn.
+        let stops: Vec<FocusHandle> = fields
+            .iter()
+            .map(|(_, input)| input.focus_handle(cx))
+            .chain(dialog.offer_block.then(|| block_box.clone()))
+            .chain(cancel_label.map(|_| cancel.clone()))
+            .chain([accept.clone()])
+            .collect();
         let panel = div()
             .id("dialog")
             .debug_selector({
@@ -3031,13 +3153,25 @@ impl Chrome {
                 })
             })
             // Escape answers Cancel / Stay. Enter or Space activates the focused button or
-            // check box; Enter elsewhere (the prompt's field) answers OK.
+            // check box; Enter elsewhere (the prompt's field) answers OK, but from the user name
+            // it goes on to an empty password.
+            // Tab stays inside: the page beneath would get the next keys, and behind a sign-in it
+            // still runs.
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 let key = e.keystroke.key.as_str();
                 let on_control = [&accept, &cancel, &block_box]
                     .iter()
                     .any(|h| h.is_focused(window));
+                let m = &e.keystroke.modifiers;
                 match key {
+                    "tab" if !m.control && !m.alt && !m.platform => {
+                        let step = if m.shift { stops.len() - 1 } else { 1 };
+                        let next = stops
+                            .iter()
+                            .position(|h| h.is_focused(window))
+                            .map_or(0, |at| (at + step) % stops.len());
+                        window.focus(&stops[next], cx);
+                    }
                     "escape" => this.answer_dialog(&id, false, cx),
                     "enter" | "space" if block_box.is_focused(window) => {
                         if let Some(ui) = this.dialog_ui.get_mut(&id) {
@@ -3047,6 +3181,11 @@ impl Chrome {
                     }
                     "enter" | "space" if cancel.is_focused(window) => {
                         this.answer_dialog(&id, false, cx)
+                    }
+                    "enter"
+                        if sign_in && user.is_focused(window) && this.lacks_password(&id, cx) =>
+                    {
+                        window.focus(&password, cx)
                     }
                     "enter" => this.answer_dialog(&id, true, cx),
                     "space" if on_control => this.answer_dialog(&id, true, cx),
@@ -3096,19 +3235,31 @@ impl Chrome {
                         .child(message),
                 )
             })
-            .when(prompt, |d| {
-                d.child(
-                    div()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .rounded(px(t.radius.row))
-                        .bg(look.hover)
-                        .border_1()
-                        .border_color(look.line)
-                        .overflow_hidden()
-                        .child(ui.input.clone()),
-                )
-            })
+            .children(fields.into_iter().map(|(name, input)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .when_some(name, |d, name| {
+                        d.child(
+                            div()
+                                .text_size(px(t.font.caption))
+                                .text_color(look.ink_2)
+                                .child(name),
+                        )
+                    })
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(px(t.radius.row))
+                            .bg(look.hover)
+                            .border_1()
+                            .border_color(look.line)
+                            .overflow_hidden()
+                            .child(input.clone()),
+                    )
+            }))
             .children(block)
             .child(
                 div()
@@ -3231,17 +3382,8 @@ impl Render for Chrome {
             && self.settings.is_none()
             && let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
-            && let Some(ui) = self.dialog_ui.get(&tab_id)
+            && let Some(target) = self.dialog_focus(&tab_id, cx)
         {
-            let prompt = self
-                .dialogs
-                .get(&tab_id)
-                .is_some_and(|d| d.kind == DialogKind::Prompt);
-            let target = if prompt {
-                ui.input.focus_handle(cx)
-            } else {
-                ui.accept.clone()
-            };
             window.focus(&target, cx);
         }
         let t = &self.theme;
@@ -3267,6 +3409,7 @@ impl Render for Chrome {
             .on_mouse_exit(cx.listener(|this, _, _, cx| this.on_pointer_exit(cx)))
             .when(!self.state.compact, |d| d.child(self.sidebar(cx)))
             .child(self.card(cx))
+            .child(div().absolute().track_focus(&self.resting))
             .children(overlay)
             .children(onboarding)
             .children(confirm);

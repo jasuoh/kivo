@@ -10,7 +10,7 @@ use gpui::{
 };
 use kivo_chrome::{
     Chrome, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, in_memory,
+    FindKind, PROMPT_INPUT_DELAY, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use kivo_model::Split;
 use kivo_model::downloads::{Download, DownloadState};
@@ -980,7 +980,8 @@ async fn a_dialog_is_modal_to_its_tab_only(cx: &mut TestAppContext) {
         [DialogReply {
             tab_id: ids[1].clone(),
             accept: true,
-            input: String::new()
+            input: String::new(),
+            password: String::new(),
         }]
     );
     assert!(h.cx.debug_bounds(selector).is_none());
@@ -1003,12 +1004,14 @@ async fn a_prompt_answers_with_the_typed_text_and_escape_cancels(cx: &mut TestAp
             DialogReply {
                 tab_id: id.clone(),
                 accept: true,
-                input: "Grace".into()
+                input: "Grace".into(),
+                password: String::new(),
             },
             DialogReply {
                 tab_id: id.clone(),
                 accept: false,
-                input: String::new()
+                input: String::new(),
+                password: String::new(),
             }
         ]
     );
@@ -1043,6 +1046,155 @@ async fn repeated_dialogs_can_be_blocked(cx: &mut TestAppContext) {
         Some(true)
     );
     assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+const SIGN_IN: DialogKind = DialogKind::SignIn { proxy: false };
+
+#[gpui::test]
+async fn a_sign_in_answers_with_user_name_and_password(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_input("ada");
+    // Without a password, Enter goes on to its field instead of sending half an answer.
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(replies.borrow().len(), 0);
+    h.cx.simulate_input("s3cret");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(replies.borrow().len(), 1);
+    {
+        let replies = replies.borrow();
+        let reply = &replies[0];
+        assert!(reply.accept);
+        assert_eq!(
+            (reply.input.as_str(), reply.password.as_str()),
+            ("ada", "s3cret")
+        );
+    }
+
+    // Asked again (wrong password): empty fields; Tab moves from one to the other and back.
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_keystrokes("tab");
+    h.cx.simulate_input("pass");
+    h.cx.simulate_keystrokes("shift-tab");
+    h.cx.simulate_input("user");
+    click(&mut h, format!("dialog-ok-{id}"));
+    {
+        let replies = replies.borrow();
+        let reply = &replies[1];
+        assert_eq!(
+            (reply.input.as_str(), reply.password.as_str()),
+            ("user", "pass")
+        );
+    }
+
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_input("ada");
+    h.cx.simulate_keystrokes("escape");
+    assert!(!replies.borrow()[2].accept);
+    assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
+}
+
+#[gpui::test]
+async fn tab_stays_inside_a_dialog(cx: &mut TestAppContext) {
+    // The page beneath is a tab stop too, and it still runs behind a sign-in.
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    for kind in [SIGN_IN, DialogKind::Prompt, DialogKind::Alert] {
+        for keys in ["tab", "shift-tab"] {
+            show(&mut h, &id, dialog(kind, "x"));
+            for _ in 0..7 {
+                h.cx.simulate_keystrokes(keys);
+                assert!(dialog_focused(&mut h, &id), "{kind:?} {keys}");
+            }
+            h.chrome.update(h.cx, |c, cx| c.close_dialog(&id, cx));
+        }
+    }
+    // Four stops: user name, password, Cancel, Sign in.
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_keystrokes("shift-tab shift-tab enter");
+    assert!(!replies.borrow()[0].accept, "Cancel is second to last");
+}
+
+#[gpui::test]
+async fn a_page_cannot_swap_the_sign_in_for_its_own_prompt(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_input("ada");
+    assert_eq!(
+        show(&mut h, &id, dialog(DialogKind::Prompt, "Name?")),
+        Some(false)
+    );
+    h.cx.simulate_keystrokes("tab");
+    h.cx.simulate_input("s3cret");
+    h.cx.simulate_keystrokes("enter");
+    let replies = replies.borrow();
+    assert_eq!(
+        (replies[0].input.as_str(), replies[0].password.as_str()),
+        ("ada", "s3cret")
+    );
+}
+
+#[gpui::test]
+async fn a_sign_in_of_a_hidden_tab_does_not_take_the_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    assert!(!dialog_focused(&mut h, &ids[0]));
+    let selector: &'static str = format!("dialog-{}", ids[0]).leak();
+    assert!(h.cx.debug_bounds(selector).is_none());
+    // Shown and focused with its tab.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds(selector).is_some());
+    assert!(dialog_focused(&mut h, &ids[0]));
+}
+
+#[gpui::test]
+async fn a_dialog_shown_by_a_page_does_not_take_the_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    let mut state = h.chrome.read_with(h.cx, |c, _| c.state().clone());
+    state.spaces[0].active_tab_id = Some(ids[0].clone());
+    h.chrome.update(h.cx, |c, cx| {
+        c.set_state(state, cx);
+        c.keep_focus_from_dialogs();
+    });
+    h.cx.run_until_parked();
+    let selector: &'static str = format!("dialog-{}", ids[0]).leak();
+    assert!(h.cx.debug_bounds(selector).is_some());
+    assert!(!dialog_focused(&mut h, &ids[0]));
+}
+
+#[gpui::test]
+async fn tab_does_nothing_after_a_page_ended_a_sign_in(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let resting = |h: &mut Harness<'_>| {
+        let chrome = h.chrome.clone();
+        h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window))
+    };
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.rest_focus(window, cx));
+    h.cx.run_until_parked();
+    for key in ["tab", "shift-tab", "enter", "a"] {
+        h.cx.simulate_keystrokes(key);
+        assert!(resting(&mut h), "{key}");
+    }
+    // Shortcuts work, and Escape gives Tab back.
+    h.cx.simulate_keystrokes("ctrl-l");
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open() && resting(&mut h));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!resting(&mut h));
+    let before = h.cx.update(|window, cx| window.focused(cx));
+    h.cx.simulate_keystrokes("tab");
+    assert_ne!(h.cx.update(|window, cx| window.focused(cx)), before);
 }
 
 #[gpui::test]
@@ -1687,9 +1839,24 @@ async fn ctrl_w_closes_the_settings_not_the_tab_behind_them(cx: &mut TestAppCont
     assert!(h.cx.update(|window, _| page.is_focused(window)));
 }
 
-fn search(tab_id: &str, text: &str, forward: bool) -> FindAction {
-    let text = text.into();
-    let kind = FindKind::Search { text, forward };
+/// A new text in the find bar.
+fn search(tab_id: &str, text: &str) -> FindAction {
+    let kind = FindKind::Search {
+        text: text.into(),
+        forward: true,
+        step: false,
+    };
+    let tab_id = tab_id.into();
+    FindAction { tab_id, kind }
+}
+
+/// Enter in the find bar, or with `forward` false Shift+Enter.
+fn step(tab_id: &str, text: &str, forward: bool) -> FindAction {
+    let kind = FindKind::Search {
+        text: text.into(),
+        forward,
+        step: true,
+    };
     let tab_id = tab_id.into();
     FindAction { tab_id, kind }
 }
@@ -1758,10 +1925,10 @@ async fn typing_searches_and_enter_steps(cx: &mut TestAppContext) {
     assert_eq!(
         *actions.borrow(),
         [
-            search(id, "a", true),
-            search(id, "ab", true),
-            search(id, "ab", true),
-            search(id, "ab", false),
+            search(id, "a"),
+            search(id, "ab"),
+            step(id, "ab", true),
+            step(id, "ab", false),
         ]
     );
     assert_eq!(h.user_commands(), []);
@@ -1785,7 +1952,7 @@ async fn escape_closes_and_returns_focus(cx: &mut TestAppContext) {
     assert_eq!(actions.borrow().len(), sent);
     h.cx.simulate_keystrokes("ctrl-f");
     assert!(find_bar_shown(&mut h));
-    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "a", true)));
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "a")));
     // A click on the button closes it too.
     click(&mut h, "find-close".into());
     assert!(!find_bar_shown(&mut h));
@@ -1838,7 +2005,7 @@ async fn find_text_belongs_to_its_tab(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("ctrl-f enter");
     assert_eq!(
         actions.borrow().last(),
-        Some(&search(&ids[1], "secret", true))
+        Some(&step(&ids[1], "secret", true))
     );
     let json = serde_json::to_string(&*h.state.borrow()).unwrap();
     assert!(!json.contains("secret"));
@@ -1881,19 +2048,23 @@ async fn in_split_view_the_find_keys_go_to_the_bar_with_the_focus(cx: &mut TestA
     h.cx.simulate_keystrokes("ctrl-shift-tab ctrl-f");
     // Ctrl+F stays in the bar that has the focus.
     h.cx.simulate_input("s");
-    assert_eq!(actions.borrow().last(), Some(&search(&ids[1], "s", true)));
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[1], "s")));
     h.chrome
         .update_in(h.cx, |c, window, cx| c.open_find_in(&ids[0], window, cx));
     h.cx.simulate_input("l");
-    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l", true)));
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l")));
     // Enter after Ctrl+Tab, which leaves both bars on screen.
     h.cx.simulate_keystrokes("ctrl-tab shift-enter");
-    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l", false)));
-    // A click into the bar of the inactive half activates its tab.
+    assert_eq!(actions.borrow().last(), Some(&step(&ids[0], "l", false)));
+    // A click beside the field of the inactive half's bar activates its tab and focuses the field.
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.open_find_in(&ids[1], window, cx));
     let left = h.cx.debug_bounds("split-left").unwrap();
-    let field = gpui::point(left.right() - px(200.), left.top() + px(24.));
-    h.cx.simulate_click(field, Modifiers::none());
+    let edge = gpui::point(left.right() - px(80.), left.top() + px(12.));
+    h.cx.simulate_click(edge, Modifiers::none());
     h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(actions.borrow().last(), Some(&step(&ids[0], "l", true)));
     assert_eq!(
         h.state.borrow().spaces[0].active_tab_id.as_ref(),
         Some(&ids[0])
@@ -1902,20 +2073,25 @@ async fn in_split_view_the_find_keys_go_to_the_bar_with_the_focus(cx: &mut TestA
 
 #[gpui::test]
 async fn the_close_button_of_the_find_bar_has_keyboard_access(cx: &mut TestAppContext) {
-    let (mut h, _, _) = open_with_find(&["a.example"], cx).await;
-    for keys in ["ctrl-f tab escape", "ctrl-f shift-tab escape"] {
-        h.cx.simulate_keystrokes(keys);
-        assert!(!find_bar_shown(&mut h), "{keys}");
-    }
-    h.cx.simulate_keystrokes("ctrl-f tab tab");
+    let (mut h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    let sent = |actions: &Rc<RefCell<Vec<FindAction>>>| actions.borrow().len();
+    h.cx.simulate_keystrokes("ctrl-f tab");
     h.cx.simulate_input("a");
-    let focused = h.cx.update(|window, cx| {
-        h.chrome
-            .read(cx)
-            .find_focused(window, cx)
-            .map(str::to_owned)
-    });
-    assert!(focused.is_some());
+    assert_eq!(sent(&actions), 0, "the button has the focus, not the field");
+    h.cx.simulate_keystrokes("tab");
+    h.cx.simulate_input("a");
+    assert_eq!(*actions.borrow(), [search(&ids[0], "a")]);
+    for key in ["enter", "space"] {
+        h.cx.simulate_keystrokes("ctrl-f shift-tab");
+        // GPUI presses a button when the key comes up again.
+        h.cx.simulate_keystrokes(key);
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        h.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        assert!(!find_bar_shown(&mut h), "{key}");
+        assert_eq!(actions.borrow().last().unwrap().kind, FindKind::Close);
+    }
+    h.cx.simulate_keystrokes("ctrl-f tab escape");
+    assert!(!find_bar_shown(&mut h));
 }
 
 #[gpui::test]
@@ -1926,8 +2102,149 @@ async fn clearing_browsing_data_forgets_the_search(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("escape ctrl-, shift-tab shift-tab enter tab enter");
     h.cx.run_until_parked();
     assert_eq!(h.user_commands(), [Command::ClearBrowsingData]);
-    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "", true)));
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "")));
     let sent = actions.borrow().len();
     h.cx.simulate_keystrokes("ctrl-, ctrl-f enter");
     assert_eq!(actions.borrow().len(), sent, "nothing to search");
+}
+
+#[gpui::test]
+async fn a_dialog_hides_the_find_bar_of_its_tab(cx: &mut TestAppContext) {
+    let (mut h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    let replies = replies(&mut h);
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("x");
+    actions.borrow_mut().clear();
+    // A sign-in arrives while the user types a search: the keys go to neither of them. A password
+    // typed blindly must not show in the find field, nor the rest of a search in the sign-in.
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    assert!(!find_bar_shown(&mut h));
+    h.cx.simulate_input("s3cret");
+    assert!(actions.borrow().is_empty(), "{:?}", actions.borrow());
+    // Tab never leads from the sign-in into the covered bar, nor does Ctrl+F.
+    click(&mut h, format!("dialog-title-{}", ids[0]));
+    h.cx.run_until_parked();
+    assert!(dialog_focused(&mut h, &ids[0]));
+    for keys in ["shift-tab", "tab", "ctrl-f"] {
+        h.cx.simulate_keystrokes(keys);
+        assert!(dialog_focused(&mut h, &ids[0]), "{keys}");
+        h.cx.simulate_input("s3cret");
+    }
+    assert!(actions.borrow().is_empty(), "{:?}", actions.borrow());
+    // Answered: the bar is back with its text.
+    click(&mut h, format!("dialog-cancel-{}", ids[0]));
+    assert_eq!(replies.borrow().len(), 1);
+    h.cx.run_until_parked();
+    assert!(find_bar_shown(&mut h));
+}
+
+/// Turns Vim mode on and gives every tab a page.
+async fn open_with_vim<'a>(
+    urls: &[&str],
+    cx: &'a mut TestAppContext,
+) -> (Harness<'a>, Vec<String>) {
+    let mut state = state_with_tabs(urls);
+    state.vim_mode = true;
+    let ids: Vec<String> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    let h = open(state, cx).await;
+    let pages = ids.clone();
+    h.chrome.update(h.cx, |chrome, cx| {
+        let views = pages
+            .into_iter()
+            .map(|id| (id, cx.new(|_| gpui::Empty).into()))
+            .collect();
+        chrome.set_views(views, cx)
+    });
+    h.cx.run_until_parked();
+    (h, ids)
+}
+
+#[gpui::test]
+async fn the_vim_label_shows_the_mode_of_the_active_tab(cx: &mut TestAppContext) {
+    let (mut h, ids) = open_with_vim(&["a.example", "b.example"], cx).await;
+    let label = |h: &Harness<'_>| h.chrome.read_with(h.cx, |c, _| c.vim_label());
+    assert!(shown(&mut h, "vim-label"));
+    assert_eq!(label(&h), Some(VimLabel::Normal));
+    let set = |h: &mut Harness<'_>, id: &str, mode| {
+        h.chrome.update(h.cx, |c, cx| c.set_vim_label(id, mode, cx))
+    };
+    set(&mut h, &ids[0], VimLabel::Insert);
+    assert_eq!(label(&h), Some(VimLabel::Normal), "the other tab's mode");
+    set(&mut h, &ids[1], VimLabel::Insert);
+    assert_eq!(label(&h), Some(VimLabel::Insert));
+    // At the bottom left of the card, in compact mode too.
+    h.cx.simulate_keystrokes("ctrl-s");
+    let (x, y, _, height) = card(&h);
+    let bounds = h.cx.debug_bounds("vim-label").unwrap();
+    assert!(f32::from(bounds.left()) < x + 20. && f32::from(bounds.top()) > y + height - 50.);
+    // In split view only in the active half.
+    let split = Some(Split {
+        left: ids[0].clone(),
+        right: ids[1].clone(),
+        ratio: 0.5,
+    });
+    h.chrome
+        .update(h.cx, |_, cx| cx.emit(Command::Split { split }));
+    h.cx.run_until_parked();
+    let right = h.cx.debug_bounds("split-right").unwrap();
+    assert!(right.contains(&h.cx.debug_bounds("vim-label").unwrap().center()));
+    // Off: gone.
+    h.chrome.update(h.cx, |_, cx| {
+        cx.emit(Command::SetVimMode { enabled: false })
+    });
+    assert!(!shown(&mut h, "vim-label"));
+    assert_eq!(label(&h), None);
+}
+
+#[gpui::test]
+async fn the_vim_help_closes_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let (mut h, _) = open_with_vim(&["a.example"], cx).await;
+    let open = |h: &mut Harness<'_>| {
+        let page = h.cx.update(|window, cx| {
+            let page = cx.focus_handle();
+            window.focus(&page, cx);
+            page
+        });
+        h.chrome
+            .update_in(h.cx, |c, window, cx| c.show_vim_help(window, cx));
+        assert!(shown(h, "vim-help"));
+        page
+    };
+    for key in ["escape", "?"] {
+        let page = open(&mut h);
+        h.cx.simulate_keystrokes("j x");
+        assert!(shown(&mut h, "vim-help"));
+        h.cx.simulate_keystrokes(key);
+        assert!(!shown(&mut h, "vim-help"), "{key}");
+        assert!(h.cx.update(|window, _| page.is_focused(window)));
+    }
+    // A reserved shortcut works and closes it.
+    open(&mut h);
+    h.cx.simulate_keystrokes("ctrl-l");
+    assert!(!shown(&mut h, "vim-help") && h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+    // A click beside it closes it too.
+    open(&mut h);
+    let (x, y, ..) = card(&h);
+    h.cx.simulate_click(gpui::point(px(x + 5.), px(y + 5.)), Modifiers::none());
+    assert!(!shown(&mut h, "vim-help"));
+    assert_eq!(h.user_commands(), []);
+}
+
+#[gpui::test]
+async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
+    let (mut h, ids) = open_with_vim(&["a.example", "b.example"], cx).await;
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.show_vim_help(window, cx));
+    let mut state = h.state.borrow().clone();
+    let stale = |h: &mut Harness<'_>, state: &State| {
+        h.chrome
+            .update(h.cx, |c, cx| c.close_stale_vim_help(state, cx))
+    };
+    assert!(!stale(&mut h, &state));
+    assert!(shown(&mut h, "vim-help"));
+    state.spaces[0].active_tab_id = Some(ids[0].clone());
+    assert!(stale(&mut h, &state));
+    assert!(!shown(&mut h, "vim-help"));
+    assert!(!stale(&mut h, &state));
 }

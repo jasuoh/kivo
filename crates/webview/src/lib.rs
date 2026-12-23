@@ -5,6 +5,7 @@
 //! [`WebView`] draws one page and forwards input; it emits [`Event`]s with the page's URL,
 //! title, favicon, loading state, popups and prompts. Trust rules: `docs/contracts/bridge.md`.
 
+mod ask;
 mod components;
 mod download;
 mod eme;
@@ -19,12 +20,13 @@ mod runtime;
 mod shield;
 mod storage;
 mod view;
+mod vim;
 
 pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use fetch::fetch;
 pub use kivo_hardening::ComponentOptIns;
-pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup};
+pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_protected_content, shutdown,
@@ -32,3 +34,4 @@ pub use runtime::{
 pub use shield::{set_shield, set_shield_enabled};
 pub use storage::{delete_storage, shared_storage_blocked};
 pub use view::WebView;
+pub use vim::{VimAction, VimMode};

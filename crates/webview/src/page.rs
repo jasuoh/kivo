@@ -13,6 +13,7 @@ use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::CursorStyle;
 
+use crate::ask::{Answer, Asking};
 use crate::download::PageDownloads;
 use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
@@ -21,6 +22,7 @@ use crate::log::address;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
+use crate::vim::{VimAction, VimMode};
 use kivo_model::downloads::GestureGate;
 use kivo_shield::Decision;
 
@@ -65,6 +67,12 @@ pub enum Event {
     Dialog(JsDialog),
     /// CEF dropped the page's pending dialog (navigation, reload): hide it unanswered.
     DialogReset,
+    /// The server of the page, or a proxy, asks for a user name and password (HTTP
+    /// authentication): draw it tab-modal with the origin. Dropping every clone without
+    /// answering cancels it.
+    SignIn(SignIn),
+    /// The page's sign-ins are void, because its main frame loads something: hide them.
+    SignInReset,
     /// The user clicked a file field: open the system's file dialog.
     FileChooser(FileChooser),
     /// The answer to [`Page::find`]: how many matches, and which one is current (from 1).
@@ -77,6 +85,10 @@ pub enum Event {
     FindReset,
     /// The user pressed Ctrl+F and the page did not use it.
     FindRequested,
+    /// The user pressed a key of Vim mode that the browser has to carry out.
+    Vim(VimAction),
+    /// The page's Vim mode changed; it starts as [`VimMode::Normal`].
+    VimMode(VimMode),
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
     /// page commits (what was blocked since its navigation started, often 0).
     BlockedCount(u32),
@@ -98,6 +110,15 @@ pub(crate) enum Msg {
     Frame,
     Cursor(CursorStyle),
     Event(Event),
+    /// The main frame has a new document.
+    NewDocument,
+    /// A question ended without an answer; its time limit runs on.
+    NoAnswer,
+    /// The page's answer to [`Page::ask`].
+    Answer {
+        id: u64,
+        answer: Answer,
+    },
 }
 
 /// The latest composed frame in BGRA, device pixels.
@@ -214,6 +235,12 @@ pub(crate) struct Shared {
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
     pub(crate) scroll_to_match: AtomicBool,
+    /// The current match of the last search is selected, as far as we know.
+    pub(crate) on_match: AtomicBool,
+    /// Text and direction of a step that waits until the ended search is back on that match.
+    pub(crate) step_after: Mutex<Option<(String, bool)>>,
+    /// What Vim mode asked the page.
+    pub(crate) asking: Mutex<Asking>,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
@@ -223,12 +250,16 @@ pub(crate) struct Shared {
     load: AtomicU64,
     /// The page load that last reported a Widevine request: one report per load.
     eme_reported: AtomicU64,
-    /// The last user gesture (click, key press, typed navigation): allows one download or file
-    /// chooser.
+    /// The URL the main frame is loading, empty once loading ended ([`policy::sign_in_allowed`]).
+    navigating_to: Mutex<String>,
+    /// A sign-in was reported since the main frame last started to load.
+    sign_in_asked: AtomicBool,
+    /// The last user gesture (click, key press, typed navigation, sign-in): allows one download
+    /// or file chooser.
     gesture: Arc<Mutex<GestureGate>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -266,10 +297,15 @@ impl Page {
             typed: AtomicBool::new(false),
             finding: AtomicBool::new(false),
             scroll_to_match: AtomicBool::new(false),
+            on_match: AtomicBool::new(false),
+            step_after: Mutex::default(),
+            asking: Mutex::default(),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
             eme_reported: AtomicU64::new(0),
+            navigating_to: Mutex::default(),
+            sign_in_asked: AtomicBool::new(false),
             gesture: Arc::default(),
         })
     }
@@ -493,6 +529,8 @@ impl Page {
     ) {
         if !up {
             self.note_gesture();
+            // The click moves the selection.
+            self.0.on_match.store(false, Ordering::SeqCst);
         }
         if let Some(host) = self.host() {
             host.send_mouse_click_event(
@@ -502,6 +540,11 @@ impl Page {
                 clicks,
             );
         }
+    }
+
+    /// The view's size in logical pixels.
+    pub(crate) fn view_size(&self) -> (i32, i32) {
+        self.0.view_size()
     }
 
     pub(crate) fn wheel(&self, x: i32, y: i32, dx: i32, dy: i32, modifiers: u32) {
@@ -641,7 +684,11 @@ fn browser_settings() -> BrowserSettings {
 
 impl Shared {
     pub(crate) fn send(&self, event: Event) {
-        let _ = self.tx.unbounded_send(Msg::Event(event));
+        self.send_msg(Msg::Event(event));
+    }
+
+    pub(crate) fn send_msg(&self, msg: Msg) {
+        let _ = self.tx.unbounded_send(msg);
     }
 
     /// The view's size in logical pixels.
@@ -1017,6 +1064,7 @@ wrap_life_span_handler! {
                 crate::download::browser_closed(id);
             }
             *lock(&self.shared.browser) = None;
+            Page(self.shared.clone()).stop_asking();
             self.shared.send(Event::Closed);
         }
     }
@@ -1160,11 +1208,14 @@ wrap_load_handler! {
             if frame.is_main() == 1 {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
+                self.shared.send_msg(Msg::NewDocument);
                 self.shared.typed.store(false, Ordering::SeqCst);
                 self.shared.played_audio.store(false, Ordering::SeqCst);
                 // Chromium goes on searching in the new document and reports its matches. Nobody
                 // asked to go to one of them.
                 self.shared.scroll_to_match.store(false, Ordering::SeqCst);
+                self.shared.on_match.store(false, Ordering::SeqCst);
+                lock(&self.shared.step_after).take();
                 if self.shared.finding.load(Ordering::SeqCst) {
                     self.shared.send(Event::FindReset);
                 }
@@ -1189,6 +1240,7 @@ wrap_load_handler! {
         ) {
             if is_loading == 0 {
                 lock(&self.shared.blocked).load_ended();
+                lock(&self.shared.navigating_to).clear();
             }
             self.shared.send(Event::LoadingChanged {
                 loading: is_loading == 1,
@@ -1254,18 +1306,33 @@ wrap_request_handler! {
 
         fn auth_credentials(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             origin_url: Option<&CefString>,
-            _is_proxy: i32,
-            _host: Option<&CefString>,
-            _port: i32,
-            _realm: Option<&CefString>,
+            is_proxy: i32,
+            host: Option<&CefString>,
+            port: i32,
+            realm: Option<&CefString>,
             _scheme: Option<&CefString>,
-            _callback: Option<&mut AuthCallback>,
+            callback: Option<&mut AuthCallback>,
         ) -> i32 {
-            // No chrome prompt yet (M1): cancel instead of CEF's default.
-            eprintln!("webview: HTTP auth cancelled for {}", address(text(origin_url)));
-            0
+            // Runs on CEF's IO thread, only with `--disable-chrome-login-prompt` (hardening). CEF
+            // gives the URL of the request that was refused, not the frame that made it.
+            let url = text(origin_url);
+            let Some(callback) = callback else { return 0 };
+            let page_url = main_frame_url(browser);
+            if !policy::sign_in_allowed(&url, &page_url, &lock(&self.shared.navigating_to)) {
+                eprintln!("webview: sign-in of another site refused: {}", address(url));
+                return 0;
+            }
+            self.shared.sign_in_asked.store(true, Ordering::SeqCst);
+            self.shared.send(Event::SignIn(SignIn {
+                url,
+                proxy: (is_proxy == 1).then(|| policy::proxy_url(&text(host), port)),
+                realm: text(realm),
+                gesture: self.shared.gesture.clone(),
+                reply: Arc::new(SignInReply(Mutex::new(Some(callback.clone())))),
+            }));
+            1
         }
 
         fn on_certificate_error(
@@ -1334,6 +1401,11 @@ wrap_resource_request_handler! {
             let shared = &self.shared;
             if kind == ResourceType::MAIN_FRAME {
                 lock(&shared.blocked).navigation_started();
+                // Also for each redirect: the last address is the one that may ask.
+                *lock(&shared.navigating_to) = url.clone();
+                if shared.sign_in_asked.swap(false, Ordering::SeqCst) {
+                    shared.send(Event::SignInReset);
+                }
             }
             let source = if kind == ResourceType::MAIN_FRAME { "" } else { &self.initiator };
             match shield::check(&url, source, kind) {
@@ -1560,6 +1632,67 @@ wrap_permission_handler! {
             _prompt_id: u64,
             _result: PermissionRequestResult,
         ) {
+        }
+    }
+}
+
+struct SignInReply(Mutex<Option<AuthCallback>>);
+
+impl Drop for SignInReply {
+    fn drop(&mut self) {
+        if let Some(callback) = lock(&self.0).take() {
+            callback.cancel();
+        }
+    }
+}
+
+/// A server or proxy that asks for a user name and password (HTTP authentication). Answer once
+/// with [`SignIn::accept`] or [`SignIn::cancel`]; dropping every clone unanswered cancels it, and
+/// the page shows what the server sent with its refusal.
+#[derive(Clone)]
+pub struct SignIn {
+    /// The URL of the refused request as CEF reports it, to show its origin.
+    pub url: String,
+    /// The proxy, if it is the one that asks ([`policy::proxy_url`]).
+    pub proxy: Option<String>,
+    /// The server's own name for what is protected. Untrusted text, never shown.
+    realm: String,
+    gesture: Arc<Mutex<GestureGate>>,
+    reply: Arc<SignInReply>,
+}
+
+impl std::fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignIn").finish_non_exhaustive()
+    }
+}
+
+impl SignIn {
+    /// Whether one answer serves both: a page often sends several requests at once.
+    pub fn same_question(&self, other: &SignIn) -> bool {
+        let same_asker = match (&self.proxy, &other.proxy) {
+            (None, None) => kivo_model::origin(&self.url) == kivo_model::origin(&other.url),
+            (a, b) => a == b,
+        };
+        same_asker && self.realm == other.realm
+    }
+
+    /// Sends the user name and password; if they are wrong, the server asks again
+    /// ([`Event::SignIn`]).
+    pub fn accept(&self, user: &str, password: &str) {
+        // The user acted: a download behind the sign-in may start, however long typing took.
+        lock(&self.gesture).note_gesture(std::time::Instant::now());
+        if let Some(callback) = lock(&self.reply.0).take() {
+            callback.cont(
+                Some(&CefString::from(user)),
+                Some(&CefString::from(password)),
+            );
+        }
+    }
+
+    pub fn cancel(&self) {
+        if let Some(callback) = lock(&self.reply.0).take() {
+            callback.cancel();
         }
     }
 }
@@ -1893,6 +2026,45 @@ mod tests {
         popup.close();
         assert!(closed(&page));
         assert!(popup.adopt().is_none());
+    }
+
+    fn sign_in(url: &str, proxy: Option<&str>, realm: &str) -> SignIn {
+        SignIn {
+            url: url.into(),
+            proxy: proxy.map(Into::into),
+            realm: realm.into(),
+            gesture: Arc::default(),
+            reply: Arc::new(SignInReply(Mutex::new(None))),
+        }
+    }
+
+    #[test]
+    fn requests_with_the_same_question_share_one_sign_in() {
+        let first = sign_in("https://a.example/1", None, "Staff");
+        assert!(first.same_question(&sign_in("https://a.example/2", None, "Staff")));
+        assert!(!first.same_question(&sign_in("https://a.example/2", None, "Admins")));
+        assert!(!first.same_question(&sign_in("https://b.example/1", None, "Staff")));
+        let proxy = Some("http://proxy.example:3128");
+        assert!(!first.same_question(&sign_in("https://a.example/1", proxy, "Staff")));
+        // One proxy asks the same for every site behind it.
+        assert!(
+            sign_in("https://a.example/", proxy, "Staff").same_question(&sign_in(
+                "https://b.example/",
+                proxy,
+                "Staff"
+            ))
+        );
+    }
+
+    #[test]
+    fn signing_in_counts_as_a_gesture_and_cancelling_does_not() {
+        // A download behind a sign-in: typing took longer than the click's 5 seconds.
+        let asked = sign_in("https://a.example/file.zip", None, "");
+        let now = std::time::Instant::now;
+        asked.cancel();
+        assert!(!lock(&asked.gesture).allow(now()));
+        asked.accept("ada", "s3cret");
+        assert!(lock(&asked.gesture).allow(now()));
     }
 }
 

@@ -1,4 +1,5 @@
-//! JavaScript dialogs (`alert`, `confirm`, `prompt`, "Leave site?") the chrome draws tab-modal
+//! JavaScript dialogs (`alert`, `confirm`, `prompt`, "Leave site?") and sign-ins (HTTP
+//! authentication) the chrome draws tab-modal
 //! inside the tab's content slot (`docs/contracts/bridge.md`, Trust: Prompts). This module is
 //! the state without drawing: which tab has which dialog open, and which pages may show no
 //! more dialogs.
@@ -26,6 +27,11 @@ pub enum DialogKind {
     Leave {
         reload: bool,
     },
+    /// A server, or with `proxy` the proxy at `url`, wants a user name and password (HTTP
+    /// authentication). Only the origin and our own text are shown.
+    SignIn {
+        proxy: bool,
+    },
 }
 
 /// A dialog a page asked for. Everything but `kind` is untrusted page data.
@@ -44,16 +50,28 @@ pub struct DialogRequest {
 }
 
 /// The answer to a tab's dialog, emitted by the chrome: `accept` is OK / Leave, otherwise
-/// Cancel / Stay; `input` is the prompt's answer (empty for other kinds).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Cancel / Stay; `input` is the prompt's answer or the sign-in's user name, `password` the
+/// sign-in's password (both empty for other kinds).
+#[derive(Clone, PartialEq, Eq)]
 pub struct DialogReply {
     pub tab_id: String,
     pub accept: bool,
     pub input: String,
+    pub password: String,
+}
+
+/// Without what the user typed: it must not reach a log.
+impl std::fmt::Debug for DialogReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DialogReply")
+            .field("tab_id", &self.tab_id)
+            .field("accept", &self.accept)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The answer given without asking when the page's dialogs are blocked: alerts are dismissed,
-/// confirm and prompt cancelled, "Leave site?" leaves (a page never traps the user).
+/// confirm, prompt and sign-in cancelled, "Leave site?" leaves (a page never traps the user).
 pub fn blocked_answer(kind: DialogKind) -> bool {
     matches!(kind, DialogKind::Alert | DialogKind::Leave { .. })
 }
@@ -85,7 +103,8 @@ pub fn origin(url: &str) -> String {
 pub struct OpenDialog {
     pub kind: DialogKind,
     pub origin: String,
-    /// The origin of the tab's top-level page: the key of the dialog count and the block.
+    /// The origin of the tab's top-level page: the key of the dialog count and the block. A
+    /// sign-in has its own, so blocking a site's alerts keeps nobody from signing in.
     pub site: String,
     pub message: String,
     pub default_prompt: String,
@@ -104,10 +123,17 @@ pub struct Dialogs {
 impl Dialogs {
     /// A page in `tab_id` asks for a dialog. Returns the answer to give right away if the
     /// site's dialogs are blocked in this tab; otherwise the dialog is open (replacing an older
-    /// one of the tab) and `None` is returned.
+    /// one of the tab) and `None` is returned. An open sign-in is never replaced: the page still
+    /// runs behind it, and its own prompt would get the rest of the password being typed.
     pub fn request(&mut self, tab_id: &str, request: DialogRequest) -> Option<bool> {
+        if self.is_sign_in(tab_id) {
+            return Some(blocked_answer(request.kind));
+        }
         let origin = origin(&request.url);
-        let site = self::origin(&request.page_url);
+        let site = match request.kind {
+            DialogKind::SignIn { .. } => format!("sign in to {origin}"),
+            _ => self::origin(&request.page_url),
+        };
         let key = (tab_id.to_owned(), site.clone());
         if self.blocked.contains(&key) {
             return Some(blocked_answer(request.kind));
@@ -116,7 +142,7 @@ impl Dialogs {
         *count = count.saturating_add(1);
         let offer_block = *count >= OFFER_BLOCK_FROM;
         let message = match request.kind {
-            DialogKind::Leave { .. } => String::new(),
+            DialogKind::Leave { .. } | DialogKind::SignIn { .. } => String::new(),
             _ => plain(&request.message, DIALOG_MAX_CHARS),
         };
         let default_prompt = match request.kind {
@@ -141,6 +167,11 @@ impl Dialogs {
         self.open.get(tab_id)
     }
 
+    fn is_sign_in(&self, tab_id: &str) -> bool {
+        self.get(tab_id)
+            .is_some_and(|d| matches!(d.kind, DialogKind::SignIn { .. }))
+    }
+
     /// The user answered the tab's dialog; with `block`, later dialogs of the same site in this
     /// tab are answered without asking ([`blocked_answer`]). `None` if no dialog was open.
     pub fn answer(
@@ -148,20 +179,23 @@ impl Dialogs {
         tab_id: &str,
         accept: bool,
         input: &str,
+        password: &str,
         block: bool,
     ) -> Option<DialogReply> {
         let dialog = self.open.remove(tab_id)?;
         if block && dialog.offer_block {
             self.blocked.insert((tab_id.to_owned(), dialog.site));
         }
-        let input = match dialog.kind {
-            DialogKind::Prompt if accept => input.to_owned(),
-            _ => String::new(),
+        let (input, password) = match dialog.kind {
+            DialogKind::Prompt if accept => (input, ""),
+            DialogKind::SignIn { .. } if accept => (input, password),
+            _ => ("", ""),
         };
         Some(DialogReply {
             tab_id: tab_id.to_owned(),
             accept,
-            input,
+            input: input.to_owned(),
+            password: password.to_owned(),
         })
     }
 
@@ -262,28 +296,29 @@ mod tests {
         );
         assert_eq!(dialogs.get("t1").unwrap().default_prompt, "fallback");
         assert_eq!(
-            dialogs.answer("t1", true, "Ada", false),
+            dialogs.answer("t1", true, "Ada", "", false),
             Some(DialogReply {
                 tab_id: "t1".into(),
                 accept: true,
-                input: "Ada".into()
+                input: "Ada".into(),
+                password: String::new(),
             })
         );
         assert!(dialogs.get("t1").is_none());
-        assert_eq!(dialogs.answer("t1", true, "again", false), None);
+        assert_eq!(dialogs.answer("t1", true, "again", "", false), None);
 
         dialogs.request(
             "t1",
             request(DialogKind::Prompt, "https://a.example/", "Name?"),
         );
-        let cancelled = dialogs.answer("t1", false, "typed", false).unwrap();
+        let cancelled = dialogs.answer("t1", false, "typed", "", false).unwrap();
         assert_eq!((cancelled.accept, cancelled.input.as_str()), (false, ""));
 
         dialogs.request(
             "t1",
             request(DialogKind::Confirm, "https://a.example/", "Sure?"),
         );
-        let ok = dialogs.answer("t1", true, "ignored", false).unwrap();
+        let ok = dialogs.answer("t1", true, "ignored", "", false).unwrap();
         assert_eq!((ok.accept, ok.input.as_str()), (true, ""));
     }
 
@@ -293,10 +328,10 @@ mod tests {
         let site = "https://spam.example/a";
         dialogs.request("t1", request(DialogKind::Alert, site, "1"));
         // Blocking is offered only from the second dialog on; earlier it is ignored.
-        dialogs.answer("t1", true, "", true);
+        dialogs.answer("t1", true, "", "", true);
         dialogs.request("t1", request(DialogKind::Alert, site, "2"));
         assert!(dialogs.get("t1").unwrap().offer_block);
-        dialogs.answer("t1", true, "", true);
+        dialogs.answer("t1", true, "", "", true);
 
         // Blocked: answered without opening; a page never traps the user.
         for (kind, answer) in [
@@ -333,7 +368,7 @@ mod tests {
         for _ in 0..2 {
             dialogs.request("t1", request(DialogKind::Alert, site, "x"));
         }
-        dialogs.answer("t1", true, "", true);
+        dialogs.answer("t1", true, "", "", true);
         dialogs.request("t2", request(DialogKind::Alert, site, "x"));
         dialogs.retain_tabs(&HashSet::from(["t1".to_owned()]));
         assert!(dialogs.get("t2").is_none());
@@ -357,7 +392,7 @@ mod tests {
         );
         assert!(dialogs.close("t1"));
         assert!(!dialogs.close("t1"));
-        assert_eq!(dialogs.answer("t1", true, "", false), None);
+        assert_eq!(dialogs.answer("t1", true, "", "", false), None);
     }
 
     #[test]
@@ -394,7 +429,7 @@ mod tests {
             default_prompt: String::new(),
         };
         dialogs.request("t1", from("https://a.spam.example/"));
-        dialogs.answer("t1", true, "", false);
+        dialogs.answer("t1", true, "", "", false);
         // A frame of another subdomain or port still counts for the same page.
         dialogs.request("t1", from("https://b.spam.example:8443/"));
         let open = dialogs.get("t1").unwrap();
@@ -403,10 +438,97 @@ mod tests {
             open.origin, "https://b.spam.example:8443",
             "shows the frame"
         );
-        dialogs.answer("t1", true, "", true);
+        dialogs.answer("t1", true, "", "", true);
         assert_eq!(
             dialogs.request("t1", from("https://c.spam.example:9000/")),
             Some(true)
         );
+    }
+
+    fn sign_in(url: &str) -> DialogRequest {
+        request(DialogKind::SignIn { proxy: false }, url, "")
+    }
+
+    #[test]
+    fn a_sign_in_names_the_asking_origin_and_nothing_else() {
+        let mut dialogs = Dialogs::default();
+        let url = "https://bank.example@staging.example:8443/x?y=1";
+        let mut asked = sign_in(url);
+        asked.message = "Your bank asks".into();
+        assert_eq!(dialogs.request("t1", asked), None);
+        let open = dialogs.get("t1").unwrap();
+        assert_eq!(open.origin, "https://staging.example:8443");
+        assert_eq!(
+            (open.message.as_str(), open.default_prompt.as_str()),
+            ("", "")
+        );
+    }
+
+    #[test]
+    fn nothing_replaces_an_open_sign_in() {
+        // The page keeps running behind it: its `prompt()` would get the rest of the password.
+        let mut dialogs = Dialogs::default();
+        dialogs.request("t1", sign_in("https://a.example/"));
+        for (kind, answer) in [
+            (DialogKind::Alert, true),
+            (DialogKind::Prompt, false),
+            (DialogKind::Leave { reload: false }, true),
+            (DialogKind::SignIn { proxy: false }, false),
+        ] {
+            assert_eq!(
+                dialogs.request("t1", request(kind, "https://b.example/", "x")),
+                Some(answer),
+                "{kind:?}"
+            );
+        }
+        assert_eq!(dialogs.get("t1").unwrap().origin, "https://a.example");
+        assert_eq!(
+            dialogs.request("t2", request(DialogKind::Alert, "https://b.example/", "x")),
+            None,
+            "other tabs are not affected"
+        );
+    }
+
+    #[test]
+    fn blocked_dialogs_and_blocked_sign_ins_are_separate() {
+        let mut dialogs = Dialogs::default();
+        let site = "https://a.example/";
+        for _ in 0..2 {
+            dialogs.request("t1", request(DialogKind::Alert, site, "x"));
+            dialogs.answer("t1", true, "", "", true);
+        }
+        assert_eq!(
+            dialogs.request("t1", request(DialogKind::Alert, site, "x")),
+            Some(true)
+        );
+        // Blocking alerts keeps nobody from signing in.
+        assert_eq!(dialogs.request("t1", sign_in(site)), None);
+        assert!(!dialogs.get("t1").unwrap().offer_block);
+        dialogs.answer("t1", false, "", "", false);
+        // A page that asks again and again can be stopped too.
+        dialogs.request("t1", sign_in(site));
+        assert!(dialogs.get("t1").unwrap().offer_block);
+        dialogs.answer("t1", false, "", "", true);
+        assert_eq!(dialogs.request("t1", sign_in(site)), Some(false));
+    }
+
+    #[test]
+    fn the_password_leaves_only_with_an_accepted_sign_in_and_is_never_printed() {
+        let mut dialogs = Dialogs::default();
+        dialogs.request("t1", sign_in("https://a.example/"));
+        let reply = dialogs.answer("t1", true, "ada", "s3cret", false).unwrap();
+        assert_eq!(
+            (reply.input.as_str(), reply.password.as_str()),
+            ("ada", "s3cret")
+        );
+        let printed = format!("{reply:?}");
+        assert!(
+            !printed.contains("s3cret") && !printed.contains("ada"),
+            "{printed}"
+        );
+
+        dialogs.request("t1", sign_in("https://a.example/"));
+        let reply = dialogs.answer("t1", false, "ada", "s3cret", false).unwrap();
+        assert_eq!((reply.input.as_str(), reply.password.as_str()), ("", ""));
     }
 }

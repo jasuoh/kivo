@@ -21,13 +21,23 @@ the browser.** Therefore:
 - **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
   (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
   from a renderer process, with one exception. Nothing a page runs can produce a `Command`.
-  The exception (#89): while protected content is not allowed, renderers wrap
+  A second exception, only while Vim mode is on, is a question the browser asks (below).
+  The process message (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
   `kivo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
+- **Vim mode asks the page one question (#135).** Before a key runs a command, the browser asks
+  whether a text field has the focus. It asks over CEF's in-process DevTools protocol (no port is
+  open): `crates/webview/src/ask.js` runs in an isolated world named `kivo`, which the page can
+  neither see nor change, and only when the browser asks. The answer is untrusted: only yes or no is
+  read from it, answers over 256 KiB are dropped, and a late one is ignored. A page that lies or does
+  not answer within 150 ms can only cause one thing: the key counts as typed, or as the command the
+  user pressed. Commands come from the user's keys alone, and only from the page with the keyboard
+  focus. While the user types, nothing a page does ends insert mode. No DevTools
+  domain is enabled, and the observer that receives the answers is removed after the last one.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
   come only from CEF handler callbacks. The chrome shows them as plain text (never parsed as
   markup or commands), caps title length, and decodes favicons with a size limit: only PNG
@@ -41,9 +51,10 @@ the browser.** Therefore:
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
   (command bar, new/close/reopen/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
-  Ctrl+F is not reserved: a focused page gets it first, so web editors keep their own search. Only if
+  The keys of Vim mode are not reserved: they come after these, only while the mode is on and a page
+  has the focus. Ctrl+F is not reserved: a focused page gets it first, so web editors keep their own search. Only if
   the page did not use it (CEF's `OnKeyEvent`, which script-made events never reach) does the find bar
-  open, and only for the active tab whose page still has the keyboard focus.
+  open, and only for a tab on screen whose page still has the keyboard focus.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
   `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`kivo_model::resolve_input`).
@@ -94,7 +105,8 @@ the browser.** Therefore:
   tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
   (matches, current match). The text belongs to its tab: in memory only, gone with the tab or when
   history or browsing data is cleared. A page that navigates does not take the
-  keyboard focus from the find bar.
+  keyboard focus from the find bar. A dialog or sign-in of the tab hides the bar until it is answered;
+  if the bar had the focus, keys go to neither, so a password cannot end up in the search text.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
   fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering
   today, so there is none to release). Keyboard lock never takes effect:
@@ -161,8 +173,35 @@ the browser.** Therefore:
     more than that (its opener navigates it and the new page commits), or its opener's tab, its space or its storage goes,
     it is closed and the download cancelled. Script its opener put into it runs until then, like
     in a hidden tab.
-  - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
-    bypass.
+  - Sign-ins (HTTP authentication, #142): "Sign in to <origin>" with user name and password, drawn
+    like a JS dialog over the tab's own slot, with the same focus rule. The origin is that of the
+    refused request's URL from CEF; the server's own text (the realm) is never shown.
+    - **Who may ask:** the origin of the page on screen, or of the address the tab's main frame is
+      loading. A frame, image or request of any other origin is refused without a prompt (CEF names
+      no frame, and its question would look like one of the page). It works after the user signed in
+      to that origin in a tab of the same space.
+    - **A proxy** that asks is named as such, by host and port, under the same rule.
+    - Nothing replaces an open sign-in: until it is answered, the tab's JS dialogs are answered as
+      if blocked and another sign-in is refused, so a page cannot swap in a `prompt()` that gets the
+      rest of the password. Tab stays inside the dialog, and a page that gets the keyboard focus while
+      its tab has a dialog passes it on to that: the page behind a sign-in still runs. Requests
+      with the same origin and realm share one prompt. Sign-ins are counted and blocked per tab
+      and origin like JS dialogs, but separately from them.
+    - **No page gets the rest of a password:** if a sign-in that has the keyboard focus ends without
+      the user (its page or opener navigated or closed it, or it crashed), the focus goes to the
+      chrome, where Tab does nothing; no page, popup or later prompt takes it until the user clicks,
+      presses Escape or uses a shortcut that moves the focus. While it
+      has the focus, popups are refused.
+    - Cancel shows what the server sent with its 401. A new load of the main frame
+      (`Event::SignInReset`), a commit on another origin, a user navigation, closing the tab and
+      quitting cancel it; so does a crash of the page. If only the request behind it ended (the page
+      aborted it), CEF does not say so: the prompt stays until answered, and the answer goes nowhere.
+      A tab with an open sign-in is not discarded.
+    - The password field shows dots, also to assistive technology and input methods, and cannot be
+      copied. Kivo saves and logs neither user name nor password; Chromium keeps them in memory, per
+      storage, until it quits, so spaces with their own logins do not share them. Signing in counts
+      as a user gesture, so a download behind it can start.
+  - Certificate errors: an interstitial, no silent bypass.
 - **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
   request context: cookies, site data, cache and permissions are never shared with another space.
   Popups and links opened in a new tab stay in their opener's space and storage. The profile
@@ -187,7 +226,7 @@ the browser.** Therefore:
     state (typed text is protected below, changes made with the mouse only, such as checkboxes
     or selects, are not), `about:blank` content its opener wrote, and a live `window.opener`
     relationship (the reloaded page has no opener and cannot close itself).
-  - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog,
+  - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog or sign-in,
     tabs with a running download,
     tabs whose current document played sound (CEF reports only the start of sound, so this
     holds until the next document), and tabs whose current document the user edited text in:
@@ -224,8 +263,8 @@ the browser.** Therefore:
 (bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
-hides developer-only UI) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
-`google`), the last three also omitted at their defaults. Each `Space` has `id`, `name`, `color`
+hides developer-only UI), `vim_mode` (bool) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
+`google`), the last four also omitted at their defaults. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
@@ -271,6 +310,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `SetHistory` | `enabled` | history on or off for the active space |
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
+| `SetVimMode` | `enabled` | Vim mode for the whole browser; takes effect at once |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
@@ -282,7 +322,8 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
-kind }` with `Search { text, forward }` (the same text again: next or previous match; empty: end) or
+kind }` with `Search { text, forward, step }` (`step`: the next or previous match of the same text;
+an empty text: end) or
 `Close`, and the app calls `Page::find` and `Page::stop_finding`.
 
 ## Effects (app → webviews)
@@ -305,7 +346,7 @@ From CEF callbacks, applied to the tab with `State::tab_mut`: address change (co
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
-dropped the pending dialog), `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
+dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `FindRequested`
 (Ctrl+F the page did not use), `Crashed` (the renderer died: a toast; the page is never reloaded on its
