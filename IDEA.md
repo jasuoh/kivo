@@ -6,7 +6,7 @@ The product scope on one page. Fill it in together at the start, before `/projec
 ## Product
 
 - **Pitch in one sentence:** A browser that is secure and private by default — Chromium compatibility and full DevTools, ad blocking built in, no AI, no crypto, no telemetry — and as beautiful as Arc and Zen.
-- **First milestone and date:** M1, a runnable Linux build (see `docs/superpowers/specs/2026-12-14-browser-m1-design.md`); date open.
+- **First milestone and date:** M1, a runnable Linux build (see `docs/superpowers/specs/2026-12-14-browser-m1-design.md`): in `main`. Next is the first public Linux beta; its scope and release steps are in issue #120.
 - **Who decides scope?** Jakob (founder).
 - **Language of the user interface:** English for M1; German later (open).
 
@@ -36,8 +36,8 @@ What can a user do with the first release? Write it as 3–6 steps someone can w
 
 Things we will not build for the first milestone, even if they are tempting.
 
-- Extensions (real uBlock Origin), sync, accounts, password manager, auto-update.
-- Windows and macOS builds.
+- Extensions (#93, #94, #97), password managers (#97), auto-update (#17). Sync and accounts: not planned (decision 0009).
+- macOS (#18) and Windows (#152) builds.
 - Own Chromium fork (approach A) or own engine.
 - Any AI or crypto feature — ever.
 
@@ -49,10 +49,10 @@ Untested beliefs the first milestone depends on. Check the riskiest first.
 |---|---|---|
 | CEF windowed + several browser views per window can host a sidebar UI and content side by side on Linux | app spike (#6, decision 0001) | confirmed; superseded by the native Rust chrome |
 | A native Rust UI can draw web content from CEF off-screen rendering at 60 fps with overlays on top | toolkit spike (#25, decision 0002) | confirmed on Linux with GPUI, Slint, Freya and Iced (software rendering); macOS and the GPU zero-copy path open |
-| GPUI stays usable for a browser chrome despite being pre-1.0 | first chrome issue (#5) | open |
-| `adblock` crate can check every request fast enough in CEF's IO thread | benchmark in the shield issue | open |
-| CEF with our switches makes no request at idle | network log test in the hardening issue | open |
-| CEF exposes full Chromium DevTools (ShowDevTools) | app issue | open |
+| GPUI stays usable for a browser chrome despite being pre-1.0 | first chrome issue (#5) | confirmed on Linux: the whole chrome is built on it; frame rate on real hardware not measured |
+| `adblock` crate can check every request fast enough in CEF's IO thread | `cargo test --release -p kivo-shield -- --ignored --nocapture` with the full lists | confirmed: about 7 µs per check with the five lists (2026-12-23) |
+| CEF with our switches makes no request at idle | `scripts/check_network.py` | confirmed; checked with CEF 158.0.7, repeat after every CEF update |
+| CEF exposes full Chromium DevTools (ShowDevTools) | F12 in the app | confirmed |
 
 ## Shared contracts and owners
 
@@ -64,5 +64,5 @@ Agree on these before splitting work. One owner per shared file.
 | Tab/space data model | lead (Jakob) | `crates/model` + `docs/contracts/bridge.md` |
 | `Cargo.lock`, `Cargo.toml` (workspace) | lead (Jakob) | repo root |
 | Filter-list fetch script and samples | shield lane | `data/README.md` |
-| Release packaging | later | — |
+| Release packaging | lead (Jakob) | `scripts/release.sh`, `scripts/package.sh`, decision 0008 |
 | Design system and default theme | chrome lane | `design-system/browser/MASTER.md`, `crates/chrome` |

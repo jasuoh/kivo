@@ -100,7 +100,7 @@ component loader no longer adds the extension, so nothing loads it.
 | Pref | Value | Scope | Reason | Defined in |
 |---|---|---|---|---|
 | `net.network_prediction_options` | `2` (never) | Profile | No DNS prefetch, preconnect or preloading of pages the user did not open. | `chrome/common/pref_names.h`, enum in `chrome/browser/preloading/preloading_prefs.h` |
-| `safebrowsing.enabled` | `false` | Profile | No Safe Browsing list downloads or URL lookups to Google. Trade-off: no phishing or malware protection; open decision #29, see "Security trade-offs". | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
+| `safebrowsing.enabled` | `false` | Profile | No Safe Browsing list downloads or URL lookups to Google. Trade-off: no phishing or malware protection; an opt-in is planned (#151), see "Security trade-offs". | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
 | `safebrowsing.scout_reporting_enabled` | `false` | Profile | No Safe Browsing extended reporting uploads. | `components/safe_browsing/core/common/safe_browsing_prefs.h` |
 | `search.suggest_enabled` | `false` | Profile | Typed text is not sent to the search engine before Enter; also gates the search engine preconnect. | `chrome/common/pref_names.h` |
 | `webrtc.ip_handling_policy` | `"default_public_interface_only"` | Profile | Same as the switch, which sets it through the command-line pref store: not user modifiable, so `SetPreference` fails and the read-back confirms the value. | `chrome/common/pref_names.h` |
@@ -152,8 +152,8 @@ Zero background requests costs security updates that Chromium normally fetches i
   every CEF update), not the date Kivo was built, with the clock and sends nothing. Who wants fresher data can turn on security updates, see
   "Component updates".
 - **`safebrowsing.enabled = false` removes phishing and malware protection.** The shield
-  (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
-  Browsing (or a privacy-preserving alternative) is an open founder decision, tracked in #29.
+  (ad and tracker blocking) is not a replacement. Off is the default. The owner decided (#29)
+  to offer a privacy-preserving mode as an opt-in after the beta; #151 compares the ways.
 
 ## Filter list updates, on request
 

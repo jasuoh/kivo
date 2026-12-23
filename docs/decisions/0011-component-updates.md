@@ -1,7 +1,7 @@
 # 0011 – Component updates only for what the user opted in to, and a build-age notice
 
 - **Date:** 2026-12-23
-- **Status:** proposed (issues #29 and #103; the owner confirms in the PR review)
+- **Status:** accepted (issues #29 and #103, merged with #127)
 - **Deciders:** Jakob (scope: #29, 2026-12-19, and #103, 2026-12-18); spike and write-up by Claude Code
 
 ## Context

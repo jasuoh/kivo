@@ -1,8 +1,8 @@
 # 0008 – Releases are tag-built drafts with checksums; signing comes later
 
 - **Date:** 2026-12-19
-- **Status:** proposed (issue #17, first slice)
-- **Deciders:** Jakob (written down with Claude Code; the owner confirms in the PR review)
+- **Status:** accepted (issue #17, first slice; #115 and #138). The workflow has not run on GitHub yet
+- **Deciders:** Jakob (written down with Claude Code)
 
 ## Context
 
