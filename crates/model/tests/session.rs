@@ -542,3 +542,21 @@ fn only_a_profile_without_a_session_gets_the_onboarding() {
     assert!(!State::load(&path).unwrap().onboarding);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn closed_tabs_are_not_in_the_session_json() {
+    let mut state = State::default();
+    let input = Some("https://closed.example/".into());
+    state.apply(Command::NewTab { input }).unwrap();
+    let tab_id = state.spaces[0].tabs[0].id.clone();
+    state.apply(Command::CloseTab { tab_id }).unwrap();
+    assert_eq!(state.closed.len(), 1);
+    let json = serde_json::to_string(&state).unwrap();
+    assert!(!json.contains("closed"), "{json}");
+    assert!(
+        serde_json::from_str::<State>(&json)
+            .unwrap()
+            .closed
+            .is_empty()
+    );
+}

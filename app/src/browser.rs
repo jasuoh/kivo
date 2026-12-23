@@ -26,9 +26,9 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
     discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, sign_in_outdated,
-    sign_in_request, space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden,
-    upload_label, visible_tabs,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, show_committed_url,
+    sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open, tabs_with_new_storage,
+    track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -348,7 +348,8 @@ impl Browser {
         let had_focus = self
             .pages
             .get(tab_id)
-            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window))
+            || self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
         let opener = self.opened_by_page.get(tab_id).cloned();
         if let Ok(Effect::Closed { tab_ids }) =
             close_page_opened_tab(&mut self.state, tab_id, opener.as_deref())
@@ -485,6 +486,9 @@ impl Browser {
                 chrome.show_error("Wait until the page has loaded to bookmark it.", cx)
             });
             return;
+        }
+        if let Command::CloseTab { tab_id } = &command {
+            show_committed_url(&mut self.state, &self.committed, tab_id);
         }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
@@ -726,7 +730,7 @@ impl Browser {
                             self.focus_tab(&new_id, window, cx);
                         }
                         None => {
-                            let _ = self.state.apply(Command::CloseTab { tab_id: new_id });
+                            let _ = self.state.close_tab(&new_id);
                         }
                     },
                     None => popup.close(),

@@ -221,6 +221,30 @@ async fn ctrl_w_while_the_bar_is_open_closes_tab_and_bar(cx: &mut TestAppContext
     assert_eq!(h.user_commands(), [Command::CloseTab { tab_id: active }]);
 }
 
+#[gpui::test]
+async fn ctrl_shift_t_reopens_the_last_closed_tab(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-w ctrl-l ctrl-shift-t");
+    assert!(!h.bar_open());
+    assert_eq!(h.user_commands().last(), Some(&Command::ReopenTab));
+    assert_eq!(h.state.borrow().spaces[0].tabs[1].url, "https://b.example/");
+    // The settings page must not hide it.
+    h.cx.simulate_keystrokes("ctrl-w ctrl-,");
+    assert!(
+        h.chrome
+            .read_with(h.cx, |chrome, _| chrome.is_settings_open())
+    );
+    h.cx.simulate_keystrokes("ctrl-shift-t");
+    assert!(
+        !h.chrome
+            .read_with(h.cx, |chrome, _| chrome.is_settings_open())
+    );
+    let sent = h.user_commands().len();
+    // Nothing left to reopen: the app answers with a notice.
+    h.cx.simulate_keystrokes("ctrl-shift-t");
+    assert_eq!(h.user_commands().len(), sent + 1);
+}
+
 /// The content card's rectangle as reported in `ContentBounds`.
 fn card(h: &Harness<'_>) -> (f32, f32, f32, f32) {
     let sent = h.sent.borrow();

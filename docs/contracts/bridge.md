@@ -39,7 +39,7 @@ the browser.** Therefore:
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
-  (command bar, new/close/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
+  (command bar, new/close/reopen/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
@@ -243,7 +243,10 @@ hides developer-only UI) and `search_engine` (`duckDuckGo`, `startpage`, `brave`
 space's own logins and site data; `None`: it uses `shared_storage`, which is `None` for the
 engine's default storage). `bookmarks`, `history`, `storage` and `shared_storage` are omitted from
 the JSON at their defaults. A storage id that is damaged or used twice is replaced on load. The app owns it; the chrome renders from a read-only
-view of it and re-renders after every change. Icons are one of `home`, `work`, `code`, `star`,
+view of it and re-renders after every change. `closed` holds the last 25 tabs the user closed (`http(s)`
+only) for `ReopenTab`: in memory only, never in the session file. A tab a page closed, or that closed for
+its download, is not kept. `ClearHistory` (any range) and `DeleteSpace` drop the space's entries,
+`ClearSiteData` those of every space with the same logins, `ClearBrowsingData` all. Icons are one of `home`, `work`, `code`, `star`,
 `heart`, `book`, `music`, `globe`. `split` is `None` or left tab, right tab and a `ratio` in
 0.2–0.8. Split view is **visible** only while the space's `active_tab_id` is the split's
 left or right tab; activating any other tab shows that tab alone and keeps `split` stored, so
@@ -264,6 +267,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `Navigate` | `input` | URL if it parses as one (scheme added if missing), else a search, in the active tab (new tab if none) |
 | `NewTab` | `input?` | open a tab in the active space and make it active |
 | `ActivateTab` / `CloseTab` | `tab_id` | |
+| `ReopenTab` | — | open the active space's last closed tab again at its old place; without one, `NothingToReopen` |
 | `MoveTab` | `tab_id`, `to_space_id`, `index`, `pinned` | reorder, pin/unpin, move between spaces; `index` counts within the target list (`pinned` or `tabs`) and is clamped |
 | `NewSpace` | `name`, `color` (`#rrggbb`), `icon`, `isolated` | create and activate; `isolated` gives it its own logins, fixed from then on |
 | `ActivateSpace` / `DeleteSpace` | `space_id` | deleting the last space is an error; its storage is deleted when no other space uses it |

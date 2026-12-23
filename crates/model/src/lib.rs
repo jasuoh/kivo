@@ -15,4 +15,6 @@ pub use build_age::build_outdated;
 pub use history::{History, HistoryMatch, MAX_HISTORY_AGE_SECS, MAX_HISTORY_VISITS};
 pub use input::{SearchEngine, loadable_url, origin, resolve_input};
 pub use protected::ProtectedContentPrompts;
-pub use types::{Bookmark, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab};
+pub use types::{
+    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
+};

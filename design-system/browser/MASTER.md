@@ -144,7 +144,7 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   first-run screen Enter always starts browsing.
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
-  Ctrl+W (close tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+, (settings), Ctrl+1..9 (space), Ctrl+Tab /
+  Ctrl+W (close tab), Ctrl+Shift+T (reopen closed tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+, (settings), Ctrl+1..9 (space), Ctrl+Tab /
   Ctrl+PgDn (next tab),
   Ctrl+Shift+Tab / Ctrl+PgUp (previous tab).
 
