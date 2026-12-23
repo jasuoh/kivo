@@ -94,9 +94,20 @@ struct Confirm {
     question: Question,
     accept: FocusHandle,
     cancel: FocusHandle,
-    /// Cancel takes the focus at the next frame: what had it goes to `return_focus`.
-    focused: bool,
+    /// What had the focus before the question took it ([`Confirm::hold_focus`]).
     return_focus: Option<FocusHandle>,
+}
+
+impl Confirm {
+    /// Every frame: puts the focus on Cancel unless a button has it, also when a page's popup
+    /// took it meanwhile. The answer gives it back.
+    fn hold_focus(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if self.accept.is_focused(window) || self.cancel.is_focused(window) {
+            return;
+        }
+        self.return_focus = window.focused(cx);
+        window.focus(&self.cancel, cx);
+    }
 }
 
 /// The controls of an open dialog.
@@ -902,7 +913,6 @@ impl Chrome {
             question,
             accept: cx.focus_handle().tab_stop(true),
             cancel: cx.focus_handle().tab_stop(true),
-            focused: false,
             return_focus: None,
         });
         cx.notify();
@@ -2941,10 +2951,8 @@ impl Render for Chrome {
             self.tab_drag = false;
         }
         let overlay = self.sidebar_overlay(window, cx);
-        if let Some(confirm) = self.confirm.as_mut().filter(|c| !c.focused) {
-            confirm.focused = true;
-            confirm.return_focus = window.focused(cx);
-            window.focus(&confirm.cancel, cx);
+        if let Some(confirm) = &mut self.confirm {
+            confirm.hold_focus(window, cx);
         }
         let confirm = self.confirm_view(cx);
         // A page's dialog waits until the question is answered.

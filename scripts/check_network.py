@@ -14,7 +14,7 @@ separate Chromium context with its own background services, #10), then leaves th
 for --idle seconds (default 120). It exits 1 and lists every host when the network log names any
 host that is not loopback (a UDP socket that sent nothing contacted nobody). It exits 2 when
 nothing was proved: the typing did not reach both pages, `xdotool` is missing, the browser exited
-early or its network log is missing or cut off.
+early, or its network log is missing, unreadable or lacks the keystroke requests to the local page.
 
 It covers the hosts, URLs and socket addresses in Chromium's network log, not traffic Chromium
 does not log there (for example WebRTC media over UDP).
@@ -140,6 +140,9 @@ def remote_hosts(net_log: Path) -> dict[str, str]:
     needed = {"UDP_CONNECT", "UDP_BYTES_SENT", "UDP_LOCAL_ADDRESS", "SOCKET_CONNECT"}
     if not needed <= types.keys():
         raise CheckError("the network log does not name its socket events")
+    # The requests of the typing, sent just before idling: without them the log recorded nothing.
+    if not any(str((e.get("params") or {}).get("url")).endswith("/typed") for e in events):
+        raise CheckError("the network log does not hold the page's own requests")
     silent = silent_udp(events, types)
     found: dict[str, str] = {}
     for event in events:
