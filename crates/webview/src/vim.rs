@@ -147,6 +147,8 @@ pub(crate) struct Vim {
     /// The question whose answer decides about the queue.
     asked: Option<u64>,
     last_id: u64,
+    /// The last keys went to the page without an answer: they may be text for a field.
+    guessed: bool,
     last_key: Option<Instant>,
     /// A new document came while the user typed: Insert ends after [`QUIET`].
     ends_when_quiet: bool,
@@ -180,6 +182,7 @@ impl Vim {
             return Vec::new();
         }
         self.asked = None;
+        self.guessed = false;
         let mut steps = Vec::new();
         if editing {
             steps.push(self.start_insert(false));
@@ -201,6 +204,7 @@ impl Vim {
             return Vec::new();
         }
         self.asked = None;
+        self.guessed |= !self.queue.is_empty();
         self.flush()
     }
 
@@ -244,7 +248,10 @@ impl Vim {
             // The first `g` of a `gg` that did not come.
             self.queue.clear();
         }
-        if self.queue.is_empty() {
+        let recent = self
+            .last_key
+            .is_some_and(|last| now.duration_since(last) < QUIET);
+        if self.queue.is_empty() && !(self.guessed && recent) {
             return Vec::new();
         }
         // The user is typing, perhaps into a field of the old one: the rest follows it to the page.
@@ -261,6 +268,7 @@ impl Vim {
             return Vec::new();
         }
         self.asked = None;
+        self.guessed = true;
         self.flush()
     }
 
@@ -763,6 +771,31 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(d.vim.timeout(first), [], "the timer of an old question");
         assert_eq!(d.vim.timeout(second), to_page("k"));
+    }
+
+    #[test]
+    fn a_word_typed_into_a_page_that_hangs_and_then_navigates_runs_nothing() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("a"));
+        assert_eq!(d.vim.timeout(id), to_page("a"));
+        d.wait(200);
+        assert_eq!(d.vim.new_document(d.now), [Mode(VimMode::Insert)]);
+        assert_eq!(d.type_text("xo"), to_page("xo"));
+        d.wait(1000);
+        let id = asked(&d.vim.quiet(d.now));
+        d.vim.answer(id, false);
+        // Not when that is long ago, or the page has answered since.
+        let id = asked(&d.type_text("a"));
+        d.vim.timeout(id);
+        d.wait(1000);
+        assert_eq!(d.vim.new_document(d.now), []);
+        let id = asked(&d.type_text("a"));
+        d.vim.timeout(id);
+        assert_eq!(d.command("j"), [Do(A::Scroll { x: 0, y: 1 })]);
+        assert_eq!(d.vim.new_document(d.now), []);
+        // Enter on a link: the next page starts in normal mode.
+        d.press(named("enter"));
+        assert_eq!(d.vim.new_document(d.now), []);
     }
 
     #[test]
