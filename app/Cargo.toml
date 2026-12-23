@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The file dialog with file types, which GPUI's has not (#145). Already in the tree through GPUI, which
+# also picks its features.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
 # Favicons become `data:` URLs; already in the tree (same version as gpui's dependencies).
 base64 = "0.22.1"
 kivo-chrome = { version = "0.1.0", path = "../crates/chrome" }
@@ -17,6 +20,8 @@ kivo-webview = { version = "0.1.0", path = "../crates/webview" }
 gpui = "=0.3.0"
 # Without a backend feature GPUI silently runs headless (decision 0002).
 gpui_platform = { version = "=0.3.0", features = ["x11"] }
+# Already in the tree (`crates/model`).
+url = "2"
 
 [lints]
 workspace = true

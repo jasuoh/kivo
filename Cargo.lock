@@ -3233,6 +3233,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kivo"
 version = "0.1.0"
 dependencies = [
+ "ashpd 0.13.13",
  "base64 0.22.1",
  "gpui",
  "gpui_platform",
@@ -3240,6 +3241,7 @@ dependencies = [
  "kivo-model",
  "kivo-shield",
  "kivo-webview",
+ "url",
 ]
 
 [[package]]

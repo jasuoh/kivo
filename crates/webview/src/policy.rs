@@ -53,8 +53,9 @@ pub fn navigation_allowed(main_frame: Option<bool>, url: &str) -> bool {
     }
 }
 
-/// Whether a page may open this kind of file dialog: files only, no folders and no writing to a
-/// file the page asks for.
+/// Whether a page may open this kind of file dialog: files only, no folders and no writing to a file
+/// the page asks for. With a folder Chromium 158 opens its own question about the number of files,
+/// which ends an off-screen browser (`FileSelectHelper::OnListDone`, SIGTRAP; #176).
 pub fn file_dialog_allowed(mode: cef::FileDialogMode) -> bool {
     mode == cef::FileDialogMode::OPEN || mode == cef::FileDialogMode::OPEN_MULTIPLE
 }
@@ -140,6 +141,65 @@ pub fn plain_text(text: &str, max_chars: usize) -> String {
         count += 1;
     }
     out
+}
+
+/// The file types a file field takes, both empty for all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcceptedTypes {
+    /// `image/*`, `text/plain`.
+    pub mime_types: Vec<String>,
+    /// `png`, without the dot.
+    pub extensions: Vec<String>,
+}
+
+/// The types of a field from CEF's lists: `accept` has what the page wrote (MIME types and
+/// extensions), `known` the extensions Chromium knows for each, as `.png;.jpg`. The words go to
+/// another program: only plain ones, and not without end.
+pub(crate) fn accepted_types(
+    accept: impl IntoIterator<Item = String>,
+    known: impl IntoIterator<Item = String>,
+) -> AcceptedTypes {
+    const MAX: usize = 200;
+    let plain = |text: &str, more: &[u8]| {
+        !text.is_empty()
+            && text.len() <= 100
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+-._".contains(&b) || more.contains(&b))
+    };
+    let mut types = AcceptedTypes::default();
+    let (mut mime_types, mut extensions) = (Vec::new(), Vec::new());
+    for word in accept {
+        match word.strip_prefix('.') {
+            Some(extension) => extensions.push(extension.to_owned()),
+            None if word == "*/*" => return types,
+            None => mime_types.push(word),
+        }
+    }
+    for list in known {
+        extensions.extend(
+            list.split(';')
+                .filter_map(|e| Some(e.strip_prefix('.')?.to_owned())),
+        );
+    }
+    for kind in mime_types {
+        let parts = kind.split_once('/');
+        if parts.is_some_and(|(a, b)| plain(a, b"") && plain(b, b"*"))
+            && !types.mime_types.contains(&kind)
+            && types.mime_types.len() < MAX
+        {
+            types.mime_types.push(kind);
+        }
+    }
+    for extension in extensions {
+        if plain(&extension, b"")
+            && !types.extensions.contains(&extension)
+            && types.extensions.len() < MAX
+        {
+            types.extensions.push(extension);
+        }
+    }
+    types
 }
 
 /// Why a page does not get the files the user dropped on it.
@@ -344,6 +404,40 @@ mod tests {
         );
         assert_eq!(proxy_url("::1", 3128), "http://[::1]:3128");
         assert_eq!(proxy_url("[::1]", 3128), "http://[::1]:3128");
+    }
+
+    #[test]
+    fn a_field_s_types_are_plain_words() {
+        let types = |accept: &[&str], known: &[&str]| {
+            let own = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            let types = accepted_types(own(accept), own(known));
+            (types.mime_types.join(" "), types.extensions.join(" "))
+        };
+        assert_eq!(types(&[], &[]), Default::default());
+        assert_eq!(
+            types(
+                &["image/png", ".tar.gz", "image/*"],
+                &[".png", "", ".png;.jpg"]
+            ),
+            ("image/png image/*".into(), "tar.gz png jpg".into())
+        );
+        assert_eq!(types(&["*/*", ".heic"], &[]), Default::default(), "all");
+        // No pattern, no path and no text of the page.
+        for odd in [
+            "*",
+            ".*",
+            ".[a]",
+            ".a/b",
+            "a/b/c",
+            "*/*",
+            "image/ png",
+            ".\u{202e}gnp",
+            ".",
+        ] {
+            assert_eq!(types(&[odd], &[]), Default::default(), "{odd}");
+        }
+        let many: Vec<String> = (0..500).map(|i| format!(".x{i}")).collect();
+        assert_eq!(accepted_types(many, []).extensions.len(), 200);
     }
 
     #[test]

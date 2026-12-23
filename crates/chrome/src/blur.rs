@@ -12,18 +12,22 @@ use x11rb::wrapper::ConnectionExt as _;
 
 const PROPERTY: &[u8] = b"_KDE_NET_WM_BLUR_BEHIND_REGION";
 
+/// The window's X11 id, to tell other programs; `None` without X11 (tests).
+pub fn x11_window(window: &Window) -> Option<u32> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+        _ => None,
+    }
+}
+
 /// Best effort: without X11 (tests) or on an X error the desktop shows through sharp.
 pub(crate) fn set(window: &Window, on: bool) {
-    let Ok(RawWindowHandle::Xcb(handle)) =
-        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
-    else {
+    let Some(window) = x11_window(window) else {
         return;
     };
     // GPUI keeps its connection to itself, but any client may set a window's properties.
     let result = match x11rb::connect(None) {
-        Ok((connection, _)) => {
-            request(&connection, handle.window.get(), on).map_err(|e| e.to_string())
-        }
+        Ok((connection, _)) => request(&connection, window, on).map_err(|e| e.to_string()),
         Err(error) => Err(error.to_string()),
     };
     if let Err(error) = result {

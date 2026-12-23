@@ -16,7 +16,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     closed       and when its opener's tab closes
     crash        a killed renderer shows the notice, and a reload brings the page back
     worker       the shield blocks a service worker in a space with its own storage
-    upload       cancel, choose, choose after the page navigated or its tab closed
+    upload       the offered file types, cancel, choose, choose after the page navigated or its tab
+                 closed, a field for a folder
 
 `upload` needs xdg-desktop-portal with a GTK file dialog (xdg-desktop-portal-gtk) on the session
 bus, which `dbus-run-session` provides. Without it the check is skipped with a message, or fails
@@ -77,12 +78,13 @@ PAGES = {
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
           setInterval(() => r.active.postMessage(0), 200))</script>""" + BEAT,
-    "/upload": f"""<title>upload</title><input type=file {FILL}><script>
+    "/upload": f"""<title>upload</title><input type=file accept=".txt,image/*" {FILL}><script>
         const input = document.querySelector('input');
         input.oncancel = () => fetch('/cancelled');
         input.onchange = async () => fetch('/got' + location.search + '=' +
           input.files[0].name + '=' + await input.files[0].text());
         const act = command => {{
+          input.webkitdirectory = command == 'folder';
           if (command == 'navigate' && location.search == '?first') location = '/upload?after';
         }};
         fetch('/ready' + location.search)</script>""" + BEAT,
@@ -439,8 +441,19 @@ def upload(browser: Browser, site: Site) -> None:
         return site.hits.count(f"/got?{page}=hello.txt=HELLO")
 
     browser.wait("the page never opened", lambda: site.count("/ready?first"), 60)
-    open_dialog(browser)
-    answer_dialog(browser, None)
+    bus = browser.home / "bus.txt"
+    with bus.open("wb") as out:
+        monitor = subprocess.Popen(["dbus-monitor", "--session", "member=OpenFile"], stdout=out)
+    try:
+        browser.wait("dbus-monitor does not listen", lambda: bus.stat().st_size)
+        open_dialog(browser)
+        answer_dialog(browser, None)
+    finally:
+        monitor.terminate()
+        monitor.wait()
+    asked = bus.read_text()
+    check("the dialog offers the types of the field, and all files", all(
+        f'string "{word}"' in asked for word in ["image/*", "*.[tT][xX][tT]", "All files", "*"]))
     browser.wait("the page was not told", lambda: site.count("/cancelled"))
     check("cancel: the page gets no file", not site.count("/got"))
     open_dialog(browser)
@@ -459,6 +472,13 @@ def upload(browser: Browser, site: Site) -> None:
     browser.wait("the new page cannot get a file", lambda: got("after"))
     check("choose after the page navigated: nothing arrives",
           site.count("/got") == 2 and got("after") == 1)
+
+    site.command = "folder"
+    time.sleep(1)
+    browser.click_until("no notice about the folder", notice_shown)
+    site.command = ""
+    check("a field for a folder: a notice, and no dialog", not dialogs() and site.count("/got") == 2)
+    browser.wait("the notice stays", lambda: not notice_shown())
 
     open_dialog(browser)
     browser.key("ctrl+w")

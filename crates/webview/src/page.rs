@@ -23,7 +23,8 @@ use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
 use crate::policy::{
-    self, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS,
+    self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
+    TITLE_MAX_CHARS,
 };
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -81,6 +82,9 @@ pub enum Event {
     SignInReset,
     /// The user clicked a file field: open the system's file dialog.
     FileChooser(FileChooser),
+    /// The user clicked a field for a whole folder, which it does not get
+    /// ([`policy::file_dialog_allowed`]).
+    FolderRefused,
     /// The answer to [`Page::find`]: how many matches, and which one is current (from 1).
     FindResult {
         count: u32,
@@ -1764,6 +1768,7 @@ pub struct FileChooser {
     /// The main frame's current URL as CEF reports it, to show its origin.
     pub page_url: String,
     pub multiple: bool,
+    pub accept: AcceptedTypes,
     shared: Arc<Shared>,
     /// The page load that asked: a later document gets nothing.
     load: u64,
@@ -1816,21 +1821,30 @@ wrap_dialog_handler! {
             mode: FileDialogMode,
             _title: Option<&CefString>,
             _default_file_path: Option<&CefString>,
-            _accept_filters: Option<&mut CefStringList>,
-            _accept_extensions: Option<&mut CefStringList>,
+            accept_filters: Option<&mut CefStringList>,
+            accept_extensions: Option<&mut CefStringList>,
             _accept_descriptions: Option<&mut CefStringList>,
             callback: Option<&mut FileDialogCallback>,
         ) -> i32 {
             // Always answered here, never with CEF's native dialog.
             let Some(callback) = callback else { return 1 };
-            if !policy::file_dialog_allowed(mode) || !lock(&self.shared.gesture).allow(std::time::Instant::now()) {
+            let asked = lock(&self.shared.gesture).allow(std::time::Instant::now());
+            if !asked || !policy::file_dialog_allowed(mode) {
                 eprintln!("webview: file dialog refused ({mode:?})");
                 callback.cancel();
+                if asked && mode == FileDialogMode::OPEN_FOLDER {
+                    self.shared.send(Event::FolderRefused);
+                }
                 return 1;
             }
             self.shared.send(Event::FileChooser(FileChooser {
                 page_url: main_frame_url(browser),
                 multiple: mode == FileDialogMode::OPEN_MULTIPLE,
+                // Taken: a copy of the list, as `cef` makes it, is empty.
+                accept: policy::accepted_types(
+                    accept_filters.map(std::mem::take).into_iter().flatten(),
+                    accept_extensions.map(std::mem::take).into_iter().flatten(),
+                ),
                 shared: self.shared.clone(),
                 load: self.shared.load.load(Ordering::SeqCst),
                 reply: Arc::new(ChooserReply(Mutex::new(Some(callback.clone())))),
