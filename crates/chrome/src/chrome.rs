@@ -1214,8 +1214,6 @@ fn active_tab(state: &State) -> Option<&Tab> {
     space.pinned.iter().chain(&space.tabs).find(|t| t.id == id)
 }
 
-/// The tab `step` places after (or before, if negative) the active one in the active space,
-/// wrapping around; the first tab if none is active.
 /// The tabs whose pages are on screen: the active tab, or both tabs of its split while the
 /// split is visible (`docs/contracts/bridge.md`, State).
 fn visible_tab_ids(state: &State) -> Vec<String> {
@@ -1229,6 +1227,8 @@ fn visible_tab_ids(state: &State) -> Vec<String> {
     }
 }
 
+/// The tab `step` places after (or before, if negative) the active one in the active space,
+/// wrapping around; the first tab if none is active.
 fn neighbour_tab(state: &State, step: isize) -> Option<String> {
     let space = active_space(state);
     let order: Vec<&Tab> = space.pinned.iter().chain(&space.tabs).collect();

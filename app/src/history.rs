@@ -44,16 +44,19 @@ pub fn on_page_event(history: &mut History, state: &State, tab_id: &str, event: 
 /// Deletes what a user command asks to delete, once `State::apply` accepted it: the
 /// `ClearHistory` effect deletes its space's visits since `range.since(now)`, and deleting a
 /// space (`DeleteSpace`, effect `Closed`) deletes all of its visits, `ClearBrowsingData` those of
-/// all spaces.
-pub fn on_effect(history: &mut History, command: &Command, effect: &Effect, now: u64) {
-    let result = match (command, effect) {
+/// all spaces. An error means the visits are still in the file and come back at the next start:
+/// the user must know.
+pub fn on_effect(
+    history: &mut History,
+    command: &Command,
+    effect: &Effect,
+    now: u64,
+) -> std::io::Result<()> {
+    match (command, effect) {
         (_, Effect::ClearHistory { space_id, range }) => history.clear(space_id, range.since(now)),
         (Command::DeleteSpace { space_id }, Effect::Closed { .. }) => history.clear(space_id, None),
         (Command::ClearBrowsingData, _) => history.clear_all(),
         _ => Ok(()),
-    };
-    if let Err(error) = result {
-        eprintln!("app: cannot write the history: {error}");
     }
 }
 
@@ -140,7 +143,19 @@ mod tests {
 
     fn run(history: &mut History, state: &mut State, command: Command) {
         let effect = state.apply(command.clone()).unwrap();
-        on_effect(history, &command, &effect, NOW);
+        on_effect(history, &command, &effect, NOW).unwrap();
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_deleted_from_disk_is_reported() {
+        let dir = std::env::temp_dir().join(format!("app-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut history = History::open(&dir.join("history.jsonl"), NOW).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut state = State::default();
+        let command = Command::ClearBrowsingData;
+        let effect = state.apply(command.clone()).unwrap();
+        assert!(on_effect(&mut history, &command, &effect, NOW).is_err());
     }
 
     #[test]

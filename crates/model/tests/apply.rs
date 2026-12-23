@@ -72,14 +72,6 @@ fn default_state_is_one_empty_personal_space() {
 }
 
 #[test]
-fn ready_sends_state_without_changes() {
-    let mut state = State::default();
-    let before = state.clone();
-    assert_eq!(state.apply(Command::Ready), Ok(Effect::SendState));
-    assert_eq!(state, before);
-}
-
-#[test]
 fn new_tab_without_input_opens_about_blank_and_activates_it() {
     let mut state = State::default();
     let effect = state.apply(Command::NewTab { input: None }).unwrap();

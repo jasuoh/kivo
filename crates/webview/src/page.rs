@@ -73,6 +73,8 @@ pub enum Event {
         page_url: String,
         load: u64,
     },
+    /// The page's renderer process crashed or was killed: the last frame stays until a reload.
+    Crashed,
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
     Closed,
 }
@@ -1263,6 +1265,7 @@ wrap_request_handler! {
             _error_string: Option<&CefString>,
         ) {
             eprintln!("webview: renderer terminated ({status:?}, {error_code})");
+            self.shared.send(Event::Crashed);
         }
     }
 }
