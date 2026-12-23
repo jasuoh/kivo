@@ -1155,6 +1155,23 @@ async fn a_sign_in_of_a_hidden_tab_does_not_take_the_focus(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+async fn a_dialog_shown_by_a_page_does_not_take_the_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    let mut state = h.chrome.read_with(h.cx, |c, _| c.state().clone());
+    state.spaces[0].active_tab_id = Some(ids[0].clone());
+    h.chrome.update(h.cx, |c, cx| {
+        c.set_state(state, cx);
+        c.keep_focus_from_dialogs();
+    });
+    h.cx.run_until_parked();
+    let selector: &'static str = format!("dialog-{}", ids[0]).leak();
+    assert!(h.cx.debug_bounds(selector).is_some());
+    assert!(!dialog_focused(&mut h, &ids[0]));
+}
+
+#[gpui::test]
 async fn closing_the_tab_drops_its_dialog(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let id = tab_ids(&h)[0].clone();

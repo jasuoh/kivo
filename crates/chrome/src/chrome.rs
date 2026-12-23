@@ -980,6 +980,11 @@ impl Chrome {
         true
     }
 
+    /// No dialog takes the focus at the next frame: a page, not the user, changed the tab shown.
+    pub fn keep_focus_from_dialogs(&mut self) {
+        self.focus_dialog = None;
+    }
+
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let Some(bar) = &mut self.bar else { return };
         let query = self.input.read(cx).text().to_owned();

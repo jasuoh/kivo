@@ -81,11 +81,19 @@ setInterval(() => history.replaceState(null, '', '/open/rewrites?' + ++n), 300)<
 onkeydown = () => fetch('/seen/keys-behind');
 setTimeout(() => location = '{Server.other}/taken/x', 1000);
 setTimeout(() => location = '/hang/x', 5000)</script>"""))
-        if self.path == "/open/opens":
-            return self.answer(200, page("opens", f"""<script>
+        if self.path.startswith("/open/opens"):
+            # Closes its popup while the user types there, with a sign-in of its own waiting.
+            name = self.path.removeprefix("/open/")
+            leave = f"w.location = '{Server.other}/hang/x'" if name == "opens-left" else ""
+            return self.answer(200, page(name, f"""<script>
 onkeydown = () => fetch('/seen/keys-behind');
-onclick = () => {{ let w = open('{Server.other}/popup/x'); setTimeout(() => w.close(), 4000) }}
-</script>"""))
+onclick = () => {{
+  let w = open('{Server.other}/popup/{name}');
+  setTimeout(() => fetch('/own/{name}'), 1500);
+  setTimeout(() => {{ {leave} }}, 3000);
+  setTimeout(() => w.close(), 4000);
+  setInterval(() => w.closed && fetch('/seen/closed-{name}'), 200);
+}}</script>"""))
         if self.path == "/open/covers":
             return self.answer(200, page("covers", """<script>
 onclick = () => {
@@ -240,13 +248,20 @@ def run(url: str, shots: Path | None) -> None:
     check("a page that takes the prompt away does not get the keys",
           "hang" in Server.seen and "keys-behind" not in Server.seen)
 
-    go(f"{url}/open/opens")
-    wait("the opening page never opened", lambda: "opens" in Server.seen)
-    time.sleep(1)
-    xdotool("mousemove", "640", "400", "click", "1")
-    wait("/popup/x was not requested", lambda: asked("/popup/x"))
-    type_for(6)
-    check("nor does one that closes its popup", "keys-behind" not in Server.seen)
+    # The second one takes the popup's prompt away before it closes the popup.
+    for name in ["opens", "opens-left"]:
+        go(f"{url}/open/{name}")
+        wait("the opening page never opened", lambda: name in Server.seen)
+        time.sleep(1)
+        xdotool("mousemove", "640", "400", "click", "1")
+        wait(f"/popup/{name} was not requested", lambda: asked(f"/popup/{name}"))
+        type_for(6)
+        # Would send the opener's own sign-in, if that had the focus.
+        xdotool("key", "Return", "Return")
+        time.sleep(1)
+        check(f"nor does one that closes its popup, nor its own prompt ({name})",
+              f"closed-{name}" in Server.seen and "keys-behind" not in Server.seen
+              and asked(f"/own/{name}") == [""])
 
     go(f"{url}/open/covers")
     wait("the covering page never opened", lambda: "covers" in Server.seen)
