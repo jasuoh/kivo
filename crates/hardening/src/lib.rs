@@ -254,6 +254,11 @@ pub fn switches() -> Vec<Switch> {
             "Skips first-run tasks (welcome page, search engine choice, imports).",
         ),
         s("no-pings", "No hyperlink auditing (`<a ping>`) requests."),
+        s(
+            "disable-chrome-login-prompt",
+            "CEF's switch: HTTP sign-ins go to our own prompt, never to Chromium's, which also \
+             offers saved passwords (#142).",
+        ),
         Switch {
             name: "webrtc-ip-handling-policy",
             value: Some("default_public_interface_only".into()),

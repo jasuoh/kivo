@@ -26,7 +26,7 @@ pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use fetch::fetch;
 pub use kivo_hardening::ComponentOptIns;
-pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup};
+pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_protected_content, shutdown,
