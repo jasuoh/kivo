@@ -50,6 +50,8 @@ Spike (CEF 158.0.7, Linux x86-64, `--log-net-log` with `Everything`, 2026-12-23)
 - Both switches are debugging aids in Chromium's source and can change with any CEF update. **Every
   CEF update must repeat the measurement in `docs/privacy.md`, "Component updates".** The network
   check in CI covers the default (no opt-in) only.
-- The download itself is still untested: our container's network refuses Google's download hosts.
+- Tested with the real downloads: the three components install, and Widevine loads after a restart
+  (VP9). This CEF build has no H.264 and no AAC, which most streaming services need; that is a
+  separate question about the CEF build.
 - Not chosen: our own update request and CRX3 verification in Rust (path C in decision 0005), more
   security-critical code for the same result; a CEF patch, a Chromium build of our own for one list.

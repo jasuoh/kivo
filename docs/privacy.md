@@ -214,8 +214,17 @@ Linux x86-64:
 | after a check that offers an update | the download of this component; each URL is tried in turn over HTTP and HTTPS, and Chromium checks the file's signature | `edgedl.me.gvt1.com`, `dl.google.com`, `www.google.com`; `redirector.gvt1.com` was seen in #89 |
 
 Google sees the IP address and that this browser asks for these components. No request named any
-other component. In this container the network refuses the download hosts, so the downloads were
-offered but never finished; whether an installed CRLSet, PKI metadata or CDM works is not tested.
+other component.
+
+Checked with the real downloads (2026-12-23): all three components install into the profile root
+(`WidevineCdm/`, `CertificateRevocation/`, `PKIMetadata/`); after a restart the next checks offer no
+new download, and `com.widevine.alpha` creates its media keys for VP9. With both settings off
+again, the next start removes `WidevineCdm/` and sends no request. Not checked: that a certificate
+on the downloaded CRLSet is refused, and playback on a real streaming service. This CEF build has
+no H.264 and no AAC, so services that offer only those do not play, with or without Widevine.
+
+Without any page open, a started download does not finish: Chromium holds its background tasks
+back until the first page has painted. It finished with a tab open.
 
 **Measure again after every CEF update:** both switches are debugging aids of Chromium. Turn both
 settings on, run `kivo --log-net-log=<file> --net-log-capture-mode=Everything` for two minutes with a
