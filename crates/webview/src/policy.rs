@@ -71,6 +71,29 @@ pub fn close_allowed(requested_by_app: bool, opened_by_page: bool) -> bool {
     requested_by_app || opened_by_page
 }
 
+/// Whether the tab may show a sign-in (HTTP authentication) for a request to `asking`: only for
+/// the origin of the page on screen or of the address its main frame is loading (`target`, empty
+/// if none). A frame, image or request of another site gets none: next to a page the user
+/// trusts, its question would look like one of that page.
+pub fn sign_in_allowed(asking: &str, page: &str, target: &str) -> bool {
+    let origin = |url: &str| Url::parse(url).ok().map(|u| u.origin());
+    let Some(asking) = origin(asking).filter(|o| o.is_tuple()) else {
+        return false;
+    };
+    [page, target]
+        .into_iter()
+        .any(|url| origin(url).as_ref() == Some(&asking))
+}
+
+/// The proxy that asks for a sign-in, as a URL whose origin names it.
+pub fn proxy_url(host: &str, port: i32) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("http://[{host}]:{port}")
+    } else {
+        format!("http://{host}:{port}")
+    }
+}
+
 /// A URL a page supplied (popup target, link in a context menu, drop): kept only if it follows
 /// the top-level rule, never turned into a search.
 pub fn page_url(url: &str) -> Option<String> {
@@ -245,5 +268,45 @@ mod tests {
         );
         assert_eq!(plain_text("ab cd", 3), "ab");
         assert_eq!(plain_text("äöü", 2), "äö");
+    }
+
+    #[test]
+    fn only_the_page_or_where_its_tab_is_going_may_ask_for_a_sign_in() {
+        let page = "https://a.example/start";
+        assert!(sign_in_allowed("https://a.example/api", page, ""));
+        // A frame, image or request of another site, port or scheme.
+        for other in [
+            "https://b.example/",
+            "https://a.example:8443/",
+            "http://a.example/",
+            "https://api.a.example/",
+        ] {
+            assert!(!sign_in_allowed(other, page, ""), "{other}");
+        }
+        // The tab is on its way there: a typed address, a link, the first page of a tab.
+        assert!(sign_in_allowed(
+            "https://b.example/x",
+            page,
+            "https://b.example/"
+        ));
+        assert!(sign_in_allowed(
+            "https://b.example/",
+            "",
+            "https://b.example/"
+        ));
+        // Opaque origins never count as equal.
+        assert!(!sign_in_allowed("https://b.example/", "", ""));
+        assert!(!sign_in_allowed("data:,x", "data:,x", "data:,x"));
+        assert!(!sign_in_allowed("", "", ""));
+    }
+
+    #[test]
+    fn a_proxy_is_named_by_host_and_port() {
+        assert_eq!(
+            proxy_url("proxy.example", 3128),
+            "http://proxy.example:3128"
+        );
+        assert_eq!(proxy_url("::1", 3128), "http://[::1]:3128");
+        assert_eq!(proxy_url("[::1]", 3128), "http://[::1]:3128");
     }
 }

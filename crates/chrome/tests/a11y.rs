@@ -80,3 +80,48 @@ fn a_prompt_without_a_message_is_named_by_its_origin(cx: &mut TestAppContext) {
     let aria = &show_prompt(cx, "")["aria"];
     assert_eq!(aria["label"], "https://a.example says");
 }
+
+#[gpui::test]
+fn the_sign_in_names_its_fields_and_who_asks(cx: &mut TestAppContext) {
+    cx.update(kivo_chrome::init);
+    let (chrome, cx) = cx.add_window_view(|window, cx| {
+        Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
+    });
+    cx.simulate_accessibility_activation();
+    let tab = chrome.read_with(cx, |chrome, _| chrome.state().spaces[0].tabs[0].id.clone());
+    for (proxy, url, title) in [
+        (false, "https://a.example/x", "Sign in to https://a.example"),
+        (
+            true,
+            "http://proxy.example:3128",
+            "Sign in to the proxy proxy.example:3128",
+        ),
+    ] {
+        let request = DialogRequest {
+            kind: DialogKind::SignIn { proxy },
+            url: url.into(),
+            ..prompt("")
+        };
+        cx.update(|window, cx| {
+            chrome.update(cx, |chrome, cx| {
+                chrome.close_dialog(&tab, cx);
+                chrome.show_dialog(&tab, request, true, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(focused_text_field(cx)["aria"]["label"], "User name");
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let labels: Vec<_> = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|n| n["aria"]["label"].as_str())
+            .collect();
+        for label in [title, "Password", "Sign in", "Cancel"] {
+            assert!(labels.contains(&label), "{label} in {labels:?}");
+        }
+    }
+}

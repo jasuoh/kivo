@@ -38,6 +38,7 @@ Passed to CEF's command line, without the leading `--`.
 | `--no-default-browser-check` | | No default-browser check or infobar at startup. | `chrome/common/chrome_switches.h` |
 | `--no-first-run` | | Skips first-run tasks (welcome page, search engine choice, imports). | `chrome/common/chrome_switches.h` |
 | `--no-pings` | | No hyperlink auditing (`<a ping>`) requests. | `chrome/common/chrome_switches.h` |
+| `--disable-chrome-login-prompt` | | HTTP sign-ins (Basic, Digest) go to our own prompt, never to Chromium's, which also offers saved passwords (#142). | CEF: `libcef/common/cef_switches.cc`, used in `libcef/browser/chrome/chrome_content_browser_client_cef.cc` (read on CEF's `master`) |
 | `--webrtc-ip-handling-policy` | `default_public_interface_only` | WebRTC uses only the default route's public interface: local IP addresses stay hidden, calls keep working. Chrome maps it to the pref of the same name (`chrome_command_line_pref_store.cc`). | `chrome/common/chrome_switches.h`, values in `third_party/blink/common/peerconnection/webrtc_ip_handling_policy.cc` |
 | `--disable-blink-features` | `FileSystemAccessLocal` | No `showOpenFilePicker`, `showSaveFilePicker` or `showDirectoryPicker`: they hand a page lasting access to files and folders, also to write. Sites use the plain file field instead. | `content/public/common/content_switches.h`, feature in `third_party/blink/renderer/platform/runtime_enabled_features.json5` |
 | `--disable-features` | the features below, comma-separated | Turns off the features below. | `base/base_switches.h` |

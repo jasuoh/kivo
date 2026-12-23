@@ -64,3 +64,6 @@ jobs:
       - name: Filter list update (against a local server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py target/debug/kivo
+      - name: Sign-in prompt (against a local server)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_sign_in.py target/debug/kivo

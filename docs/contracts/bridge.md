@@ -110,7 +110,8 @@ the browser.** Therefore:
   tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
   (matches, current match). The text belongs to its tab: in memory only, gone with the tab or when
   history or browsing data is cleared. A page that navigates does not take the
-  keyboard focus from the find bar.
+  keyboard focus from the find bar. A dialog or sign-in of the tab hides the bar until it is answered;
+  if the bar had the focus, keys go to neither, so a password cannot end up in the search text.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
   fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering
   today, so there is none to release). Keyboard lock never takes effect:
@@ -177,8 +178,35 @@ the browser.** Therefore:
     more than that (its opener navigates it and the new page commits), or its opener's tab, its space or its storage goes,
     it is closed and the download cancelled. Script its opener put into it runs until then, like
     in a hidden tab.
-  - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent
-    bypass.
+  - Sign-ins (HTTP authentication, #142): "Sign in to <origin>" with user name and password, drawn
+    like a JS dialog over the tab's own slot, with the same focus rule. The origin is that of the
+    refused request's URL from CEF; the server's own text (the realm) is never shown.
+    - **Who may ask:** the origin of the page on screen, or of the address the tab's main frame is
+      loading. A frame, image or request of any other origin is refused without a prompt (CEF names
+      no frame, and its question would look like one of the page). It works after the user signed in
+      to that origin in a tab of the same space.
+    - **A proxy** that asks is named as such, by host and port, under the same rule.
+    - Nothing replaces an open sign-in: until it is answered, the tab's JS dialogs are answered as
+      if blocked and another sign-in is refused, so a page cannot swap in a `prompt()` that gets the
+      rest of the password. Tab stays inside the dialog, and a page that gets the keyboard focus while
+      its tab has a dialog passes it on to that: the page behind a sign-in still runs. Requests
+      with the same origin and realm share one prompt. Sign-ins are counted and blocked per tab
+      and origin like JS dialogs, but separately from them.
+    - **No page gets the rest of a password:** if a sign-in that has the keyboard focus ends without
+      the user (its page or opener navigated or closed it, or it crashed), the focus goes to the
+      chrome, where Tab does nothing; no page, popup or later prompt takes it until the user clicks,
+      presses Escape or uses a shortcut that moves the focus. While it
+      has the focus, popups are refused.
+    - Cancel shows what the server sent with its 401. A new load of the main frame
+      (`Event::SignInReset`), a commit on another origin, a user navigation, closing the tab and
+      quitting cancel it; so does a crash of the page. If only the request behind it ended (the page
+      aborted it), CEF does not say so: the prompt stays until answered, and the answer goes nowhere.
+      A tab with an open sign-in is not discarded.
+    - The password field shows dots, also to assistive technology and input methods, and cannot be
+      copied. Kivo saves and logs neither user name nor password; Chromium keeps them in memory, per
+      storage, until it quits, so spaces with their own logins do not share them. Signing in counts
+      as a user gesture, so a download behind it can start.
+  - Certificate errors: an interstitial, no silent bypass.
 - **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
   request context: cookies, site data, cache and permissions are never shared with another space.
   Popups and links opened in a new tab stay in their opener's space and storage. The profile
@@ -203,7 +231,7 @@ the browser.** Therefore:
     state (typed text is protected below, changes made with the mouse only, such as checkboxes
     or selects, are not), `about:blank` content its opener wrote, and a live `window.opener`
     relationship (the reloaded page has no opener and cannot close itself).
-  - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog,
+  - **Never discarded:** visible tabs, fullscreen tabs, tabs with a pending JavaScript dialog or sign-in,
     tabs with a running download,
     tabs whose current document played sound (CEF reports only the start of sound, so this
     holds until the next document), and tabs whose current document the user edited text in:
@@ -323,7 +351,7 @@ From CEF callbacks, applied to the tab with `State::tab_mut`: address change (co
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DialogReset` (CEF
-dropped the pending dialog), `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
+dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `FindRequested`
 (Ctrl+F the page did not use), `Crashed` (the renderer died: a toast; the page is never reloaded on its
