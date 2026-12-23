@@ -107,3 +107,17 @@ Format:
 - **Fix:** none in the repository. The checks run locally, see `docs/workflow.md`, "When GitHub starts
   no CI jobs".
 - **Prevent:** read the annotation of a red job before looking for a bug.
+
+## 2026-12-23 – A third of the downloads from links in a new tab got lost
+
+- **Symptom:** a link with `target="_blank"` to a file: the download showed as cancelled in about one
+  of three cases, sometimes with a complete `.part` file left over. The unit tests and single live
+  tries passed; only the endurance test showed it.
+- **Cause:** such a tab closes and its page stays hidden until the download ends or the page does
+  anything else. Page and download events come through two channels, so the start of loading and the
+  empty title of the navigation that became the download could arrive after it and counted as
+  "anything else".
+- **Fix:** `ends_download_page` ignores both; a new page still ends it when it commits. Not fixed: a
+  `.part` file can still stay when a tab closes in the moment its download finishes.
+- **Prevent:** never take the order of events from two channels for granted, and try timing-dependent
+  behaviour at least 20 times.

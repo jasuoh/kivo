@@ -149,7 +149,7 @@ the browser.** Therefore:
     otherwise only "Show in folder". The list is kept in memory only.
     A tab a page opened only to download (`target="_blank"`: its page never commits) closes when
     the download starts, if its opener's tab is still there; its page stays alive, unseen, until the download ends. If that page does
-    more than that (its opener navigates it), or its opener's tab, its space or its storage goes,
+    more than that (its opener navigates it and the new page commits), or its opener's tab, its space or its storage goes,
     it is closed and the download cancelled. Script its opener put into it runs until then, like
     in a hidden tab.
   - HTTP auth: a chrome prompt with the origin. Certificate errors: an interstitial, no silent

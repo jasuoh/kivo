@@ -166,16 +166,19 @@ pub fn opener_is_open(state: &State, opener: &str) -> bool {
 }
 
 /// Whether an event of a page kept without a tab for its download ends that page: it does more
-/// than download (its opener navigated it, or it opens something), which belongs in a tab. Its
-/// first navigation still stops loading: that became the download.
+/// than download (its opener navigated it, or it opens something), which belongs in a tab.
+/// Loading and an empty title do not: those of its first navigation, the one that became the
+/// download, can arrive after the download (another channel). A new page ends it with its commit
+/// (`AddressChanged`); nothing of it runs before.
 pub fn ends_download_page(event: &Event) -> bool {
-    !matches!(
-        event,
-        Event::LoadingChanged { loading: false, .. }
-            | Event::BlockedCount(_)
-            | Event::Tooltip(_)
-            | Event::StatusMessage(_)
-    )
+    match event {
+        Event::TitleChanged(title) => !title.is_empty(),
+        Event::LoadingChanged { .. }
+        | Event::BlockedCount(_)
+        | Event::Tooltip(_)
+        | Event::StatusMessage(_) => false,
+        _ => true,
+    }
 }
 
 /// Whether the space still exists and still uses `storage`: if not, what runs in it must end.
@@ -539,7 +542,10 @@ mod tests {
             can_go_forward: false,
         };
         assert!(!ends_download_page(&loading(false)));
-        assert!(ends_download_page(&loading(true)));
+        assert!(!ends_download_page(&loading(true)), "it can arrive late");
+        let title = |title: &str| Event::TitleChanged(title.to_owned());
+        assert!(!ends_download_page(&title("")), "it can arrive late");
+        assert!(ends_download_page(&title("Your bank")));
         assert!(ends_download_page(&Event::AddressChanged(
             "https://a.example/".to_owned()
         )));
