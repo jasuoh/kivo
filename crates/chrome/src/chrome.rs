@@ -357,7 +357,12 @@ impl Chrome {
     /// that an update is running.
     pub fn set_filter_lists(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
         self.filter_lists = status.into();
+        // The rows stay the same, only the detail changes: so does the selection.
+        let selected = self.bar.as_ref().map_or(0, |bar| bar.selected);
         self.refresh_suggestions(cx);
+        if let Some(bar) = &mut self.bar {
+            bar.selected = selected.min(bar.suggestions.len().saturating_sub(1));
+        }
     }
 
     /// The pages to draw, by tab id. The active tab's view fills the content card; in split
@@ -3066,6 +3071,25 @@ mod tests {
             })
             .unwrap();
         state
+    }
+
+    #[gpui::test]
+    fn a_finished_filter_update_keeps_the_selected_row(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (chrome, cx) = cx.add_window_view(|window, cx| {
+            Chrome::new(State::default(), Theme::default(), window, cx)
+        });
+        cx.simulate_keystrokes("ctrl-l");
+        cx.simulate_input("update filter");
+        cx.simulate_keystrokes("down");
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_filter_lists("Last updated 2026-12-23", cx)
+        });
+        chrome.read_with(cx, |chrome, _| {
+            let bar = chrome.bar.as_ref().expect("bar open");
+            assert_eq!(bar.suggestions[1].detail, "Last updated 2026-12-23");
+            assert_eq!(bar.selected, 1);
+        });
     }
 
     #[gpui::test]
