@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Manual test page (#135): what Vim mode asks a page (src/ask.js). The page lies about its focus
+     and links. Serve this folder with python3 -m http.server --bind 127.0.0.1 and open it with
+     another-site frames from http://localhost (same port). Focus something, or press a key in
+     Vim mode: the label must say "Insert" for everything in the first group and "Normal" for the
+     second one. -->
+<meta charset="utf-8"><title>vim-ask</title>
+<style>#under{position:absolute;left:500px;top:20px}#cover{position:absolute;left:490px;top:10px;width:120px;height:40px;background:#ccc}</style>
+<form name="activeElement"></form><img name="querySelectorAll" alt=""><form name="elementFromPoint"></form>
+<div id="editing">
+  <input id="input"> <input id="email" type="EMAIL"> <textarea id="textarea"></textarea>
+  <select id="select"><option>one<option>two</select>
+  <p id="rich" contenteditable>rich <a id="richlink" href="#rich" tabindex="0">link in rich text</a></p>
+  <a id="editablelink" href="#e" contenteditable>editable link</a>
+  <iframe id="same" srcdoc="<body style='margin:0'><input id=inner><a id=framelink href=#f>link in frame</a>" height="40"></iframe>
+  <iframe id="other" height="40"></iframe>
+  <span id="closed"></span> <span id="closedtab" tabindex="0"></span> <span id="open"></span>
+</div>
+<div id="plain">
+  <button id="button">button</button> <input id="checkbox" type="checkbox"> <input id="range" type="range">
+  <a id="link" href="#x">link</a> <details><summary id="summary">summary</summary></details>
+</div>
+<a id="under" href="#under">covered link</a><div id="cover"></div>
+<a id="hidden" href="#h" style="visibility:hidden">hidden link</a>
+<ul id="list"><li><button class="delete">Delete</button><li><button class="delete">Delete</button></ul>
+<script>
+  other.src = `http://localhost:${location.port}/close-on-load.html?${Math.random()}`;
+  for (const [id, mode] of [["closed", "closed"], ["closedtab", "closed"], ["open", "open"]]) {
+    const host = document.getElementById(id);
+    const root = host.attachShadow({ mode });
+    root.innerHTML = `<input size=5><a href="#shadow">in ${mode} shadow</a>`;
+    host.focusInner = () => root.querySelector("input").focus();
+  }
+  Element.prototype.getBoundingClientRect = () => new DOMRect(1, 1, 1, 1);
+  Element.prototype.getClientRects = () => [];
+  for (const name of ["querySelectorAll", "elementFromPoint"]) Document.prototype[name] = () => [];
+  Object.defineProperty(Document.prototype, "activeElement", { get: () => null });
+</script>

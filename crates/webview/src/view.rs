@@ -7,24 +7,32 @@
 //! wheel events reach the page only while its hitbox is hovered, so a chrome overlay that
 //! occludes it (command bar, toast) keeps every event.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui::{
     App, Bounds, Context, Corners, CursorStyle, DispatchPhase, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    GlobalElementId, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    RenderImage, ScrollDelta, ScrollEvent, Style, Subscription, Task, UTF16Selection, Window, div,
-    prelude::*, px, relative, size,
+    GlobalElementId, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    Render, RenderImage, ScrollDelta, ScrollEvent, Style, Subscription, Task, UTF16Selection,
+    Window, div, prelude::*, px, relative, size,
 };
 
+use crate::ask::{Answer, Question};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
+use crate::vim::{Step, Vim, VimAction, VimMode};
 
 /// Pixels per wheel "line" (GTK's tick size in cefclient).
 const PIXELS_PER_LINE: f32 = 40.0;
+/// How far `j` scrolls, in logical pixels (Vimium's distance).
+const VIM_SCROLL: i32 = 60;
+/// How long a key waits for the page to say whether a text field has the focus.
+const VIM_ANSWER: Duration = Duration::from_millis(150);
 
 /// One web page drawn into the window. Emits [`Event`]s; drop it (or call [`Page::close`]) to
 /// destroy the CEF browser.
@@ -39,6 +47,11 @@ pub struct WebView {
     captured: bool,
     hovered: bool,
     bounds: Bounds<Pixels>,
+    /// Vim mode, while it is on.
+    vim: Option<Vim>,
+    /// Keys that went down without the page seeing it: nor does it see them come up.
+    vim_keys: HashSet<String>,
+    vim_quiet: Task<()>,
     _pump: Task<()>,
     _focus: [Subscription; 2],
 }
@@ -99,6 +112,9 @@ impl WebView {
             captured: false,
             hovered: false,
             bounds: Bounds::default(),
+            vim: None,
+            vim_keys: HashSet::new(),
+            vim_quiet: Task::ready(()),
             _pump: pump,
             _focus: subscriptions,
         }
@@ -119,8 +135,113 @@ impl WebView {
                 self.cursor = style;
                 cx.notify();
             }
-            Msg::Event(event) => cx.emit(event),
+            Msg::Event(event) => {
+                let loaded = matches!(event, Event::LoadingChanged { loading: false, .. });
+                cx.emit(event);
+                if loaded {
+                    self.vim(cx, Vim::loaded);
+                }
+            }
+            Msg::NewDocument => self.vim(cx, |vim| vim.new_document(Instant::now())),
+            Msg::Answer { id, answer } => match answer {
+                Answer::Focus { editing } => self.vim(cx, |vim| vim.answer(id, editing)),
+                Answer::Left => {}
+            },
         }
+    }
+
+    /// Turns Vim mode on or off for this page. The page starts in normal mode.
+    pub fn set_vim(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.vim.is_some() == on {
+            return;
+        }
+        self.vim = on.then(Vim::default);
+        cx.emit(Event::VimMode(VimMode::Normal));
+        self.vim(cx, Vim::loaded);
+    }
+
+    /// Tells Vim mode, if it is on, what happened and does what follows from it.
+    fn vim(&mut self, cx: &mut Context<Self>, happened: impl FnOnce(&mut Vim) -> Vec<Step>) {
+        if let Some(vim) = &mut self.vim {
+            let steps = happened(vim);
+            self.vim_steps(steps, cx);
+        }
+    }
+
+    fn vim_steps(&mut self, steps: Vec<Step>, cx: &mut Context<Self>) {
+        for step in steps {
+            match step {
+                Step::Ask(id) => {
+                    self.page.ask(id, Question::Focus);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(VIM_ANSWER).await;
+                        this.update(cx, |this, cx| this.vim(cx, |vim| vim.timeout(id)))
+                            .ok();
+                    })
+                    .detach();
+                }
+                Step::ToPage(key) => {
+                    // `n` searches without the find bar: Escape removes the highlights.
+                    if key.key == "escape" {
+                        self.page.stop_finding();
+                    }
+                    self.press(&key)
+                }
+                Step::LeaveField => self.page.ask(0, Question::LeaveField),
+                Step::Do(action) => self.vim_do(action, cx),
+                Step::Mode(mode) => cx.emit(Event::VimMode(mode)),
+            }
+        }
+        if let Some(after) = self.vim.as_ref().and_then(Vim::ends_after) {
+            self.vim_quiet = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(after).await;
+                this.update(cx, |this, cx| this.vim(cx, |vim| vim.quiet(Instant::now())))
+                    .ok();
+            });
+        }
+    }
+
+    /// Scrolls; everything else is the browser's.
+    fn vim_do(&mut self, action: VimAction, cx: &mut Context<Self>) {
+        let (width, height) = self.page.view_size();
+        // At the middle of the view, so that a page with one scrolling box in it scrolls too.
+        let scroll = |x, y| self.page.wheel(width / 2, height / 2, x, y, 0);
+        match action {
+            VimAction::Scroll { x, y } => {
+                scroll(-i32::from(x) * VIM_SCROLL, -i32::from(y) * VIM_SCROLL)
+            }
+            VimAction::HalfPage(down) => scroll(0, -i32::from(down) * height / 2),
+            VimAction::Top => self.press(&named("home")),
+            VimAction::Bottom => self.press(&named("end")),
+            action => cx.emit(Event::Vim(action)),
+        }
+    }
+
+    /// A whole key press for the page: down, its text, up.
+    fn press(&self, key: &Keystroke) {
+        let modifiers = keys::cef_modifiers(&key.modifiers);
+        self.page_key_down(key);
+        if let Some(text) = key.key_char.as_deref().filter(|_| types_text(key)) {
+            self.type_text(text);
+        }
+        if let Some(code) = keys::windows_key_code(&key.key) {
+            self.page.key(code, false, modifiers);
+        }
+    }
+
+    fn page_key_down(&self, key: &Keystroke) {
+        let modifiers = keys::cef_modifiers(&key.modifiers);
+        if let Some(code) = keys::windows_key_code(&key.key) {
+            self.page.key(code, true, modifiers);
+        }
+        if let Some(c) = keys::control_char(&key.key) {
+            self.page.chars(&String::from_utf16_lossy(&[c]), modifiers);
+        }
+    }
+
+    fn type_text(&self, text: &str) {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.page.chars(&text, 0);
     }
 
     fn show(&mut self, frame: PaintedFrame, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,18 +275,28 @@ impl WebView {
             cx.stop_propagation();
             return;
         }
-        let modifiers = keys::cef_modifiers(&k.modifiers);
-        if let Some(code) = keys::windows_key_code(&k.key) {
-            self.page.key(code, true, modifiers);
+        // A key of an input method's composition is part of a text.
+        if self.composing.is_none()
+            && let Some(vim) = &mut self.vim
+        {
+            let steps = vim.key(k.clone(), Instant::now());
+            let as_usual = matches!(steps.as_slice(), [Step::ToPage(_)]);
+            if !as_usual {
+                self.vim_keys.insert(k.key.clone());
+                self.vim_steps(steps, cx);
+                // Its text is not typed either.
+                cx.stop_propagation();
+                return;
+            }
+            // Restarts the wait for the end of typing.
+            self.vim_steps(Vec::new(), cx);
         }
-        if let Some(c) = keys::control_char(&k.key) {
-            self.page.chars(&String::from_utf16_lossy(&[c]), modifiers);
-        }
+        self.vim_keys.remove(&k.key);
+        self.page_key_down(k);
         // Printable text arrives through the input handler (`replace_text_in_range`), which GPUI
         // calls only while the key event keeps propagating; everything else stops here so the
         // chrome's Tab traversal does not take keys the page uses.
-        let text_follows = k.key_char.is_some() && k.modifiers.is_subset_of(&Modifiers::shift());
-        if !text_follows {
+        if !types_text(k) {
             cx.stop_propagation();
         }
     }
@@ -175,7 +306,8 @@ impl WebView {
         if keys::is_reserved(k) {
             return;
         }
-        if let Some(code) = keys::windows_key_code(&k.key) {
+        let unseen = self.vim_keys.remove(&k.key);
+        if !unseen && let Some(code) = keys::windows_key_code(&k.key) {
             self.page
                 .key(code, false, keys::cef_modifiers(&k.modifiers));
         }
@@ -190,6 +322,19 @@ impl WebView {
                 Some(MouseButton::Right) => keys::RIGHT_MOUSE,
                 _ => 0,
             }
+    }
+}
+
+/// Whether the key press types its character, instead of being a shortcut.
+fn types_text(key: &Keystroke) -> bool {
+    key.key_char.is_some() && key.modifiers.is_subset_of(&Modifiers::shift())
+}
+
+/// A key without modifiers or text.
+fn named(key: &str) -> Keystroke {
+    Keystroke {
+        key: key.into(),
+        ..Default::default()
     }
 }
 
@@ -264,8 +409,7 @@ impl EntityInputHandler for WebView {
             self.page.ime_commit(text);
             return;
         }
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
-        self.page.chars(&text, 0);
+        self.type_text(text);
     }
 
     fn replace_and_mark_text_in_range(
@@ -447,7 +591,7 @@ impl Element for PageElement {
             let Some(button) = cef_button(e.button) else {
                 return;
             };
-            entity.update(cx, |this, _| {
+            entity.update(cx, |this, cx| {
                 if !(over || this.captured) {
                     return;
                 }
@@ -456,6 +600,7 @@ impl Element for PageElement {
                 let flags = keys::cef_modifiers(&e.modifiers);
                 this.page
                     .mouse_click(x, y, button, true, e.click_count as i32, flags);
+                this.vim(cx, Vim::clicked);
             });
         });
 

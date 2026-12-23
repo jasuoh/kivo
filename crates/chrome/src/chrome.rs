@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod find_bar;
 mod settings;
+mod vim;
 
 use gpui::{
     Animation, AnimationExt, AnyView, AnyWindowHandle, App, Bounds, BoxShadow, Context,
@@ -32,6 +33,8 @@ use crate::theme::{Theme, mix};
 use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
 use settings::{Settings, shows_a_page};
+use vim::VimHelp;
+pub use vim::VimLabel;
 
 /// The browser chrome. Render it as the window's root view, feed it every new
 /// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
@@ -81,6 +84,10 @@ pub struct Chrome {
     settings: Option<Settings>,
     /// Find in page, by tab id.
     finds: HashMap<String, Find>,
+    /// Tabs whose page is in insert mode ([`Chrome::set_vim_label`]).
+    vim_insert: HashSet<String>,
+    /// The list of Vim keys, while it is open.
+    vim_help: Option<VimHelp>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -387,6 +394,8 @@ impl Chrome {
             confirm: None,
             settings,
             finds: HashMap::new(),
+            vim_insert: HashSet::new(),
+            vim_help: None,
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -526,7 +535,10 @@ impl Chrome {
                 generation: self.fade.generation + 1,
             };
             let colors = input_colors(&self.theme, &new_color);
-            self.input.update(cx, |input, _| input.colors = colors);
+            let finds = self.finds.values().map(|find| &find.input);
+            for input in finds.chain([&self.input]) {
+                input.update(cx, |input, _| input.colors = colors);
+            }
         }
         // Used once: a switch that never lands must not make a later one instant.
         self.instant_switch = None;
@@ -558,6 +570,7 @@ impl Chrome {
         self.dialogs.retain_tabs(&tab_ids);
         self.dialog_ui.retain(|id, _| tab_ids.contains(id));
         self.finds.retain(|id, _| tab_ids.contains(id));
+        self.vim_insert.retain(|id| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
         // A popup shows its opener's origin only until it commits another URL.
         let state = &self.state;
@@ -1079,6 +1092,9 @@ impl Chrome {
             self.on_confirm_key(key, window, cx);
             return true;
         }
+        if self.bar.is_none() && self.on_vim_help_key(k, window, cx) {
+            return true;
+        }
         if self.bar.is_none() && self.on_settings_key(k, window, cx) {
             return true;
         }
@@ -1095,9 +1111,7 @@ impl Chrome {
             };
             if let Some(step) = step {
                 self.close_command_bar(window, cx);
-                if let Some(tab_id) = neighbour_tab(&self.state, step) {
-                    self.send(Command::ActivateTab { tab_id }, cx);
-                }
+                self.step_tab(step, cx);
                 return true;
             }
         }
@@ -1150,6 +1164,13 @@ impl Chrome {
             _ => return false,
         }
         true
+    }
+
+    /// Activates the tab `step` places after the active one.
+    pub fn step_tab(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some(tab_id) = neighbour_tab(&self.state, step) {
+            self.send(Command::ActivateTab { tab_id }, cx);
+        }
     }
 
     /// Focus traversal (bubble phase, so a focused page gets Tab first once webviews exist).
@@ -2246,6 +2267,7 @@ impl Chrome {
                         .when(!is_active, |d| d.opacity(0.7))
                         .child(self.placeholder(tab.as_ref())),
                 })
+                .children(self.vim_label_view(tab_id))
                 .children(self.find_overlay(tab_id, cx))
                 .children(self.dialog_overlay(tab_id, cx))
         };
@@ -2374,13 +2396,14 @@ impl Chrome {
             .is_settings_open()
             .then(|| self.settings_view(cx))
             .flatten();
-        // In split view each slot draws its own tab's find bar and dialog.
-        let (find, dialog) = match (&split, tab) {
+        // In split view each slot draws its own tab's Vim label, find bar and dialog.
+        let (vim, find, dialog) = match (&split, tab) {
             (None, Some(tab)) => (
+                self.vim_label_view(&tab.id),
                 self.find_overlay(&tab.id, cx),
                 self.dialog_overlay(&tab.id, cx),
             ),
-            _ => (None, None),
+            _ => (None, None, None),
         };
         let body = match (&split, tab.and_then(|t| self.views.get(&t.id))) {
             (Some(split), _) => self.split_view(split, cx).into_any_element(),
@@ -2432,10 +2455,12 @@ impl Chrome {
                         .size_full(),
                     )
                     .child(body)
+                    .children(vim)
                     .children(find)
                     .when_some(dialog, |d, dialog| d.child(dialog))
                     .when_some(protected_prompt, |d, prompt| d.child(prompt))
                     .children(settings)
+                    .children(self.vim_help_view(cx))
                     .when(self.fullscreen_notice.is_some(), |d| {
                         d.child(self.fullscreen_notice_view())
                     })

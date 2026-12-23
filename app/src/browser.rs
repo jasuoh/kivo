@@ -9,16 +9,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Context, Entity, Focusable as _, IntoElement, PathPromptOptions, Render, Subscription,
-    Window, div, prelude::*,
+    AnyView, ClipboardItem, Context, Entity, Focusable as _, IntoElement, PathPromptOptions,
+    Render, Subscription, Window, div, prelude::*,
 };
 use kivo_chrome::{
-    Chrome, DialogReply, DownloadAction, ExitFullscreen, FindAction, FindKind,
-    ProtectedContentReply, Theme,
+    BarMode, Chrome, DialogReply, DownloadAction, ExitFullscreen, FindAction, FindKind,
+    ProtectedContentReply, Theme, VimLabel, without_userinfo,
 };
 use kivo_model::downloads::Downloads;
 use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
-use kivo_webview::{DownloadEvent, Event, FileChooser, JsDialog, WebView};
+use kivo_webview::{DownloadEvent, Event, FileChooser, JsDialog, VimAction, VimMode, WebView};
 
 use crate::filters::FilterLists;
 use crate::session::Session;
@@ -193,9 +193,11 @@ impl Browser {
             &chrome,
             window,
             |this, _, action: &FindAction, window, cx| match &action.kind {
-                FindKind::Search { text, forward } => {
-                    this.with_page(&action.tab_id, cx, |p| p.find(text, *forward))
-                }
+                FindKind::Search {
+                    text,
+                    forward,
+                    step,
+                } => this.with_page(&action.tab_id, cx, |p| p.find(text, *forward, *step)),
                 FindKind::Close => {
                     this.with_page(&action.tab_id, cx, |p| p.stop_finding());
                     if visible_tabs(&this.state).contains(&action.tab_id) {
@@ -572,7 +574,12 @@ impl Browser {
             self.active_tab_id()
                 .is_some_and(|active| tabs.contains(&active))
         });
-        if active_closed || reopened {
+        // In split view both halves stay on screen: the keys follow the active one.
+        let left_behind = matches!(user_command, Command::ActivateTab { .. })
+            && self.pages.iter().any(|(id, page)| {
+                !self.state_active(id) && page.view.focus_handle(cx).is_focused(window)
+            });
+        if active_closed || reopened || left_behind {
             self.focus_active(window, cx);
         }
     }
@@ -871,6 +878,19 @@ impl Browser {
                 }
                 return;
             }
+            Event::VimMode(mode) => {
+                let mode = match mode {
+                    VimMode::Normal => VimLabel::Normal,
+                    VimMode::Insert => VimLabel::Insert,
+                };
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_vim_label(tab_id, mode, cx));
+                return;
+            }
+            Event::Vim(action) => {
+                self.on_vim_action(tab_id, *action, window, cx);
+                return;
+            }
             Event::Tooltip(_) | Event::StatusMessage(_) => return,
             event => {
                 if let Event::AddressChanged(url) = event {
@@ -954,6 +974,9 @@ impl Browser {
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
             *chooser = None;
         }
+        self.chrome.update(cx, |chrome, cx| {
+            chrome.set_vim_label(tab_id, VimLabel::Normal, cx)
+        });
         self.protected.forget(tab_id);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
@@ -978,6 +1001,71 @@ impl Browser {
         }
     }
 
+    /// A key of Vim mode in the page of `tab_id`. Only the page with the keyboard focus counts:
+    /// the user may have gone on while it was asked whether a text field has the focus.
+    fn on_vim_action(
+        &mut self,
+        tab_id: &str,
+        action: VimAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self
+            .pages
+            .get(tab_id)
+            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+        if !focused {
+            return;
+        }
+        // The commands below work on the active tab.
+        if !self.state_active(tab_id) {
+            let tab_id = tab_id.to_owned();
+            self.on_command(Command::ActivateTab { tab_id }, window, cx);
+        }
+        let command = match action {
+            VimAction::Back => Command::GoBack,
+            VimAction::Forward => Command::GoForward,
+            VimAction::Reload => Command::Reload,
+            VimAction::CloseTab => Command::CloseTab {
+                tab_id: tab_id.to_owned(),
+            },
+            VimAction::ReopenTab => Command::ReopenTab,
+            VimAction::Tab(step) => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.step_tab(step.into(), cx));
+                return;
+            }
+            VimAction::CopyUrl => {
+                let Some(url) = self.committed.get(tab_id) else {
+                    return;
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(without_userinfo(url)));
+                self.notify_user("Address copied.", cx);
+                return;
+            }
+            VimAction::Find
+            | VimAction::FindNext { .. }
+            | VimAction::NewTab
+            | VimAction::CommandBar
+            | VimAction::Help => {
+                self.chrome.update(cx, |chrome, cx| match action {
+                    VimAction::Find => chrome.open_find_in(tab_id, window, cx),
+                    VimAction::FindNext { forward } => chrome.find_step(tab_id, forward, cx),
+                    VimAction::NewTab => chrome.open_command_bar(BarMode::NewTab, window, cx),
+                    VimAction::Help => chrome.show_vim_help(window, cx),
+                    _ => chrome.open_command_bar(BarMode::Navigate, window, cx),
+                });
+                return;
+            }
+            // The webview scrolls by itself.
+            VimAction::Scroll { .. }
+            | VimAction::HalfPage(_)
+            | VimAction::Top
+            | VimAction::Bottom => return,
+        };
+        self.on_command(command, window, cx);
+    }
+
     /// After every change: webviews for the visible tabs, the shield, the chrome, focus and the
     /// session.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -996,6 +1084,8 @@ impl Browser {
         // Hidden pages stop painting and see `visibilityState` "hidden".
         for (id, page) in &self.pages {
             page.view.read(cx).page().set_hidden(!visible.contains(id));
+            let on = self.state.vim_mode;
+            page.view.update(cx, |view, cx| view.set_vim(on, cx));
         }
         // The discard clock of each hidden page starts when it is hidden.
         track_hidden(

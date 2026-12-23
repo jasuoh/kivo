@@ -35,6 +35,10 @@ pub struct State {
     /// Developer mode: the chrome shows the UI only developers need. Off: Everyday mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub developer_mode: bool,
+    /// Vim mode: single keys scroll, search and switch tabs while a page has the focus. Off by
+    /// default; written to the session only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vim_mode: bool,
     /// Where typed words are searched.
     #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
     pub search_engine: SearchEngine,
@@ -247,6 +251,9 @@ pub enum Command {
     /// Show the settings page. The chrome opens it itself; the app never gets this command.
     OpenSettings,
     /// Allow or stop protected content (Widevine, #89); takes effect at the next start.
+    SetVimMode {
+        enabled: bool,
+    },
     SetProtectedContent {
         enabled: bool,
     },

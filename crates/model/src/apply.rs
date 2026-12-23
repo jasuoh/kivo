@@ -121,6 +121,7 @@ impl Default for State {
             shared_storage: None,
             onboarding: false,
             developer_mode: false,
+            vim_mode: false,
             search_engine: SearchEngine::default(),
             closed: Vec::new(),
         }
@@ -410,6 +411,10 @@ impl State {
             }
             Command::SetProtectedContent { enabled } => {
                 self.protected_content = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::SetVimMode { enabled } => {
+                self.vim_mode = enabled;
                 Ok(Effect::SendState)
             }
             Command::SetGlass { enabled } => {
