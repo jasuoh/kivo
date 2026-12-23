@@ -143,9 +143,20 @@ the browser.** Therefore:
     back, forward, reload) cancels the tab's pending dialog first; `Event::DialogReset` (CEF
     dropped the dialog on navigation or close) hides it unanswered, and closing the tab cancels
     it.
-  - Permissions (camera, microphone, location, notifications, clipboard read, screen capture,
-    MIDI, …): denied by default in M1 without a prompt; prompting and remembering per site
-    come later.
+  - Camera and microphone (#150): a page's request shows "Let <origin> use your camera and
+    microphone?" (Block / Allow) over the active tab's card, with the page origin from CEF. A request
+    from a frame of another origin is refused: the page around it would lend it its name. The prompt
+    is not modal and follows the input rules of the protected content prompt below; Escape refuses. It
+    waits while its tab is not the active one, and closes with its document. Requests at the same time
+    share one prompt; if it then asks for more, its input delay starts again. The answer counts for the
+    document, also when the page asks again. With "Remember for this site" it is stored per origin
+    and storage (`site_devices`), listed in the settings and removed there, or with that storage's site
+    data. Removing it does not stop a page that is using a device.
+  - While a page uses the camera or the microphone (CEF says so), the chrome shows it with the page's
+    origin, for tabs of every space: in the sidebar, or over the page in compact mode. Such a page is
+    never discarded.
+  - Every other permission (location, notifications, clipboard read, screen capture, MIDI, …) is
+    refused without a prompt.
   - Protected content (#89): a page's Widevine request (see the exception above) shows "Play
     protected content on <origin>?" (Allow / Not now) over the active tab's card, with the
     page origin from CEF, at most once per page load, never once protected content is allowed,
@@ -283,7 +294,9 @@ the browser.** Therefore:
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
 hides developer-only UI), `vim_mode` (bool) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
-`google`), the last four also omitted at their defaults. Each `Space` has `id`, `name`, `color`
+`google`), the last four also omitted at their defaults. `site_devices` holds the remembered answers about
+camera and microphone (each: `storage`, `origin`, `allowed`, `blocked`; omitted when empty); an entry goes
+with its storage. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
@@ -330,6 +343,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
 | `SetVimMode` | `enabled` | Vim mode for the whole browser; takes effect at once |
+| `ForgetSiteDevices` | `storage`, `origin` | Removes the remembered answers about camera and microphone for the site; its open pages have to ask again |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
@@ -367,7 +381,7 @@ shown) and deletes the storages no space uses any more.
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
-requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
+requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DeviceRequest` (`origin`, `devices`; dropping it refuses), `DevicesInUse` and `DevicesReset` (a new document: open requests and answers are void), `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `FindRequested`

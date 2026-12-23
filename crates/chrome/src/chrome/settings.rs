@@ -10,6 +10,8 @@ enum Stop {
     Mode,
     Engine,
     SecurityUpdates,
+    /// "Remove" for the site at this index of `State::site_devices`.
+    Site(usize),
     ClearData,
     Done,
 }
@@ -24,7 +26,7 @@ pub(super) struct Settings {
 }
 
 impl Settings {
-    pub(super) fn new(first_run: bool, cx: &App) -> Self {
+    pub(super) fn new(first_run: bool, sites: usize, cx: &App) -> Self {
         let stops = [
             Stop::Mode,
             Stop::Engine,
@@ -37,11 +39,38 @@ impl Settings {
         .filter(|stop| !(first_run && *stop == Stop::ClearData))
         .map(|stop| (stop, cx.focus_handle().tab_stop(true)))
         .collect();
-        Self {
+        let mut settings = Self {
             first_run,
             stops,
             current: 0,
             return_focus: None,
+        };
+        if !first_run {
+            settings.set_sites(sites, cx);
+        }
+        settings
+    }
+
+    /// The list of sites has `count` entries now: one stop for each. The focus of one that is gone
+    /// moves to the stop before it.
+    pub(super) fn set_sites(&mut self, count: usize, cx: &App) {
+        let is_site = |stop: &Stop| matches!(stop, Stop::Site(_));
+        let before = self.stops.iter().filter(|(s, _)| is_site(s)).count();
+        if self.first_run || before == count {
+            return;
+        }
+        let first = self
+            .stops
+            .iter()
+            .position(|(s, _)| *s == Stop::SecurityUpdates)
+            .map_or(0, |i| i + 1);
+        let (kept, end) = (first + before.min(count), first + before);
+        let added = (before..count).map(|i| (Stop::Site(i), cx.focus_handle().tab_stop(true)));
+        self.stops.splice(kept..end, added);
+        if self.current >= end {
+            self.current = self.current + count - before;
+        } else if self.current >= kept {
+            self.current = kept - 1;
         }
     }
 
@@ -109,7 +138,8 @@ impl Chrome {
             Some(settings) if settings.first_run => {}
             Some(_) => self.close_settings(cx),
             None => {
-                self.settings = Some(Settings::new(false, cx));
+                let sites = self.state.site_devices.len();
+                self.settings = Some(Settings::new(false, sites, cx));
                 cx.notify();
             }
         }
@@ -175,6 +205,7 @@ impl Chrome {
             "enter" | "space" => match stop {
                 Stop::Mode | Stop::Engine => {}
                 Stop::SecurityUpdates => self.toggle_security_updates(cx),
+                Stop::Site(index) => self.forget_site(index, cx),
                 Stop::ClearData => self.send(Command::ClearBrowsingData, cx),
                 Stop::Done => self.finish_settings(cx),
             },
@@ -199,6 +230,13 @@ impl Chrome {
     fn toggle_security_updates(&mut self, cx: &mut Context<Self>) {
         let enabled = !self.state.security_updates;
         self.send(Command::SetSecurityUpdates { enabled }, cx);
+    }
+
+    fn forget_site(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(site) = self.state.site_devices.get(index) {
+            let (storage, origin) = (site.storage.clone(), site.origin.clone());
+            self.send(Command::ForgetSiteDevices { storage, origin }, cx);
+        }
     }
 
     fn finish_settings(&mut self, cx: &mut Context<Self>) {
@@ -306,6 +344,9 @@ impl Chrome {
                     )),
             )
             .child(self.security_updates(cx))
+            .when(!first_run && !self.state.site_devices.is_empty(), |d| {
+                d.child(self.sites(cx))
+            })
             .when(!first_run, |d| {
                 d.child(
                     self.section("Clear data")
@@ -376,11 +417,11 @@ impl Chrome {
         )
     }
 
-    fn hint(&self, text: &'static str) -> Div {
+    fn hint(&self, text: impl Into<SharedString>) -> Div {
         div()
             .text_size(px(self.theme.font.caption))
             .text_color(self.look().ink_3)
-            .child(text)
+            .child(text.into())
     }
 
     /// A group of choices, one of them selected; the selected one is the group's focus stop.
@@ -522,20 +563,79 @@ impl Chrome {
             )
     }
 
+    /// The remembered answers about camera and microphone (#150), each with "Remove".
+    fn sites(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = &self.theme;
+        let look = self.look();
+        let rows = self.state.site_devices.iter().enumerate();
+        let rows = rows.map(|(index, site)| {
+            let mut answers = Vec::new();
+            for (word, devices) in [("Allowed", site.allowed), ("Blocked", site.blocked)] {
+                if devices.any() {
+                    answers.push(format!("{word}: {}", devices.label()));
+                }
+            }
+            // Only spaces with their own logins need a name: the others share one storage.
+            let own = site.storage.is_some() && site.storage != self.state.shared_storage;
+            let space = own.then(|| {
+                let spaces = self.state.spaces.iter();
+                spaces.into_iter().find(|s| s.storage == site.storage)
+            });
+            if let Some(space) = space.flatten() {
+                answers.push(format!("in {}", space.name));
+            }
+            let answers = answers.join(", ");
+            div()
+                .id(("site", index))
+                .role(Role::ListItem)
+                .aria_label(format!("{}. {answers}", site.origin))
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(t.font.row))
+                                .text_color(look.ink)
+                                .child(site.origin.clone()),
+                        )
+                        .child(self.hint(answers)),
+                )
+                .child(self.action(
+                    format!("forget-site-{index}"),
+                    "Remove",
+                    Stop::Site(index),
+                    move |this, cx| this.forget_site(index, cx),
+                    cx,
+                ))
+        });
+        self.section("Camera and microphone")
+            .debug_selector(|| "site-devices".into())
+            .child(self.hint("Sites Kivo remembers your answer for. Removed, they ask again."))
+            .children(rows.collect::<Vec<_>>())
+    }
+
     fn action(
         &self,
-        key: &'static str,
+        key: impl Into<SharedString>,
         label: &'static str,
         stop: Stop,
-        run: fn(&mut Self, &mut Context<Self>),
+        run: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let t = &self.theme;
         let look = self.look();
         let handle = self.settings.as_ref().and_then(|s| s.handle(stop));
+        let key = key.into();
         div()
-            .id(key)
-            .debug_selector(move || key.into())
+            .id(ElementId::Name(key.clone()))
+            .debug_selector(move || key.to_string())
             .when_some(handle, |d, h| d.track_focus(h))
             .role(Role::Button)
             .aria_label(label)

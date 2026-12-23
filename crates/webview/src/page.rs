@@ -21,10 +21,12 @@ use crate::hints::Hint;
 use crate::keys;
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
+use crate::permission::{DeviceRequest, PagePermissions};
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
 use crate::vim::{VimAction, VimMode};
+use kivo_model::Devices;
 use kivo_model::downloads::GestureGate;
 use kivo_shield::Decision;
 
@@ -108,6 +110,12 @@ pub enum Event {
         page_url: String,
         load: u64,
     },
+    /// The page asks for the camera or the microphone: ask the user, with the origin.
+    DeviceRequest(DeviceRequest),
+    /// The page uses the camera or the microphone, or stopped.
+    DevicesInUse(Devices),
+    /// A new document: what the last one asked for, and what it was allowed, is void.
+    DevicesReset,
     /// The page's renderer process crashed or was killed: the last frame stays until a reload.
     Crashed,
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
@@ -257,7 +265,7 @@ pub(crate) struct Shared {
     /// the opener's frame.
     opener: Mutex<Option<(UnboundedSender<Msg>, String, String)>>,
     /// The id of the main frame's current page load ([`eme::next_load_id`]).
-    load: AtomicU64,
+    pub(crate) load: AtomicU64,
     /// The page load that last reported a Widevine request: one report per load.
     eme_reported: AtomicU64,
     /// The URL the main frame is loading, empty once loading ended ([`policy::sign_in_allowed`]).
@@ -273,7 +281,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn text(s: Option<&CefString>) -> String {
+pub(crate) fn text(s: Option<&CefString>) -> String {
     s.map(|s| s.to_string()).unwrap_or_default()
 }
 
@@ -521,6 +529,8 @@ impl Page {
 
     /// Leaves browser fullscreen. CEF takes this only on its UI thread (GPUI runs on another one).
     pub fn exit_fullscreen(&self) {
+        // The user pressed Escape: no context menu the page still holds back.
+        self.note_input(false);
         let mut task = ExitFullscreen::new(self.0.clone());
         post_task(ThreadId::UI, Some(&mut task));
     }
@@ -822,7 +832,7 @@ wrap_client! {
             Some(PageJsDialogHandler::new(self.shared.clone()))
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(DenyPermissions::new())
+            Some(PagePermissions::new(self.shared.clone()))
         }
         fn dialog_handler(&self) -> Option<DialogHandler> {
             Some(PageFileChooser::new(self.shared.clone()))
@@ -1155,6 +1165,18 @@ wrap_display_handler! {
             self.shared.send(Event::FullscreenChanged(on));
         }
 
+        fn on_media_access_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            has_video_access: i32,
+            has_audio_access: i32,
+        ) {
+            self.shared.send(Event::DevicesInUse(Devices {
+                camera: has_video_access == 1,
+                microphone: has_audio_access == 1,
+            }));
+        }
+
         fn on_tooltip(&self, _browser: Option<&mut Browser>, text: Option<&mut CefString>) -> i32 {
             let tooltip = text.map(|t| t.to_string()).unwrap_or_default();
             self.shared.send(Event::Tooltip(policy::plain_text(&tooltip, TEXT_MAX_CHARS)));
@@ -1241,6 +1263,7 @@ wrap_load_handler! {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
                 self.shared.send_msg(Msg::NewDocument);
+                self.shared.send(Event::DevicesReset);
                 self.shared.typed.store(false, Ordering::SeqCst);
                 self.shared.played_audio.store(false, Ordering::SeqCst);
                 // Chromium goes on searching in the new document and reports its matches. Nobody
@@ -1553,7 +1576,7 @@ impl JsDialog {
 }
 
 /// The main frame's current (committed) URL, empty if CEF gives none.
-fn main_frame_url(browser: Option<&mut Browser>) -> String {
+pub(crate) fn main_frame_url(browser: Option<&mut Browser>) -> String {
     browser
         .and_then(|b| b.main_frame())
         .map(|f| CefString::from(&f.url()).to_string())
@@ -1618,52 +1641,6 @@ wrap_jsdialog_handler! {
         }
 
         fn on_dialog_closed(&self, _browser: Option<&mut Browser>) {}
-    }
-}
-
-wrap_permission_handler! {
-    struct DenyPermissions;
-
-    impl PermissionHandler {
-        fn on_request_media_access_permission(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
-            callback: Option<&mut MediaAccessCallback>,
-        ) -> i32 {
-            // M1: camera, microphone and screen capture denied without a prompt.
-            eprintln!("webview: media access denied for {}", address(text(requesting_origin)));
-            if let Some(callback) = callback {
-                callback.cancel();
-            }
-            1
-        }
-
-        fn on_show_permission_prompt(
-            &self,
-            _browser: Option<&mut Browser>,
-            _prompt_id: u64,
-            requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
-            callback: Option<&mut PermissionPromptCallback>,
-        ) -> i32 {
-            // M1: every other permission (location, notifications, clipboard, MIDI, ...) denied.
-            eprintln!("webview: permission denied for {}", address(text(requesting_origin)));
-            if let Some(callback) = callback {
-                callback.cont(PermissionRequestResult::DENY);
-            }
-            1
-        }
-
-        fn on_dismiss_permission_prompt(
-            &self,
-            _browser: Option<&mut Browser>,
-            _prompt_id: u64,
-            _result: PermissionRequestResult,
-        ) {
-        }
     }
 }
 

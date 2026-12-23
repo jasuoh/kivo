@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use crate::devices::{Devices, SiteDevices};
 use crate::input::{SearchEngine, loadable_url, origin, resolve_input};
 use crate::types::{
     Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
@@ -123,6 +124,7 @@ impl Default for State {
             developer_mode: false,
             vim_mode: false,
             search_engine: SearchEngine::default(),
+            site_devices: Vec::new(),
             closed: Vec::new(),
         }
     }
@@ -293,6 +295,7 @@ impl State {
                 if space.storage.is_none() && self.spaces.iter().all(|s| s.storage.is_some()) {
                     self.shared_storage = Some(new_id());
                 }
+                self.drop_unused_site_devices();
                 let tab_ids = space
                     .pinned
                     .into_iter()
@@ -387,6 +390,7 @@ impl State {
                     Some(own) => *own = new_id(),
                     None => self.shared_storage = Some(new_id()),
                 }
+                self.drop_unused_site_devices();
                 Ok(Effect::SendState)
             }
             Command::ClearBrowsingData => {
@@ -395,6 +399,7 @@ impl State {
                     *own = new_id();
                 }
                 self.shared_storage = Some(new_id());
+                self.drop_unused_site_devices();
                 Ok(Effect::SendState)
             }
             Command::SetDeveloperMode { enabled } => {
@@ -415,6 +420,11 @@ impl State {
             }
             Command::SetVimMode { enabled } => {
                 self.vim_mode = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::ForgetSiteDevices { storage, origin } => {
+                self.site_devices
+                    .retain(|s| s.storage != storage || s.origin != origin);
                 Ok(Effect::SendState)
             }
             Command::SetGlass { enabled } => {
@@ -523,6 +533,39 @@ impl State {
     pub fn storages(&self) -> HashSet<Option<String>> {
         let of = |s| self.storage_of_space(s).map(str::to_owned);
         self.spaces.iter().map(of).collect()
+    }
+
+    /// The remembered answers of a storage go with it.
+    pub(crate) fn drop_unused_site_devices(&mut self) {
+        let storages = self.storages();
+        self.site_devices.retain(|s| storages.contains(&s.storage));
+    }
+
+    /// The remembered answers about camera and microphone for `origin` in the tab's storage.
+    pub fn site_devices(&self, tab_id: &str, origin: &str) -> Option<&SiteDevices> {
+        let storage = self.storage_of_tab(tab_id);
+        self.site_devices
+            .iter()
+            .find(|s| s.storage.as_deref() == storage && s.origin == origin)
+    }
+
+    /// Remembers the user's answer about `devices` for `origin` in the tab's storage.
+    pub fn remember_devices(&mut self, tab_id: &str, origin: &str, devices: Devices, allow: bool) {
+        let storage = self.storage_of_tab(tab_id).map(str::to_owned);
+        let known = self
+            .site_devices
+            .iter()
+            .position(|s| s.storage == storage && s.origin == origin);
+        let index = known.unwrap_or_else(|| {
+            self.site_devices.push(SiteDevices {
+                storage,
+                origin: origin.to_owned(),
+                allowed: Devices::default(),
+                blocked: Devices::default(),
+            });
+            self.site_devices.len() - 1
+        });
+        self.site_devices[index].remember(devices, allow);
     }
 
     /// The space that holds the tab, if any.

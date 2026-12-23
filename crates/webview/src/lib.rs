@@ -16,6 +16,7 @@ pub mod keys;
 mod log;
 mod menu;
 mod page;
+mod permission;
 pub mod policy;
 mod profile;
 mod runtime;
@@ -31,6 +32,7 @@ pub use hints::Hint;
 pub use kivo_hardening::ComponentOptIns;
 pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
+pub use permission::DeviceRequest;
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_protected_content, shutdown,

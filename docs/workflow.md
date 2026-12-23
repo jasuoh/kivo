@@ -239,6 +239,7 @@ workflows run and put the results into the PR:
 | Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p kivo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
 | Sign-in prompt (HTTP authentication) | `cargo build -p kivo`, then `scripts/check_sign_in.py` |
 | Context menu of a page | `cargo build -p kivo`, then `scripts/check_context_menu.py` |
+| Camera and microphone, prompts of a page | `cargo build -p kivo`, then `scripts/check_devices.py` |
 | `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
 | Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |
 | Dependencies | `cargo audit` |
@@ -270,8 +271,8 @@ preference stops working.
 3. Check that the switches, features and preferences in `docs/privacy.md` still exist in the new
    Chromium, and change the version named there and in `THIRD_PARTY_NOTICES.md`.
 4. Run `scripts/check_network.py`, `scripts/check_filter_update.py`, `scripts/check_browser.py`,
-   `scripts/check_sign_in.py` and `scripts/check_context_menu.py`, and repeat the measurement in
-   `docs/privacy.md`, "Component updates".
+   `scripts/check_sign_in.py`, `scripts/check_context_menu.py` and `scripts/check_devices.py`, and
+   repeat the measurement in `docs/privacy.md`, "Component updates".
 5. From CEF 160 on: remove the wheel event in `crates/webview/src/find.rs`; CEF scrolls to a match itself.
 6. Build the package, check the size budget and measure again ([`size.md`](size.md)).
 

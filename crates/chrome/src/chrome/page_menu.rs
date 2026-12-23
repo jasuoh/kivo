@@ -117,9 +117,7 @@ impl Chrome {
             return;
         };
         // The prompt may have appeared beneath the menu.
-        if let Some((_, _, since)) = &mut self.protected_shown {
-            *since = Instant::now();
-        }
+        self.prompts.wait_again();
         cx.emit(PageMenuReply {
             tab_id: menu.tab_id,
             action,

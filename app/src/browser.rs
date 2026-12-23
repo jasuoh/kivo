@@ -13,23 +13,25 @@ use gpui::{
     Render, Subscription, Window, div, prelude::*,
 };
 use kivo_chrome::{
-    BarMode, Chrome, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, Hint, PageMenuAction, PageMenuReply, ProtectedContentReply, Theme, VimLabel,
-    without_userinfo,
+    BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
+    FindAction, FindKind, Hint, PageMenuAction, PageMenuReply, ProtectedContentReply, Theme,
+    VimLabel, without_userinfo,
 };
 use kivo_model::downloads::Downloads;
-use kivo_model::{Command, Effect, History, ProtectedContentPrompts, State};
+use kivo_model::{
+    Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
+};
 use kivo_webview::{
-    ContextMenu, DownloadEvent, Edit, Event, FileChooser, JsDialog, SignIn, VimAction, VimMode,
-    WebView,
+    ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog, SignIn,
+    VimAction, VimMode, WebView,
 };
 
 use crate::filters::FilterLists;
 use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
-    Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
-    discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
+    Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, devices_in_use,
+    dialog_request, discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
     reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, show_committed_url,
     sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open, tabs_with_new_storage,
@@ -101,6 +103,12 @@ pub struct Browser {
     menu: Option<(String, ContextMenu)>,
     /// "Play protected content on <origin>?" prompts and the page loads that asked (#89).
     protected: ProtectedContentPrompts,
+    /// Who may use the camera and the microphone, and the open prompts about it (#150).
+    devices: DevicePrompts,
+    /// The requests that wait for the tab's prompt. Dropping one refuses it.
+    device_requests: HashMap<String, Vec<DeviceRequest>>,
+    /// The tabs whose page uses the camera or the microphone now.
+    devices_in_use: HashMap<String, Devices>,
     shield_enabled: bool,
     session: Session,
     /// The local history; the chrome's command bar searches it.
@@ -120,7 +128,7 @@ pub struct Browser {
     filters_date: Option<String>,
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 9],
 }
 
 impl Browser {
@@ -185,6 +193,13 @@ impl Browser {
                 } else {
                     this.sync(window, cx);
                 }
+            },
+        );
+        let devices = cx.subscribe_in(
+            &chrome,
+            window,
+            |this, _, reply: &DeviceReply, window, cx| {
+                this.on_device_reply(reply, window, cx);
             },
         );
         // The user acted on a download in the sidebar.
@@ -261,6 +276,9 @@ impl Browser {
             dialogs: HashMap::new(),
             menu: None,
             protected: ProtectedContentPrompts::default(),
+            devices: DevicePrompts::default(),
+            device_requests: HashMap::new(),
+            devices_in_use: HashMap::new(),
             session,
             history,
             save_scheduled: false,
@@ -275,6 +293,7 @@ impl Browser {
                 exit_fullscreen,
                 replies,
                 protected,
+                devices,
                 download_actions,
                 find,
                 menu,
@@ -497,7 +516,9 @@ impl Browser {
                     audio: page.played_audio(),
                     fullscreen: self.fullscreen.contains(*id),
                     dialog: self.dialogs.contains_key(*id)
-                        || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id),
+                        || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id)
+                        || self.device_requests.contains_key(*id),
+                    capturing: self.devices_in_use.contains_key(*id),
                     typed: page.typed(),
                     downloading: page.downloading(),
                 };
@@ -541,6 +562,9 @@ impl Browser {
         }
         if let Command::CloseTab { tab_id } = &command {
             show_committed_url(&mut self.state, &self.committed, tab_id);
+        }
+        if let Command::ForgetSiteDevices { origin, .. } = &command {
+            self.devices.forget_site(origin);
         }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
@@ -910,6 +934,8 @@ impl Browser {
                 self.close_page_tab(tab_id, window, cx);
             }
             Event::Crashed => {
+                self.reset_devices(tab_id);
+                self.devices_in_use.remove(tab_id);
                 self.chrome
                     .update(cx, |chrome, cx| chrome.close_page_menu(tab_id, cx));
                 self.dismiss_sign_in(tab_id, window, cx);
@@ -932,6 +958,32 @@ impl Browser {
                     .protected
                     .request(self.state.protected_content, tab_id, *load, page_url)
                 {
+                    return;
+                }
+            }
+            Event::DeviceRequest(request) => {
+                let known = self.state.site_devices(tab_id, &request.origin);
+                match self
+                    .devices
+                    .request(tab_id, &request.origin, request.devices, known)
+                {
+                    Decision::Allow => return request.allow(),
+                    Decision::Refuse => return,
+                    Decision::Ask => {
+                        let waiting = self.device_requests.entry(tab_id.to_owned());
+                        waiting.or_default().push(request.clone());
+                    }
+                }
+            }
+            Event::DevicesInUse(devices) => {
+                if devices.any() {
+                    self.devices_in_use.insert(tab_id.to_owned(), *devices);
+                } else {
+                    self.devices_in_use.remove(tab_id);
+                }
+            }
+            Event::DevicesReset => {
+                if !self.reset_devices(tab_id) {
                     return;
                 }
             }
@@ -1008,6 +1060,38 @@ impl Browser {
             }
         }
         self.sync(window, cx);
+    }
+
+    /// The user answered whether a page may use the camera or the microphone.
+    fn on_device_reply(
+        &mut self,
+        reply: &DeviceReply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = &reply.tab_id;
+        let requests = self.device_requests.remove(tab_id).unwrap_or_default();
+        if let Some(asked) = self.devices.answer(tab_id, reply.allow) {
+            if reply.allow {
+                requests.iter().for_each(DeviceRequest::allow);
+            }
+            if reply.remember {
+                self.state
+                    .remember_devices(tab_id, &asked.origin, asked.devices, reply.allow);
+            }
+        }
+        // Dropping the requests refuses them. The page goes on, if it is still the one shown.
+        if self.state_active(tab_id) {
+            self.focus_tab(tab_id, window, cx);
+        }
+        self.sync(window, cx);
+    }
+
+    /// The page of the tab is gone, and what it asked for and was allowed with it. Returns whether
+    /// a prompt was open.
+    fn reset_devices(&mut self, tab_id: &str) -> bool {
+        self.device_requests.remove(tab_id);
+        self.devices.page_gone(tab_id)
     }
 
     /// Opens `url` from the page of `tab_id` in a new tab behind it, in the same space.
@@ -1228,6 +1312,8 @@ impl Browser {
             chrome.set_hints(tab_id, Vec::new(), cx);
         });
         self.protected.forget(tab_id);
+        self.reset_devices(tab_id);
+        self.devices_in_use.remove(tab_id);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
         self.fullscreen.remove(tab_id);
@@ -1395,12 +1481,16 @@ impl Browser {
             self.protected.close_all();
         }
         let prompts = self.protected.open().clone();
+        let device_prompts = self.devices.open().clone();
+        let devices_in_use = devices_in_use(&self.state, &self.committed, &self.devices_in_use);
         let discarded = discarded_tabs(&self.state, |id| self.pages.contains_key(id), &self.dead);
         let state = self.state.clone();
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_views(views, cx);
             chrome.set_discarded(discarded, cx);
             chrome.set_protected_content_prompts(prompts, cx);
+            chrome.set_device_prompts(device_prompts, cx);
+            chrome.set_devices_in_use(devices_in_use, cx);
             if chrome.state() != &state {
                 chrome.set_state(state, cx);
             }

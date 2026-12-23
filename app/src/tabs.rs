@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use kivo_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
-use kivo_model::{Command, Effect, ModelError, State, loadable_url, origin};
+use kivo_model::{Command, DeviceUse, Devices, Effect, ModelError, State, loadable_url, origin};
 use kivo_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
@@ -211,6 +211,7 @@ pub fn ends_download_page(event: &Event) -> bool {
         Event::TitleChanged(title) => !title.is_empty(),
         Event::LoadingChanged { .. }
         | Event::BlockedCount(_)
+        | Event::DevicesReset
         | Event::Tooltip(_)
         | Event::StatusMessage(_) => false,
         _ => true,
@@ -301,8 +302,10 @@ pub struct Keep {
     pub audio: bool,
     /// The page is fullscreen.
     pub fullscreen: bool,
-    /// A JavaScript dialog of the page waits for an answer.
+    /// A dialog or a question of the page waits for an answer.
     pub dialog: bool,
+    /// The page uses the camera or the microphone.
+    pub capturing: bool,
     /// The user typed into the page: it may hold unsubmitted input (CEF cannot tell whether a
     /// form is dirty or a `beforeunload` handler would ask).
     pub typed: bool,
@@ -317,12 +320,30 @@ pub fn should_discard(hidden_for: Option<Duration>, threshold: Duration, keep: K
         audio,
         fullscreen,
         dialog,
+        capturing,
         typed,
         downloading,
     } = keep;
     !threshold.is_zero()
         && hidden_for.is_some_and(|hidden| hidden >= threshold)
-        && !(audio || fullscreen || dialog || typed || downloading)
+        && !(audio || fullscreen || dialog || capturing || typed || downloading)
+}
+
+/// The tabs that use the camera or the microphone, in the order of the sidebar and its spaces, with
+/// the site CEF reports for each: never a typed target that the page has not left for yet.
+pub fn devices_in_use(
+    state: &State,
+    committed: &HashMap<String, String>,
+    in_use: &HashMap<String, Devices>,
+) -> Vec<(String, DeviceUse)> {
+    let tabs = state.spaces.iter();
+    tabs.flat_map(|s| s.pinned.iter().chain(&s.tabs))
+        .filter_map(|tab| {
+            let devices = *in_use.get(&tab.id)?;
+            let origin = kivo_model::origin(committed.get(&tab.id).unwrap_or(&tab.url));
+            Some((tab.id.clone(), DeviceUse { origin, devices }))
+        })
+        .collect()
 }
 
 /// Closes a tab whose page closed itself (`window.close()`, see [`page_may_close`]). If it
@@ -588,6 +609,10 @@ mod tests {
         };
         assert!(!ends_download_page(&loading(false)));
         assert!(!ends_download_page(&loading(true)), "it can arrive late");
+        assert!(
+            !ends_download_page(&Event::DevicesReset),
+            "an empty document"
+        );
         let title = |title: &str| Event::TitleChanged(title.to_owned());
         assert!(!ends_download_page(&title("")), "it can arrive late");
         assert!(ends_download_page(&title("Your bank")));
@@ -606,6 +631,28 @@ mod tests {
         assert!(!space_keeps_storage(&state, "gone", old.as_deref()));
         state.apply(Command::ClearBrowsingData).unwrap();
         assert!(!space_keeps_storage(&state, &id, old.as_deref()));
+    }
+
+    #[test]
+    fn devices_in_use_name_the_page_not_a_typed_target() {
+        let (mut state, ids) = with_tabs(&["a.example", "b.example"]);
+        let camera = Devices {
+            camera: true,
+            microphone: false,
+        };
+        let in_use = [(ids[1].clone(), camera), ("gone".to_owned(), camera)].into();
+        let committed = [(ids[1].clone(), "https://b.example/call?id=1".to_owned())].into();
+        state
+            .apply(Command::Navigate {
+                input: "https://typed.example/".into(),
+            })
+            .unwrap();
+        let origin = "https://b.example".to_owned();
+        let devices = camera;
+        assert_eq!(
+            devices_in_use(&state, &committed, &in_use),
+            [(ids[1].clone(), DeviceUse { origin, devices })]
+        );
     }
 
     #[test]
@@ -948,6 +995,10 @@ mod tests {
             },
             Keep {
                 dialog: true,
+                ..free
+            },
+            Keep {
+                capturing: true,
                 ..free
             },
             Keep {

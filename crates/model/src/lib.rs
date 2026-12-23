@@ -3,6 +3,7 @@
 
 mod apply;
 mod build_age;
+mod devices;
 pub mod downloads;
 mod history;
 mod input;
@@ -12,8 +13,9 @@ mod types;
 
 pub use apply::{Effect, ModelError};
 pub use build_age::build_outdated;
+pub use devices::{Decision, DevicePrompts, DeviceUse, Devices, SiteDevices};
 pub use history::{History, HistoryMatch, MAX_HISTORY_AGE_SECS, MAX_HISTORY_VISITS};
-pub use input::{SearchEngine, loadable_url, origin, resolve_input};
+pub use input::{SearchEngine, is_web_url, loadable_url, origin, resolve_input};
 pub use protected::ProtectedContentPrompts;
 pub use types::{
     Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
