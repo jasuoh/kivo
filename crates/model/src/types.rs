@@ -224,6 +224,8 @@ pub enum Command {
     SetProtectedContent {
         enabled: bool,
     },
+    /// Download the shield's filter lists now (#82). The only thing that ever downloads them.
+    UpdateFilterLists,
     ContentBounds {
         x: f64,
         y: f64,

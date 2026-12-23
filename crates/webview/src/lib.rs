@@ -7,6 +7,7 @@
 
 mod download;
 mod eme;
+mod fetch;
 pub mod keys;
 mod page;
 pub mod policy;
@@ -17,6 +18,7 @@ mod storage;
 mod view;
 
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
+pub use fetch::fetch;
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use runtime::{
     InitError, Relaunches, initialize, initialize_with_profile, profile_root, relaunches,

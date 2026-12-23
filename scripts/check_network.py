@@ -121,8 +121,10 @@ def silent_udp(events: list[dict], types: dict[str, int]) -> set[int]:
     return silent | ({wrapper[s] for s in silent if s in wrapper} - talking)
 
 
-def remote_hosts(net_log: Path) -> dict[str, str]:
-    """Every non-loopback host in a Chromium network log, with the first value naming it."""
+def remote_hosts(net_log: Path, own: str = "/typed") -> dict[str, str]:
+    """Every non-loopback host in a Chromium network log, with the first value naming it.
+
+    `own` ends the URL of a request the browser surely made: a log without it proves nothing."""
     try:
         text = net_log.read_text()
     except OSError as error:
@@ -130,18 +132,22 @@ def remote_hosts(net_log: Path) -> dict[str, str]:
     try:
         log = json.loads(text)
     except json.JSONDecodeError:
-        # A browser that did not shut down cleanly leaves the event list unterminated.
+        # A browser that did not shut down cleanly leaves the event list unterminated, sometimes
+        # in the middle of its last line (one event each), which is dropped then.
         try:
             log = json.loads(text.rstrip().rstrip(",") + "]}")
-        except json.JSONDecodeError as error:
-            raise CheckError(f"unreadable network log: {error}") from error
+        except json.JSONDecodeError:
+            try:
+                log = json.loads(text.rpartition("\n")[0].rstrip().rstrip(",") + "]}")
+            except json.JSONDecodeError as error:
+                raise CheckError(f"unreadable network log: {error}") from error
     events = log.get("events", [])
     types = log.get("constants", {}).get("logEventTypes", {})
     needed = {"UDP_CONNECT", "UDP_BYTES_SENT", "UDP_LOCAL_ADDRESS", "SOCKET_CONNECT"}
     if not needed <= types.keys():
         raise CheckError("the network log does not name its socket events")
-    # The requests of the typing, sent just before idling: without them the log recorded nothing.
-    if not any(str((e.get("params") or {}).get("url")).endswith("/typed") for e in events):
+    # By default the requests of the typing, sent just before idling.
+    if not any(str((e.get("params") or {}).get("url")).endswith(own) for e in events):
         raise CheckError("the network log does not hold the page's own requests")
     silent = silent_udp(events, types)
     found: dict[str, str] = {}
