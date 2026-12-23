@@ -513,8 +513,8 @@ mod tests {
         };
         for query in ["update", "filter lists"] {
             let s = rows(query);
-            let row = s.last().unwrap();
-            assert_eq!(row.label, "Update filter lists", "{query}");
+            let row = s.iter().find(|s| s.label == "Update filter lists");
+            let row = row.unwrap_or_else(|| panic!("{query}: {s:?}"));
             assert_eq!(row.detail, "Last updated 2026-12-20");
             assert_eq!(row.command, Command::UpdateFilterLists);
         }

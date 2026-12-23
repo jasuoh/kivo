@@ -248,7 +248,7 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space) and each space's history switch | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
@@ -269,6 +269,16 @@ since the start, its cookies stay in it until then too. This is ordinary deletio
 a secure erase. Spaces with shared logins share one folder: it is cleared for all of them.
 Spaces keep logins apart; they do not hide you from sites, which can still recognise the
 same browser and IP address.
+
+What clearing site data does not cover:
+
+- **Chromium's list of folders.** `Local State` in the profile keeps an entry for every folder it
+  ever opened, also for deleted ones: the folder's random id and default profile settings, no site
+  names, cookies or logins.
+- **Folders the session no longer names.** A corrupt `session.json` is reset to the default state
+  (the old file is kept as `session.json.bak`); the `space-<id>/` folders it named then stay, with
+  their logins, so that a session restored from the backup finds them again. The same holds for a
+  space created in a run whose session could not be saved. Kivo never deletes them on its own.
 
 What clearing history does not cover:
 

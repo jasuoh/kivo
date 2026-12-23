@@ -409,10 +409,14 @@ impl Browser {
             Effect::Reload { tab_id } => self.with_page(&tab_id, cx, |p| p.reload()),
             Effect::OpenDevTools { tab_id } => self.with_page(&tab_id, cx, |p| p.open_dev_tools()),
         }
-        if let Some(before) = before {
-            self.storage_changed(&before, cx);
-        }
+        let reopened = before.map(|before| self.storage_changed(&before, cx));
         self.sync(window, cx);
+        // The page that had the focus is gone: its successor takes it.
+        if let Some(active) = self.active_tab_id()
+            && reopened.is_some_and(|tabs| tabs.contains(&active))
+        {
+            self.focus_tab(&active, window, cx);
+        }
     }
 
     /// Downloads the filter lists and blocks with them from the next request on, without a
@@ -476,12 +480,13 @@ impl Browser {
 
     /// After a command that may have changed which storage tabs use (#10): closes the pages that
     /// are in the wrong one (`sync` opens the visible ones again), then deletes the storages no
-    /// space uses any more.
-    fn storage_changed(&mut self, before: &State, cx: &mut Context<Self>) {
-        for id in tabs_with_new_storage(before, &self.state) {
-            self.pages.remove(&id);
-            self.forget(&id, cx);
-            if let Some(tab) = self.state.tab_mut(&id) {
+    /// space uses any more. Returns the tabs of those pages.
+    fn storage_changed(&mut self, before: &State, cx: &mut Context<Self>) -> Vec<String> {
+        let tabs = tabs_with_new_storage(before, &self.state);
+        for id in &tabs {
+            self.pages.remove(id);
+            self.forget(id, cx);
+            if let Some(tab) = self.state.tab_mut(id) {
                 tab.loading = false;
             }
         }
@@ -493,6 +498,7 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.show_error(notice, cx));
             }
         }
+        tabs
     }
 
     fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&kivo_webview::Page)) {
