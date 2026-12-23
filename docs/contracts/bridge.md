@@ -173,8 +173,13 @@ the browser.** Therefore:
     - Nothing replaces an open sign-in: until it is answered, the tab's JS dialogs are answered as
       if blocked and another sign-in is refused, so a page cannot swap in a `prompt()` that gets the
       rest of the password. Tab stays inside the dialog, and a page that gets the keyboard focus while
-      its tab has a dialog passes it on to that: the page behind a sign-in still runs. Requests with the same origin and realm share one prompt. Sign-ins are
-      counted and blocked per tab and origin like JS dialogs, but separately from them.
+      its tab has a dialog passes it on to that: the page behind a sign-in still runs. Requests
+      with the same origin and realm share one prompt. Sign-ins are counted and blocked per tab
+      and origin like JS dialogs, but separately from them.
+    - **No page gets the rest of a password:** if a sign-in that has the keyboard focus ends without
+      the user (its page or opener navigated or closed it, or it crashed), the focus goes to the
+      chrome; no page, popup or later prompt takes it until the user clicks or moves there. While it
+      has the focus, popups are refused.
     - Cancel shows what the server sent with its 401. A new load of the main frame
       (`Event::SignInReset`), a commit on another origin, a user navigation, closing the tab and
       quitting cancel it; so does a crash of the page. If only the request behind it ended (the page

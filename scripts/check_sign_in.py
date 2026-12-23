@@ -75,6 +75,30 @@ class Server(http.server.BaseHTTPRequestHandler):
             return self.answer(200, page("rewrites", """<script>let n = 0;
 onkeydown = () => fetch('/seen/keys-behind');
 setInterval(() => history.replaceState(null, '', '/open/rewrites?' + ++n), 300)</script>"""))
+        if self.path == "/open/leaves":
+            # Goes to the page that asks and, while the user types there, somewhere else.
+            return self.answer(200, page("leaves", f"""<script>
+onkeydown = () => fetch('/seen/keys-behind');
+setTimeout(() => location = '{Server.other}/taken/x', 1000);
+setTimeout(() => location = '/hang/x', 5000)</script>"""))
+        if self.path == "/open/opens":
+            return self.answer(200, page("opens", f"""<script>
+onkeydown = () => fetch('/seen/keys-behind');
+onclick = () => {{ let w = open('{Server.other}/popup/x'); setTimeout(() => w.close(), 4000) }}
+</script>"""))
+        if self.path == "/open/covers":
+            return self.answer(200, page("covers", """<script>
+onclick = () => {
+  fetch('/covered/x')
+  setTimeout(() => { fetch('/seen/covering'); open('/open/popped') }, 3000)
+}</script>"""))
+        if self.path == "/open/popped":
+            return self.answer(200, page(
+                "popped", "<script>onkeydown = () => fetch('/seen/keys-behind')</script>"))
+        if area == "hang":
+            Server.seen.add("hang")
+            time.sleep(30)
+            return None
         if area in ["open", "favicon.ico"]:
             return self.answer(200, page(self.path.split("/")[-1]))
         password = self.password(area)
@@ -132,6 +156,13 @@ def sign_in(path: str, times: int, password: str) -> None:
     xdotool("type", "--delay", "20", password)
     xdotool("key", "Return")
     wait(f"no answer for {path}", lambda: len(asked(path)) > times)
+
+
+def type_for(seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        xdotool("type", "q")
+        time.sleep(0.1)
 
 
 def run(url: str, shots: Path | None) -> None:
@@ -197,9 +228,34 @@ def run(url: str, shots: Path | None) -> None:
         xdotool("key", "Tab")
         time.sleep(0.15)
         xdotool("type", "q")
-    time.sleep(1)
-    check("keys never reach the page behind the prompt",
+    # Escape proves that Tab came as far as the page's place, where the prompt has the focus.
+    xdotool("key", "Escape")
+    wait("Tab never came back to the prompt", lambda: "refused-behind" in Server.seen)
+    check("Tab never leads to the page behind the prompt",
           "keys-behind" not in Server.seen and asked("/behind/x") == [""])
+
+    go(f"{url}/open/leaves")
+    wait("/taken/x was not requested", lambda: asked("/taken/x"))
+    type_for(7)
+    check("a page that takes the prompt away does not get the keys",
+          "hang" in Server.seen and "keys-behind" not in Server.seen)
+
+    go(f"{url}/open/opens")
+    wait("the opening page never opened", lambda: "opens" in Server.seen)
+    time.sleep(1)
+    xdotool("mousemove", "640", "400", "click", "1")
+    wait("/popup/x was not requested", lambda: asked("/popup/x"))
+    type_for(6)
+    check("nor does one that closes its popup", "keys-behind" not in Server.seen)
+
+    go(f"{url}/open/covers")
+    wait("the covering page never opened", lambda: "covers" in Server.seen)
+    time.sleep(1)
+    xdotool("mousemove", "640", "400", "click", "1")
+    wait("/covered/x was not requested", lambda: asked("/covered/x"))
+    type_for(5)
+    check("nor does a popup that would cover the prompt",
+          "covering" in Server.seen and "keys-behind" not in Server.seen)
 
     go(f"{url}/switch/x")
     sign_in("/switch/x", 1, WRONG)

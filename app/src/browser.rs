@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, Context, Entity, Focusable as _, IntoElement, PathPromptOptions, Render, Subscription,
-    Window, div, prelude::*,
+    AnyView, App, Context, Entity, Focusable as _, IntoElement, PathPromptOptions, Render,
+    Subscription, Window, div, prelude::*,
 };
 use kivo_chrome::{
     Chrome, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction, FindKind,
@@ -367,6 +367,8 @@ impl Browser {
             .get(tab_id)
             .is_some_and(|p| p.view.focus_handle(cx).is_focused(window))
             || self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
+        // Of this tab, or of one that stops being shown with it.
+        let sign_in_had_focus = self.sign_in_focused(window, cx);
         let opener = self.opened_by_page.get(tab_id).cloned();
         if let Ok(Effect::Closed { tab_ids }) =
             close_page_opened_tab(&mut self.state, tab_id, opener.as_deref())
@@ -376,7 +378,13 @@ impl Browser {
                 self.forget(&id, cx);
             }
         }
-        if had_focus {
+        if sign_in_had_focus {
+            // The page shown now may have closed this one to get the rest of the password.
+            self.sync(window, cx);
+            if !self.sign_in_focused(window, cx) {
+                window.focus(&self.chrome.focus_handle(cx), cx);
+            }
+        } else if had_focus {
             self.sync(window, cx);
             self.focus_active(window, cx);
         }
@@ -540,7 +548,11 @@ impl Browser {
         | Effect::GoForward { tab_id }
         | Effect::Reload { tab_id } = &effect
         {
+            let focused = self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
             self.dismiss_dialog(tab_id, cx);
+            if focused {
+                self.focus_tab(tab_id, window, cx);
+            }
         }
         match effect {
             Effect::SendState => {}
@@ -728,6 +740,16 @@ impl Browser {
                 url,
                 opener_url,
             } => {
+                // It would hide the sign-in the user is typing into, or take its keys.
+                if self.sign_in_focused(window, cx) {
+                    popup.close();
+                    return;
+                }
+                // A page passes its focus on to its popup, but takes it from nothing else.
+                let opener_focused = self
+                    .pages
+                    .get(tab_id)
+                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
                 // Opened after a user gesture (the webview checked it) with its own CEF browser.
                 match self.state.open_page_tab(tab_id, url, true) {
                     Some(new_id) => match popup.adopt() {
@@ -744,7 +766,9 @@ impl Browser {
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page
                                 .insert(new_id.clone(), tab_id.to_owned());
-                            self.focus_tab(&new_id, window, cx);
+                            if opener_focused {
+                                self.focus_tab(&new_id, window, cx);
+                            }
                         }
                         None => {
                             let _ = self.state.close_tab(&new_id);
@@ -1001,8 +1025,17 @@ impl Browser {
         })
     }
 
-    /// Cancels the tab's open sign-in, if any. The page gets back the focus the sign-in had, so
-    /// that keys go somewhere and the next sign-in can take it.
+    /// Whether the user is typing into a sign-in.
+    fn sign_in_focused(&self, window: &Window, cx: &App) -> bool {
+        self.dialogs.iter().any(|(id, dialog)| {
+            matches!(dialog, Dialog::SignIn(_))
+                && self.chrome.read(cx).is_dialog_focused(id, window, cx)
+        })
+    }
+
+    /// Cancels the tab's open sign-in, if any. A page can cause this while the user types: the
+    /// focus goes to the chrome, so neither that page nor its next sign-in gets the rest of the
+    /// password.
     fn dismiss_sign_in(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.dialogs.get(tab_id), Some(Dialog::SignIn(_))) {
             return;
@@ -1010,7 +1043,7 @@ impl Browser {
         let focused = self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
         self.dismiss_dialog(tab_id, cx);
         if focused {
-            self.focus_tab(tab_id, window, cx);
+            window.focus(&self.chrome.focus_handle(cx), cx);
         }
     }
 
