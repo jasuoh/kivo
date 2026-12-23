@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="270 35 780 285" width="390" height="142" role="img" aria-label="Kivo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 480" width="330" height="144" role="img" aria-label="Kivo">
+<rect width="1100" height="480" rx="72" fill="#0e0f11"/>
+<g transform="translate(-109 62.5)">
 <rect x="281" y="45" width="66" height="265" fill="#4f9d8a"/>
 <path d="M512 45V124L433 177L512 229V309L380 177Z" fill="#e6e8eb"/>
 <path d="M638 84H668V158L727 84H763L704 153L767 243H730L682 176L668 192V243H638Z" fill="#e6e8eb"/>
@@ -6,4 +8,5 @@
 <path d="M775 126H804V243H775Z" fill="#e6e8eb"/>
 <path d="M811 126H840L868 216L895 126H925L886 243H851Z" fill="#e6e8eb"/>
 <path fill-rule="evenodd" d="M979 123C1013 123 1037 148 1037 184C1037 220 1013 245 979 245C945 245 921 220 921 184C921 148 945 123 979 123ZM979 146C961 146 950 160 950 184C950 208 961 222 979 222C997 222 1008 208 1008 184C1008 160 997 146 979 146Z" fill="#e6e8eb"/>
+</g>
 </svg>
