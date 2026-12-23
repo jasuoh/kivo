@@ -12,8 +12,11 @@ on:
       - crates/*/Cargo.toml
       - rust-toolchain.toml
       - app/build.rs
+      - crates/*/build.rs
       - scripts/package.sh
       - scripts/crate_licenses.py
+      - LICENSE
+      - docs/install.md
       - data/licenses/**
       - data/sample/filters/**
       - .github/actions/system-packages/**
@@ -22,7 +25,8 @@ permissions:
   contents: read
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  # On main a newer merge does not stop a size check that is already running.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   package:
     # Release build packaged like a download; fails when it grows past the size budget (#66).

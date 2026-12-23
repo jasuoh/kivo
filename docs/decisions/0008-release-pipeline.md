@@ -21,8 +21,9 @@ Addition 2026-12-23: the build is one script, `scripts/release.sh`, so a release
 GitHub Actions. `make release` runs it in the pinned Ubuntu 24.04 image and a person creates the
 draft from the result ([`workflow.md`](../workflow.md#releasing)).
 
-Addition 2026-12-23: the workflow refuses a tag whose commit is not on `main`, so a release never
-holds work that was not merged. Pull requests that change the release build run the build job, never
+Addition 2026-12-23: the workflow refuses a tag whose commit is not on `main`, so nobody
+releases unmerged work by mistake. It does not stop someone with write access on purpose: a tag runs
+the workflow file of its own commit. Pull requests that change the release build run the build job, never
 the draft job.
 
 ## Consequences

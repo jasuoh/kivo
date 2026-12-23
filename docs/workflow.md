@@ -250,7 +250,7 @@ should stay an exception.
 `ci` and `app` run on every pull request. `package`, `docker` and `audit` run on a pull request only
 when it touches their files (`paths` in the workflow), so they cannot be required checks. `package`
 also runs on every push to `main`: a package that grew over its budget through code alone shows up
-there. A pull request that changes `release.yml` or `scripts/release.sh` runs the release build
+there. A pull request that changes `release.yml` or the scripts it uses runs the release build
 without creating a draft; the draft itself is only created for a pushed `v*` tag, so that part runs
 for the first time with the first release.
 
@@ -280,7 +280,7 @@ this up when the team says the project uses external data.
 | Raw downloads go to `$DATA_DIR` (default `data/raw/`, git-ignored) and are written only by the fetch script (Fetch data command in `AGENTS.md`) | every worktree and the deploy build get the same files; no large files in the Git history |
 | The fetch script skips files that already exist; `--force` downloads again | rerunning it is cheap and safe |
 | `data/README.md` lists every dataset: source URL, license and required attribution, date fetched, size | open licenses such as ODbL (OpenStreetMap) and CC BY require visible attribution in the app; judges ask where the data comes from |
-| Small samples (under 1 MB each) are committed in `data/sample/`; tests and CI read only those | tests never call external services, so CI is fast and does not flake |
+| Small samples (under 1 MB each) are committed in `data/sample/`; tests and CI read only those, except the release build | tests never call external services, so CI is fast and does not flake |
 | Download everything on day 1; the demo runs from local files | event Wi-Fi and public APIs fail at the worst moment |
 | The fetch script and the data schema (field names, units) have one owner, named in `IDEA.md` | a renamed field breaks everyone's code at once |
 | API keys for data sources go into `.env`, never into the script | see Safety in `AGENTS.md` |
@@ -299,7 +299,7 @@ serves it from the backend: one container, one URL, no CORS (details: "Deploy" i
 
 - The lead connects the repository to the platform right after the skeleton is merged and
   turns on automatic deploys from `main`. From then on, every merge is live within minutes.
-- CI builds the image on every PR (job `image`), so a broken deploy shows up before the merge.
+- CI builds the image on every PR that changes it (job `image`), so a broken deploy shows up before the merge.
 - Settings and API keys go into the platform's environment variables, never into the repo.
 - Keep the offline fallback: the evening before the pitch, build and run the image on the
   demo laptop (`make image`).

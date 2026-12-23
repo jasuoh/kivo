@@ -7,7 +7,11 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [.github/workflows/release.yml, scripts/release.sh]
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release.sh
+      - scripts/fetch_filters.py
+      - scripts/package.sh
 permissions:
   contents: read
 concurrency:
@@ -29,7 +33,7 @@ jobs:
       - name: The tagged commit must be on main
         if: github.event_name == 'push'
         run: |
-          git merge-base --is-ancestor HEAD origin/main || {
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || {
             echo "::error::$GITHUB_REF_NAME is not on main: a release is built from a merged commit"
             exit 1
           }
