@@ -28,5 +28,5 @@ pub use runtime::{
     relaunches, run_subprocess, set_protected_content, shutdown,
 };
 pub use shield::{set_shield, set_shield_enabled};
-pub use storage::delete_storage;
+pub use storage::{delete_storage, shared_storage_blocked};
 pub use view::WebView;

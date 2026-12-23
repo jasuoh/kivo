@@ -158,7 +158,8 @@ the browser.** Therefore:
   request context: cookies, site data, cache and permissions are never shared with another space.
   Popups and links opened in a new tab stay in their opener's space and storage. The profile
   hardening preferences are set and read back in every context before its first page; if one does
-  not hold, the space's pages do not open. The chrome asks before `MoveTab` into other logins,
+  not hold, the pages of that storage do not open (for the shared storage, a notice says why).
+  The chrome asks before `MoveTab` into other logins,
   `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace`; pages cannot trigger, cover or answer that question, and it
   takes every key while it is open (Escape still leaves fullscreen).
 - **Discarded tabs.** A tab hidden for longer than the threshold (`KIVO_DISCARD_AFTER_SECS`,
