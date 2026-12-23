@@ -89,11 +89,6 @@ pub(crate) fn component_opt_ins(state: &State) -> ComponentOptIns {
     }
 }
 
-/// When this binary was built (Unix seconds, `build.rs`).
-pub(crate) fn build_time() -> u64 {
-    env!("KIVO_BUILD_TIME").parse().unwrap_or_default()
-}
-
 /// Where Chromium's component updater installs the Widevine CDM (and its Linux hint file
 /// `latest-component-updated-widevine-cdm`): the CEF root cache path, Chromium's user data dir.
 const WIDEVINE_CDM_DIR: &str = "WidevineCdm";
@@ -130,13 +125,6 @@ pub(crate) fn relaunch_urls(args: impl IntoIterator<Item = String>) -> Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_build_date_is_in_the_binary() {
-        // 2026-01-01; a missing or unreadable date would show the notice at once.
-        assert!(build_time() > 1_767_225_600);
-        assert!(build_time() <= history::now());
-    }
 
     #[test]
     fn each_setting_opts_in_to_its_own_components() {

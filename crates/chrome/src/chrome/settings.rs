@@ -441,8 +441,9 @@ impl Chrome {
     fn security_updates(&self, cx: &Context<Self>) -> impl IntoElement {
         const LABEL: &str = "Security updates";
         const TEXT: &str = "Fetches lists of revoked and trusted certificates from Google every \
-                            five hours; Google sees your IP address and browser version. Starts \
-                            after a restart, stops at once.";
+                            five hours; Google sees your IP address, browser version, \
+                            language and basic facts about your computer. Starts after a \
+                            restart, stops at once.";
         let t = &self.theme;
         let look = self.look();
         let on = self.state.security_updates;

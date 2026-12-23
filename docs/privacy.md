@@ -145,9 +145,10 @@ Zero background requests costs security updates that Chromium normally fetches i
   that it stops enforcing CT and static pins. A revoked certificate or a distrusted CA keeps
   being accepted until the next CEF update.
   **Mitigation (decided):** ship new CEF releases at least every 4 weeks through the release
-  pipeline (#17), so the built-in data is never close to the 70-day limit. When a build is more
-  than 60 days old, the sidebar shows a notice to update; it compares the build date in the binary
-  with the clock and sends nothing. Who wants fresher data can turn on security updates, see
+  pipeline (#17), so the built-in data is never close to the 70-day limit. When the
+  Chromium in a build is more than 60 days old, the sidebar shows a notice to update; it compares
+  Chromium's release date (`CHROMIUM_RELEASED` in `crates/webview/src/runtime.rs`, changed with
+  every CEF update), not the date Kivo was built, with the clock and sends nothing. Who wants fresher data can turn on security updates, see
   "Component updates".
 - **`safebrowsing.enabled = false` removes phishing and malware protection.** The shield
   (ad and tracker blocking) is not a replacement. Off is the M1 default; whether to offer Safe
@@ -211,12 +212,34 @@ Linux x86-64:
 
 | When | Request | Host |
 |---|---|---|
-| 1 min after the start, then every 5 hours | one update check per wanted component (POST, signed JSON): its id and version, browser version, operating system; no cookies | `update.googleapis.com` |
+| 1 min after the start, then every 5 hours | one update check per wanted component (POST, signed JSON), no cookies; the content is listed below | `update.googleapis.com` |
 | after a check that offers an update | the download of this component; each URL is tried in turn over HTTP and HTTPS, and Chromium checks the file's signature | `edgedl.me.gvt1.com`, `dl.google.com`, `www.google.com`; `redirector.gvt1.com` was seen in #89 |
 
-Google sees the IP address and that this browser asks for these components. No request named any
-other component. In this container the network refuses the download hosts, so the downloads were
-offered but never finished; whether an installed CRLSet, PKI metadata or CDM works is not tested.
+Google sees the IP address and what each check contains (read from the recorded requests; no switch
+we know removes any of it):
+
+- **Component:** its id, the installed version, the language (`en-US` in the measurement) and, once
+  downloaded, the SHA-256 of the cached file.
+- **Browser and computer:** the Chromium version, "Linux", the kernel version, the CPU architecture,
+  which SSE and AVX instructions the CPU has, the RAM in whole GB, "desktop".
+- **History, from the second check on:** the day of the first check (`installdate`), the day of the
+  last one (`rd`), the release group Google assigned (`cohort`), and a random id
+  (`ping_freshness`). Chromium keeps these per component in `Local State` in the profile root and
+  replaced the random id after each answered check. `disable-pings` does not stop them.
+- **Request:** a random id for the request and one for the updater session.
+
+Together the computer data and dates can help to recognise the same computer again. No request named
+any other component.
+
+Checked with the real downloads (2026-12-23): all three components install into the profile root
+(`WidevineCdm/`, `CertificateRevocation/`, `PKIMetadata/`); after a restart the next checks offer no
+new download, and `com.widevine.alpha` creates its media keys for VP9. With both settings off
+again, the next start removes `WidevineCdm/` and sends no request. Not checked: that a certificate
+on the downloaded CRLSet is refused, and playback on a real streaming service. This CEF build has
+no H.264 and no AAC, so services that offer only those do not play, with or without Widevine.
+
+Without any page open, a started download does not finish: Chromium holds its background tasks
+back until the first page has painted. It finished with a tab open.
 
 **Measure again after every CEF update:** both switches are debugging aids of Chromium. Turn both
 settings on, run `kivo --log-net-log=<file> --net-log-capture-mode=Everything` for two minutes with a

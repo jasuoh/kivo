@@ -22,8 +22,8 @@ pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downlo
 pub use kivo_hardening::ComponentOptIns;
 pub use page::{DialogKind, Event, JsDialog, Page, Popup};
 pub use runtime::{
-    InitError, Relaunches, initialize, initialize_with_profile, profile_root, relaunches,
-    run_subprocess, set_protected_content, shutdown,
+    CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
+    relaunches, run_subprocess, set_protected_content, shutdown,
 };
 pub use shield::{set_shield, set_shield_enabled};
 pub use storage::delete_storage;

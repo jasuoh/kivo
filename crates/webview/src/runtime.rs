@@ -27,6 +27,11 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 use crate::{components, profile, storage};
 
+/// When Chromium released the version inside the pinned CEF (Unix seconds, 2026-12-01). Chromium
+/// counts the age of its built-in certificate data from its own build, a little earlier, not from
+/// ours (docs/privacy.md, "Security trade-offs"). Changes with every CEF update.
+pub const CHROMIUM_RELEASED: u64 = 1_796_083_200;
+
 /// Browsers alive in this process, by CEF browser id; [`shutdown`] closes the rest.
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
 pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
@@ -500,6 +505,18 @@ mod tests {
     use super::*;
     use cef::ImplCommandLine;
     use kivo_hardening::ComponentOptIns;
+
+    #[test]
+    fn the_chromium_release_date_belongs_to_the_pinned_cef() {
+        // Fails after a CEF update: look up the release date of the new Chromium version (Chrome
+        // Releases blog) and change `CHROMIUM_RELEASED` together with this version.
+        assert_eq!(
+            sys::CEF_VERSION,
+            b"158.0.7+g8900448+chromium-158.0.8127.108\0"
+        );
+        // 2026-12-01.
+        assert_eq!(CHROMIUM_RELEASED, 1_796_083_200);
+    }
 
     #[test]
     fn remote_debugging_and_extension_switches_are_removed_and_hardening_added() {
