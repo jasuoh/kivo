@@ -54,6 +54,7 @@ struct Open {
 pub(crate) struct Asking {
     /// By the id of the DevTools call that is under way.
     open: BTreeMap<i32, Open>,
+    /// Never starts again: a late result must not fit a newer call.
     last_call: i32,
     /// Keeps the observer registered while a question is open.
     observer: Option<Registration>,
@@ -79,20 +80,24 @@ impl Page {
         host.send_dev_tools_message(Some(&message));
     }
 
-    /// An answer arrived: removes the observer if it was the last one. Not done in the observer's
+    /// A question ended: removes the observer if it was the last one. Not done in the observer's
     /// own callback.
     pub(crate) fn answered(&self) {
         let mut asking = lock(&self.0.asking);
-        let last = asking.open.is_empty();
-        let old = asking.observer.take_if(|_| last);
+        let old = if asking.open.is_empty() {
+            asking.observer.take()
+        } else {
+            None
+        };
+        // The lock goes first.
         drop(asking);
         drop(old);
     }
 
     /// Vim mode is off, or the browser is gone: forgets the questions and removes the observer.
     pub(crate) fn stop_asking(&self) {
-        // Dropped after the lock.
-        let _old = std::mem::take(&mut *lock(&self.0.asking));
+        lock(&self.0.asking).open.clear();
+        self.answered();
     }
 }
 
@@ -195,7 +200,7 @@ wrap_dev_tools_message_observer! {
                     }
                 }
                 Some(Err(answer)) => shared.send_msg(answer),
-                None => {}
+                None => shared.send_msg(Msg::NoAnswer),
             }
         }
     }

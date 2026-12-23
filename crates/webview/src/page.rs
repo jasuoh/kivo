@@ -106,6 +106,8 @@ pub(crate) enum Msg {
     Event(Event),
     /// The main frame has a new document.
     NewDocument,
+    /// A question ended without an answer; its time limit runs on.
+    NoAnswer,
     /// The page's answer to [`Page::ask`].
     Answer {
         id: u64,

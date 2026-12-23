@@ -143,6 +143,7 @@ impl WebView {
                 }
             }
             Msg::NewDocument => self.vim(cx, |vim| vim.new_document(Instant::now())),
+            Msg::NoAnswer => self.page.answered(),
             Msg::Answer { id, answer } => {
                 self.page.answered();
                 match answer {

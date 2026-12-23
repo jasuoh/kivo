@@ -241,10 +241,17 @@ impl Vim {
             };
         }
         if self.asked.take().is_none() {
+            // The first `g` of a `gg` that did not come.
             self.queue.clear();
         }
-        // Typed for the old one, perhaps into a field.
-        self.flush()
+        if self.queue.is_empty() {
+            return Vec::new();
+        }
+        // The user is typing, perhaps into a field of the old one: the rest follows it to the page.
+        let mut steps = self.flush();
+        steps.push(self.start_insert(false));
+        self.ends_when_quiet = true;
+        steps
     }
 
     /// Text of an input method reached the page, which reports no keys for it.
@@ -763,8 +770,15 @@ mod tests {
         let mut d = Driver::new();
         let old = asked(&d.type_text("x"));
         // Typed for the old page, perhaps into a field: never a command in the new one.
-        assert_eq!(d.vim.new_document(d.now), to_page("x"));
+        let mut steps = to_page("x");
+        steps.push(Mode(VimMode::Insert));
+        assert_eq!(d.vim.new_document(d.now), steps);
         assert_eq!(d.vim.answer(old, false), []);
+        // Nor is the rest of the word, until a second without a key.
+        assert_eq!(d.type_text("xo"), to_page("xo"));
+        assert_eq!(d.vim.ends_after(), Some(QUIET));
+        d.wait(1000);
+        assert_eq!(d.vim.quiet(d.now)[0], Mode(VimMode::Normal));
         // Without a waiting key nothing is asked until loading ended.
         let mut d = Driver::new();
         let old = asked(&d.vim.loaded());
