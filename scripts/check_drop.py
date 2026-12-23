@@ -54,6 +54,7 @@ area.ondrop = async e => {
   say('drop', JSON.stringify([read, typeof handle]));
 };
 onmousemove = e => e.buttons && say('pressed');
+oncontextmenu = e => e.preventDefault();
 onmouseup = () => say('released');
 say('ready');
 </script>"""
@@ -159,7 +160,8 @@ def run(files: Path, shots: Path | None) -> None:
 
     # The pointer moves before the next click, or not.
     for steps in (["mousemove", "390", "400", "click", "1"],
-                  ["mousedown", "1", "mousemove", "390", "400", "mouseup", "1"]):
+                  ["mousedown", "1", "mousemove", "390", "400", "mouseup", "1"],
+                  ["click", "2"], ["mousedown", "3", "mousemove", "390", "400", "mouseup", "3"]):
         drag = Drag(both[0])
         drag("late", *AREA)
         drag.end()

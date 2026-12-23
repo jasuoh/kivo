@@ -843,8 +843,11 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-            // No drag goes on when the left button goes down (see `files_moved`).
-            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+            // No drag goes on when the left button goes down, and none of files with any button:
+            // the other program holds the pointer (see `files_moved`).
+            if phase == DispatchPhase::Capture
+                && (e.button == MouseButton::Left || entity.read(cx).file_drag.is_some())
+            {
                 cx.stop_active_drag(window);
             }
             if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
@@ -878,8 +881,12 @@ impl Element for PageElement {
                 return;
             }
             // Not GPUI's `on_drop`: it misses drops after a key press, like `is_hovered`.
+            // A release of a button pressed in the page is no drop (see `files_moved`).
+            let view = entity.read(cx);
             if cx.has_active_drag()
-                && entity.read(cx).file_drag.is_some()
+                && view.file_drag.is_some()
+                && view.pressed.is_empty()
+                && e.button == MouseButton::Left
                 && hb.is_hovered_at(e.position, window)
             {
                 entity.update(cx, |this, cx| this.files_dropped(e.position, cx));
