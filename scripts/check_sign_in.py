@@ -73,6 +73,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         if self.path == "/open/rewrites":
             # Runs on behind the prompt of the page that is loading.
             return self.answer(200, page("rewrites", """<script>let n = 0;
+onkeydown = () => fetch('/seen/keys-behind');
 setInterval(() => history.replaceState(null, '', '/open/rewrites?' + ++n), 300)</script>"""))
         if area in ["open", "favicon.ico"]:
             return self.answer(200, page(self.path.split("/")[-1]))
@@ -184,6 +185,22 @@ def run(url: str, shots: Path | None) -> None:
     # A page of another origin than the one that asks.
     go(f"{Server.other}/open/rewrites")
     wait("the rewriting page never opened", lambda: "rewrites" in Server.seen)
+    go(f"{url}/behind/x")
+    wait("/behind/x was not requested", lambda: asked("/behind/x"))
+    time.sleep(2)
+    Server.seen.discard("keys-behind")
+    # Out of the prompt backwards, and forwards from the sidebar: once around everything.
+    xdotool("key", "shift+Tab")
+    xdotool("type", "q")
+    xdotool("mousemove", "100", "500", "click", "1")
+    for _ in range(25):
+        xdotool("key", "Tab")
+        time.sleep(0.15)
+        xdotool("type", "q")
+    time.sleep(1)
+    check("keys never reach the page behind the prompt",
+          "keys-behind" not in Server.seen and asked("/behind/x") == [""])
+
     go(f"{url}/switch/x")
     sign_in("/switch/x", 1, WRONG)
     check("the page left behind cannot take the prompt away", asked("/switch/x") == ["", WRONG])

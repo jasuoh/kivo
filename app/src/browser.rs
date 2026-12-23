@@ -968,6 +968,20 @@ impl Browser {
         .detach();
     }
 
+    /// Every frame (GPUI draws one after a focus change, before the next key): a page never keeps the
+    /// focus while its tab waits on a dialog, however it got it (Tab reaches it from the sidebar).
+    /// Behind a sign-in the page still runs and would read the password.
+    fn keep_keys_from_waiting_pages(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.dialogs.keys().find(|id| {
+            self.pages
+                .get(*id)
+                .is_some_and(|p| p.view.focus_handle(cx).is_focused(window))
+        });
+        if let Some(dialog) = focused.and_then(|id| self.chrome.read(cx).dialog_focus(id, cx)) {
+            window.focus(&dialog, cx);
+        }
+    }
+
     /// Draws a dialog over the tab; returns the answer instead if the chrome gives one at once.
     fn show_dialog(
         &self,
@@ -1182,7 +1196,8 @@ impl Drop for Browser {
 }
 
 impl Render for Browser {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_keys_from_waiting_pages(window, cx);
         div().size_full().child(self.chrome.clone())
     }
 }

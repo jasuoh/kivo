@@ -1097,6 +1097,28 @@ async fn a_sign_in_answers_with_user_name_and_password(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+async fn tab_stays_inside_a_dialog(cx: &mut TestAppContext) {
+    // The page beneath is a tab stop too, and it still runs behind a sign-in.
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    let replies = replies(&mut h);
+    for kind in [SIGN_IN, DialogKind::Prompt, DialogKind::Alert] {
+        for keys in ["tab", "shift-tab"] {
+            show(&mut h, &id, dialog(kind, "x"));
+            for _ in 0..7 {
+                h.cx.simulate_keystrokes(keys);
+                assert!(dialog_focused(&mut h, &id), "{kind:?} {keys}");
+            }
+            h.chrome.update(h.cx, |c, cx| c.close_dialog(&id, cx));
+        }
+    }
+    // Four stops: user name, password, Cancel, Sign in.
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_keystrokes("shift-tab shift-tab enter");
+    assert!(!replies.borrow()[0].accept, "Cancel is second to last");
+}
+
+#[gpui::test]
 async fn a_page_cannot_swap_the_sign_in_for_its_own_prompt(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let id = tab_ids(&h)[0].clone();
@@ -2036,10 +2058,11 @@ async fn a_dialog_hides_the_find_bar_of_its_tab(cx: &mut TestAppContext) {
     click(&mut h, format!("dialog-title-{}", ids[0]));
     h.cx.run_until_parked();
     assert!(dialog_focused(&mut h, &ids[0]));
-    h.cx.simulate_keystrokes("shift-tab");
-    h.cx.simulate_input("s3cret");
-    h.cx.simulate_keystrokes("ctrl-f");
-    h.cx.simulate_input("s3cret");
+    for keys in ["shift-tab", "tab", "ctrl-f"] {
+        h.cx.simulate_keystrokes(keys);
+        assert!(dialog_focused(&mut h, &ids[0]), "{keys}");
+        h.cx.simulate_input("s3cret");
+    }
     assert!(actions.borrow().is_empty(), "{:?}", actions.borrow());
     // Answered: the bar is back with its text.
     click(&mut h, format!("dialog-cancel-{}", ids[0]));

@@ -172,7 +172,8 @@ the browser.** Therefore:
     - **A proxy** that asks is named as such, by host and port, under the same rule.
     - Nothing replaces an open sign-in: until it is answered, the tab's JS dialogs are answered as
       if blocked and another sign-in is refused, so a page cannot swap in a `prompt()` that gets the
-      rest of the password. Requests with the same origin and realm share one prompt. Sign-ins are
+      rest of the password. Tab stays inside the dialog, and a page that gets the keyboard focus while
+      its tab has a dialog passes it on to that: the page behind a sign-in still runs. Requests with the same origin and realm share one prompt. Sign-ins are
       counted and blocked per tab and origin like JS dialogs, but separately from them.
     - Cancel shows what the server sent with its 401. A new load of the main frame
       (`Event::SignInReset`), a commit on another origin, a user navigation, closing the tab and

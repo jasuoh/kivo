@@ -769,6 +769,15 @@ impl Chrome {
         self.dialogs.get(tab_id).is_some()
     }
 
+    /// The control of `tab_id`'s open dialog that takes the keyboard focus first.
+    pub fn dialog_focus(&self, tab_id: &str, cx: &App) -> Option<FocusHandle> {
+        let ui = self.dialog_ui.get(tab_id)?;
+        Some(match self.dialogs.get(tab_id)?.kind {
+            DialogKind::Prompt | DialogKind::SignIn { .. } => ui.input.focus_handle(cx),
+            _ => ui.accept.clone(),
+        })
+    }
+
     fn lacks_password(&self, tab_id: &str, cx: &App) -> bool {
         self.dialog_ui
             .get(tab_id)
@@ -3047,6 +3056,14 @@ impl Chrome {
         let (accept, cancel, block_box) =
             (ui.accept.clone(), ui.cancel.clone(), ui.block_box.clone());
         let (user, password) = (ui.input.focus_handle(cx), ui.password.focus_handle(cx));
+        // What Tab goes through, in the order drawn.
+        let stops: Vec<FocusHandle> = fields
+            .iter()
+            .map(|(_, input)| input.focus_handle(cx))
+            .chain(dialog.offer_block.then(|| block_box.clone()))
+            .chain(cancel_label.map(|_| cancel.clone()))
+            .chain([accept.clone()])
+            .collect();
         let panel = div()
             .id("dialog")
             .debug_selector({
@@ -3085,12 +3102,23 @@ impl Chrome {
             // Escape answers Cancel / Stay. Enter or Space activates the focused button or
             // check box; Enter elsewhere (the prompt's field) answers OK, but from the user name
             // it goes on to an empty password.
+            // Tab stays inside: the page beneath would get the next keys, and behind a sign-in it
+            // still runs.
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 let key = e.keystroke.key.as_str();
                 let on_control = [&accept, &cancel, &block_box]
                     .iter()
                     .any(|h| h.is_focused(window));
+                let m = &e.keystroke.modifiers;
                 match key {
+                    "tab" if !m.control && !m.alt && !m.platform => {
+                        let step = if m.shift { stops.len() - 1 } else { 1 };
+                        let next = stops
+                            .iter()
+                            .position(|h| h.is_focused(window))
+                            .map_or(0, |at| (at + step) % stops.len());
+                        window.focus(&stops[next], cx);
+                    }
                     "escape" => this.answer_dialog(&id, false, cx),
                     "enter" | "space" if block_box.is_focused(window) => {
                         if let Some(ui) = this.dialog_ui.get_mut(&id) {
@@ -3301,17 +3329,8 @@ impl Render for Chrome {
             && self.settings.is_none()
             && let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
-            && let Some(ui) = self.dialog_ui.get(&tab_id)
+            && let Some(target) = self.dialog_focus(&tab_id, cx)
         {
-            let prompt = self
-                .dialogs
-                .get(&tab_id)
-                .is_some_and(|d| matches!(d.kind, DialogKind::Prompt | DialogKind::SignIn { .. }));
-            let target = if prompt {
-                ui.input.focus_handle(cx)
-            } else {
-                ui.accept.clone()
-            };
             window.focus(&target, cx);
         }
         let t = &self.theme;
