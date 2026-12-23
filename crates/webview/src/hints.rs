@@ -19,20 +19,24 @@ pub struct Hint {
     pub y: i32,
 }
 
-/// `count` different labels, all of the same length: no label is the start of another one.
+/// `count` different labels, all of the same length: no label is the start of another one. None
+/// repeats a single letter: holding a key down would complete it.
 fn labels(count: usize) -> Vec<String> {
     let base = LETTERS.len();
     let mut length = 1;
-    while base.pow(length) < count {
+    while length == 1 && base < count || length > 1 && base.pow(length) - base < count {
         length += 1;
     }
-    (0..count)
+    (0..base.pow(length))
         .map(|n| {
             // The last letter changes slowest: neighbours differ in the first one.
             (0..length)
-                .map(|place| char::from(LETTERS[n / base.pow(place) % base]))
-                .collect()
+                .map(|place| LETTERS[n / base.pow(place) % base])
+                .collect::<Vec<u8>>()
         })
+        .filter(|label| length == 1 || label.iter().any(|letter| *letter != label[0]))
+        .take(count)
+        .map(|label| label.into_iter().map(char::from).collect())
         .collect()
 }
 
@@ -150,6 +154,12 @@ impl Hinting {
         self.shown.is_none()
     }
 
+    /// Whether the user may be typing text for the field behind a label. If the click does not come,
+    /// the rest of the text must not run commands.
+    pub(crate) fn is_typed_into(&self) -> bool {
+        self.chosen || !self.waiting.is_empty()
+    }
+
     /// The keys typed after the label.
     pub(crate) fn into_waiting(self) -> Vec<Keystroke> {
         self.waiting
@@ -209,7 +219,7 @@ mod tests {
 
     #[test]
     fn labels_are_unique_equally_long_and_use_the_home_row() {
-        for (count, length) in [(1, 1), (13, 1), (14, 2), (169, 2), (170, 3), (1000, 3)] {
+        for (count, length) in [(1, 1), (13, 1), (14, 2), (156, 2), (157, 3), (1000, 3)] {
             let labels = labels(count);
             assert_eq!(labels.len(), count);
             assert!(labels.iter().all(|l| l.len() == length), "{count}");
@@ -230,7 +240,7 @@ mod tests {
         assert_eq!(hints.key(&typed('s')), Typed::Changed);
         let shown = hints.shown();
         let labels: Vec<&str> = shown.iter().map(|h| h.label.as_str()).collect();
-        assert_eq!(labels, ["ss", "sa"]);
+        assert_eq!(labels, ["sa"]);
         assert!(shown.iter().all(|h| h.typed == 1));
         assert_eq!(hints.key(&typed('d')), Typed::Nothing);
         assert_eq!(hints.key(&named("backspace")), Typed::Changed);
@@ -246,8 +256,35 @@ mod tests {
             Typed::Changed,
             "capital letters too"
         );
-        assert_eq!(hints.key(&typed('a')), Typed::Click(13));
-        assert_eq!(hints.shown()[0].x, 13);
+        assert_eq!(hints.key(&typed('a')), Typed::Click(12));
+        assert_eq!(hints.shown()[0].x, 12);
+    }
+
+    #[test]
+    fn holding_a_letter_completes_no_label() {
+        for count in [14, 156, 1000] {
+            for letter in LETTERS {
+                let mut hints = Hints::new(targets(count));
+                for _ in 0..10 {
+                    let typed = hints.key(&typed(char::from(*letter)));
+                    assert!(!matches!(typed, Typed::Click(_)), "{count} {letter}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_typed_after_a_label_or_before_the_labels_is_known() {
+        let mut hinting = Hinting::new(false);
+        assert!(!hinting.is_typed_into(), "only `f`");
+        hinting.key(&typed('s'));
+        assert!(hinting.is_typed_into(), "perhaps a label and a word");
+        for key in hinting.show(Hints::new(targets(20))) {
+            hinting.key(&key);
+        }
+        assert!(!hinting.is_typed_into(), "a part of a label");
+        hinting.key(&typed('a'));
+        assert!(hinting.is_typed_into(), "a word may follow the label");
     }
 
     #[test]

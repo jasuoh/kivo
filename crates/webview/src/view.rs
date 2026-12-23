@@ -4,7 +4,7 @@
 //! reserved ones; the webview refuses them again ([`keys::is_reserved`]). Its key listeners sit
 //! on its own node inside the content card, never on the window's outermost node with key
 //! listeners (gpui 0.3 still calls that one after an interceptor stopped a key). Mouse and
-//! wheel events reach the page only while its hitbox is hovered, so a chrome overlay that
+//! wheel events reach the page only while the mouse is over its hitbox, so a chrome overlay that
 //! occludes it (command bar, toast) keeps every event.
 
 use std::collections::HashSet;
@@ -155,7 +155,7 @@ impl WebView {
                 }
             }
             Msg::NewDocument => {
-                self.close_hints(cx);
+                self.lose_hints(cx);
                 self.vim(cx, |vim| vim.new_document(Instant::now()))
             }
             Msg::NoAnswer => self.page.answered(),
@@ -263,7 +263,7 @@ impl WebView {
             this.update(cx, |this, cx| {
                 let waits = this.hinting.as_ref().is_some_and(Hinting::is_asking);
                 if waits && this.hint_question == id {
-                    this.close_hints(cx);
+                    this.lose_hints(cx);
                 }
             })
             .ok();
@@ -278,7 +278,7 @@ impl WebView {
             return;
         };
         if targets.is_empty() {
-            self.close_hints(cx);
+            self.lose_hints(cx);
             return;
         }
         let typed = hinting.show(Hints::new(targets));
@@ -298,7 +298,7 @@ impl WebView {
             Typed::Changed => cx.emit(Event::Hints(hinting.shown())),
             Typed::Close => self.close_hints(cx),
             Typed::CloseAndGoOn => {
-                self.close_hints(cx);
+                self.lose_hints(cx);
                 return false;
             }
             Typed::Click(number) => {
@@ -316,10 +316,11 @@ impl WebView {
         if self.hint_question != id {
             return;
         }
-        let Some(hinting) = self.hinting.take() else {
+        let Some(Target { x, y, link, .. }) = target else {
+            self.lose_hints(cx);
             return;
         };
-        let Some(Target { x, y, link, .. }) = target else {
+        let Some(hinting) = self.hinting.take() else {
             return;
         };
         let modifiers = Modifiers {
@@ -337,6 +338,16 @@ impl WebView {
         // Typed after the label: for the field it opened.
         for key in hinting.into_waiting() {
             self.vim(cx, |vim| vim.key(key, Instant::now()));
+        }
+    }
+
+    /// Closes the hints without the user asking for it. Text typed for a field is dropped, and the
+    /// rest of it goes to the page.
+    fn lose_hints(&mut self, cx: &mut Context<Self>) {
+        let typed = self.hinting.as_ref().is_some_and(Hinting::is_typed_into);
+        self.close_hints(cx);
+        if typed {
+            self.vim(cx, |vim| vim.lost_click(Instant::now()));
         }
     }
 
@@ -534,7 +545,7 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_hints(cx);
+        self.lose_hints(cx);
         self.vim(cx, |vim| vim.text(Instant::now()));
         if self.composing.take().is_some() {
             self.page.ime_commit(text);
@@ -551,7 +562,7 @@ impl EntityInputHandler for WebView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_hints(cx);
+        self.lose_hints(cx);
         self.vim(cx, |vim| vim.text(Instant::now()));
         let len = text.encode_utf16().count();
         if len == 0 {

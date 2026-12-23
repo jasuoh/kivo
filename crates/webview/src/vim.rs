@@ -280,6 +280,20 @@ impl Vim {
         self.flush()
     }
 
+    /// Text for a field was typed, but the click into the field did not come: the rest of the text is
+    /// no command either. Insert ends as in [`Vim::new_document`].
+    pub(crate) fn lost_click(&mut self, now: Instant) -> Vec<Step> {
+        self.last_key = Some(now);
+        if self.insert {
+            return Vec::new();
+        }
+        self.asked = None;
+        let mut steps = self.flush();
+        steps.push(self.start_insert(false));
+        self.ends_when_quiet = true;
+        steps
+    }
+
     /// The waiting keys go to the page.
     fn flush(&mut self) -> Vec<Step> {
         self.queue.drain(..).map(Step::ToPage).collect()
@@ -802,6 +816,21 @@ mod tests {
                 ToHints(typed('a'))
             ]
         );
+    }
+
+    #[test]
+    fn text_after_a_click_that_did_not_come_runs_nothing() {
+        let mut d = Driver::new();
+        assert_eq!(d.vim.lost_click(d.now), [Mode(VimMode::Insert)]);
+        assert_eq!(d.vim.ends_after(), Some(QUIET));
+        assert_eq!(d.vim.new_document(d.now), []);
+        assert_eq!(d.type_text("onx"), to_page("onx"));
+        d.wait(1000);
+        assert_eq!(d.vim.quiet(d.now)[0], Mode(VimMode::Normal));
+        // Escape ends it at once.
+        d.vim.lost_click(d.now);
+        d.press(named("escape"));
+        assert_eq!(d.vim.mode(), VimMode::Normal);
     }
 
     #[test]

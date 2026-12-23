@@ -17,12 +17,14 @@
   const nameOf = getter(Element, "localName");
   const shadowOf = getter(Element, "shadowRoot");
   const slotOf = getter(Element, "assignedSlot");
+  const assigned = method(HTMLSlotElement, "assignedNodes");
   const zoomOf = getter(Element, "currentCSSZoom");
   const width = getter(HTMLElement, "offsetWidth");
   const height = getter(HTMLElement, "offsetHeight");
   const attribute = method(Element, "getAttribute");
   const matches = method(Element, "matches");
-  const allIn = method(Element, "querySelectorAll");
+  const closest = method(Element, "closest");
+  const childrenOf = getter(Node, "childNodes");
   const boxes = method(Element, "getClientRects");
   const outerBox = method(Element, "getBoundingClientRect");
   const leftBorder = getter(Element, "clientLeft");
@@ -194,13 +196,31 @@
   };
 
   // What an element is: a list may use the same element for something else later.
-  // A button may show only its value or a picture.
-  const SAYS = ["href", "type", "name", "value", "role", "aria-label", "title", "alt", "src", "d"];
+  // So it is all that it shows: text, attributes and pictures, in slots and shadow roots too, and the
+  // text of its row ("Delete" of another mail is something else). When in doubt nothing is clicked.
+  const SAYS = [
+    "href", "xlink:href", "type", "name", "value", "role", "aria-label", "title", "alt", "src", "d",
+  ];
   const says = (el) => SAYS.map((name) => attribute(el, name)?.slice(0, 200));
   const identity = (el) => {
-    const pictures = [...allIn(el, "img, use, path")].slice(0, 5);
-    const text = (textOf(el) || "").slice(0, 200);
-    return JSON.stringify([nameOf(el), text, says(el), pictures.map(says)]);
+    const shown = [says(el)];
+    let nodes = 0;
+    const read = (parent) => {
+      const slotted = nameOf(parent) === "slot" ? assigned(parent, { flatten: true }) : [];
+      const root = shadowOf(parent) ?? parent;
+      for (const node of slotted.length ? slotted : childrenOf(root)) {
+        if (++nodes > 200) return;
+        if (nodeType(node) === 3) shown.push(textOf(node).trim().slice(0, 200));
+        if (nodeType(node) !== 1) continue;
+        // An icon may be nothing but a class.
+        const icon = matches(node, "i, span, svg, use") && attribute(node, "class");
+        shown.push(nameOf(node), icon, says(node));
+        read(node);
+      }
+    };
+    read(el);
+    const row = closest(el, "li, tr, article, [role=row i], [role=listitem i]");
+    return JSON.stringify([nameOf(el), shown, row && textOf(row).slice(0, 200)]);
   };
   const kept = Symbol.for("kivo");
 

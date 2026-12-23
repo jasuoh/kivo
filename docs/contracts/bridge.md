@@ -39,7 +39,8 @@ the browser.** Therefore:
   not answer within 150 ms can only cause one thing: the key counts as typed, or as the command the
   user pressed. A label is an ordinary click on that page at the place it names: a target that is gone,
   covered or something else by then is not clicked, and the click cannot reach the chrome. These two
-  answers may take 1 s; after that the labels, or the click, and the letters typed for them are dropped. Commands come from the user's keys alone, and only from the page with the keyboard
+  answers may take 1 s; after that the labels, or the click, and the letters typed for them are dropped. Text typed on
+  after a click that did not come goes to the page until one second passes without a key. Commands come from the user's keys alone, and only from the page with the keyboard
   focus. While the user types, nothing a page does ends insert mode. No DevTools
   domain is enabled, and the observer that receives the answers is removed after the last one.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
