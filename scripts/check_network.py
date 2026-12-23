@@ -132,13 +132,15 @@ def remote_hosts(net_log: Path, own: str = "/typed") -> dict[str, str]:
     try:
         log = json.loads(text)
     except json.JSONDecodeError:
-        # A browser that did not shut down cleanly leaves the event list unterminated, sometimes
-        # in the middle of its last line (one event each), which is dropped then.
+        # A browser that did not shut down cleanly leaves the log cut off: in the event list (one
+        # event each line; one cut in the middle is dropped), or behind it in "polledData", which
+        # Chromium's network process may still be writing when `stop` ends it.
+        events_only = text.partition('\n"polledData"')[0]
         try:
-            log = json.loads(text.rstrip().rstrip(",") + "]}")
+            log = json.loads(events_only.rstrip().rstrip(",]") + "]}")
         except json.JSONDecodeError:
             try:
-                log = json.loads(text.rpartition("\n")[0].rstrip().rstrip(",") + "]}")
+                log = json.loads(events_only.rpartition("\n")[0].rstrip().rstrip(",]") + "]}")
             except json.JSONDecodeError as error:
                 raise CheckError(f"unreadable network log: {error}") from error
     events = log.get("events", [])
