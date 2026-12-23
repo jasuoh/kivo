@@ -106,6 +106,14 @@ pub fn sign_in_request(url: &str, proxy: Option<&str>) -> DialogRequest {
     }
 }
 
+/// Whether the sign-in for `asking` is void now that the tab's page reports the address `now`
+/// (`before`: the last committed one): a page of another origin replaced the one that asked. A
+/// page left behind that rewrites its own address while the asking one loads changes nothing.
+pub fn sign_in_outdated(asking: &str, before: Option<&str>, now: &str) -> bool {
+    let now = kivo_model::origin(now);
+    now != kivo_model::origin(asking) && before.map(kivo_model::origin) != Some(now)
+}
+
 /// The confirm button of the system's file dialog, the only text of ours that dialog shows. It
 /// names the page the user is on: CEF does not say which frame asked, so not "Upload to", which
 /// would be wrong for a frame of another site. A long host keeps its end, which says whose it is.
@@ -1383,5 +1391,25 @@ mod tests {
         let proxy = sign_in_request("https://a.example/x", Some("http://proxy.example:3128"));
         assert_eq!(proxy.kind, ChromeDialogKind::SignIn { proxy: true });
         assert_eq!(proxy.url, "http://proxy.example:3128");
+    }
+
+    #[test]
+    fn a_sign_in_ends_when_another_page_commits() {
+        let (staging, app) = ("https://staging.example/x", "https://app.example/");
+        // The asking page itself, also a later one of its origin.
+        assert!(!sign_in_outdated(
+            staging,
+            Some(app),
+            "https://staging.example/y"
+        ));
+        // The page left behind rewrites its address while the asking one loads.
+        assert!(!sign_in_outdated(
+            staging,
+            Some(app),
+            "https://app.example/#2"
+        ));
+        // The page that asked was replaced, or a new tab ended up elsewhere.
+        assert!(sign_in_outdated(staging, Some(staging), app));
+        assert!(sign_in_outdated(staging, None, app));
     }
 }

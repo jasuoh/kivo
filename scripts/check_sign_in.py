@@ -10,7 +10,7 @@ Two servers on 127.0.0.1 answer 401 until the right user name and password arriv
 into the prompt like a user and checks at the servers: a wrong password asks again, the right one
 loads the page (Basic, Digest, and a request the page itself makes); Escape shows the server's own
 401 page; a frame, an image and a request of another origin get no prompt; leaving the page cancels
-the prompt; a space with its own logins asks again; and nothing the user typed is in the profile or
+the prompt, but the page left behind cannot; a space with its own logins asks again; and nothing the user typed is in the profile or
 in what the browser printed.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root
@@ -70,6 +70,10 @@ class Server(http.server.BaseHTTPRequestHandler):
         if self.path == "/open/fetch":
             return self.answer(200, page("fetch", """<script>fetch('/api/x')
   .then(r => fetch('/seen/api-' + r.status))</script>"""))
+        if self.path == "/open/rewrites":
+            # Runs on behind the prompt of the page that is loading.
+            return self.answer(200, page("rewrites", """<script>let n = 0;
+setInterval(() => history.replaceState(null, '', '/open/rewrites?' + ++n), 300)</script>"""))
         if area in ["open", "favicon.ico"]:
             return self.answer(200, page(self.path.split("/")[-1]))
         password = self.password(area)
@@ -177,6 +181,15 @@ def run(url: str, shots: Path | None) -> None:
     time.sleep(1)
     check("leaving the page cancels the prompt", asked("/leave/x") == [""])
 
+    # A page of another origin than the one that asks.
+    go(f"{Server.other}/open/rewrites")
+    wait("the rewriting page never opened", lambda: "rewrites" in Server.seen)
+    go(f"{url}/switch/x")
+    sign_in("/switch/x", 1, WRONG)
+    check("the page left behind cannot take the prompt away", asked("/switch/x") == ["", WRONG])
+
+    # The prompt, asked again, has the focus when its tab is hidden.
+    time.sleep(2)
     before = len(asked("/basic/x"))
     xdotool("key", "ctrl+2")
     wait("the other space did not load", lambda: len(asked("/basic/x")) > before)

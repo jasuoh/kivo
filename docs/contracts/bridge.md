@@ -166,7 +166,9 @@ the browser.** Therefore:
       counted and blocked per tab and origin like JS dialogs, but separately from them.
     - Cancel shows what the server sent with its 401. A new load of the main frame
       (`Event::SignInReset`), a commit on another origin, a user navigation, closing the tab and
-      quitting cancel it. A tab with an open sign-in is not discarded.
+      quitting cancel it; so does a crash of the page. If only the request behind it ended (the page
+      aborted it), CEF does not say so: the prompt stays until answered, and the answer goes nowhere.
+      A tab with an open sign-in is not discarded.
     - The password field shows dots, also to assistive technology and input methods, and cannot be
       copied. Kivo saves and logs neither user name nor password; Chromium keeps them in memory, per
       storage, until it quits, so spaces with their own logins do not share them. Signing in counts

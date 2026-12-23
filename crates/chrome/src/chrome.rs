@@ -597,8 +597,8 @@ impl Chrome {
         cx.notify();
     }
 
-    /// A page in `tab_id` asks for a JavaScript dialog, or its server for a sign-in. It is drawn over that tab's content
-    /// slot only (tab-modal: other tabs and the chrome stay usable) with the origin of
+    /// A page in `tab_id` asks for a JavaScript dialog, or its server for a sign-in. It is
+    /// drawn over that tab's content slot only (tab-modal: other tabs and the chrome stay usable) with the origin of
     /// `request.url`, and answered with a [`DialogReply`] event. Returns the answer to give the
     /// page right away instead when the user blocked this page's dialogs in this tab, or while a
     /// sign-in is open there.

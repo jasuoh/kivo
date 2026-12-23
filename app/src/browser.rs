@@ -26,9 +26,9 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
     discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
-    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, sign_in_request,
-    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
-    visible_tabs,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, sign_in_outdated,
+    sign_in_request, space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden,
+    upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -830,6 +830,7 @@ impl Browser {
                 self.close_page_tab(tab_id, window, cx);
             }
             Event::Crashed => {
+                self.dismiss_sign_in(tab_id, window, cx);
                 // Never reloaded automatically: it could crash again at once.
                 let Some(tab) = self.state.tab_mut(tab_id) else {
                     return;
@@ -856,9 +857,10 @@ impl Browser {
             event => {
                 if let Event::AddressChanged(url) = event {
                     self.protected.navigated(tab_id, url);
-                    // The page that asked is gone (it can ask while its successor loads).
+                    // A page can ask while its successor loads.
+                    let before = self.committed.get(tab_id).map(String::as_str);
                     if let Some(Dialog::SignIn(open)) = self.dialogs.get(tab_id)
-                        && kivo_model::origin(&open[0].url) != kivo_model::origin(url)
+                        && sign_in_outdated(&open[0].url, before, url)
                     {
                         self.dismiss_sign_in(tab_id, window, cx);
                     }
@@ -1021,12 +1023,15 @@ impl Browser {
             &visible,
             Instant::now(),
         );
-        // A hidden page never keeps keyboard focus.
+        // A hidden page or its dialog never keeps keyboard focus.
         let hidden_focused = self
             .pages
             .iter()
             .any(|(id, p)| !visible.contains(id) && p.view.focus_handle(cx).is_focused(window));
-        if hidden_focused {
+        let hidden_dialog_focused = self.dialogs.keys().any(|id| {
+            !visible.contains(id) && self.chrome.read(cx).is_dialog_focused(id, window, cx)
+        });
+        if hidden_focused || hidden_dialog_focused {
             match visible.iter().find(|id| self.state_active(id)) {
                 Some(id) => self.focus_tab(&id.clone(), window, cx),
                 None => window.focus(&self.chrome.focus_handle(cx), cx),
