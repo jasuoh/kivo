@@ -55,5 +55,6 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - Behind the sidebar the desktop shows through; only KDE Plasma blurs it. "Turn off window
   transparency" in the command bar (Ctrl+L) makes the window solid.
 
-Problems: start Kivo from a terminal and attach what it prints. Read it first, it can contain
-addresses you visited.
+Problems: start Kivo from a terminal, read what it prints and attach it. Kivo's warnings hide the
+addresses of pages. If they matter for the problem, start it with `KIVO_LOG_ADDRESSES=1`; the
+output then contains addresses you visited.

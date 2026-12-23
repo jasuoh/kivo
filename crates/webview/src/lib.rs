@@ -10,6 +10,7 @@ mod download;
 mod eme;
 mod fetch;
 pub mod keys;
+mod log;
 mod page;
 pub mod policy;
 mod profile;
