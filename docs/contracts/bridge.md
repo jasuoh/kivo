@@ -285,7 +285,8 @@ the browser.** Therefore:
   and types, and it gets exactly those files when the user lets go, to read, without a path or lasting
   access. A page that does not handle the drop stays as it is; no tab opens a `file:` URL. The page gets all
   files or none: with a folder, a name that is not valid UTF-8, or a list longer than GPUI reads (4 KiB,
-  about 40 files), nothing is dropped and a notice says why. A page that got files is not discarded.
+  about 40 files), nothing is dropped and a notice says why. A page that files were dropped on is not
+  discarded, whatever it did with them.
 - **Spoofing.** Titles, tooltips and status text are stripped of control and bidi characters
   and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's

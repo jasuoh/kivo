@@ -999,7 +999,7 @@ impl Browser {
             Event::DropRefused(why) => {
                 let notice = match why {
                     DropRefused::NotAFile => {
-                        "Folders cannot be dropped into a page yet. Nothing was dropped."
+                        "Only files can be dropped into a page, no folders. Nothing was dropped."
                     }
                     DropRefused::Name => {
                         "Files whose names are not valid UTF-8 cannot be dropped into a page. \
@@ -1510,9 +1510,15 @@ impl Browser {
         }
         // Hidden pages stop painting and see `visibilityState` "hidden".
         for (id, page) in &self.pages {
-            page.view.read(cx).page().set_hidden(!visible.contains(id));
+            let hidden = !visible.contains(id);
+            page.view.read(cx).page().set_hidden(hidden);
             let on = self.state.vim_mode;
-            page.view.update(cx, |view, cx| view.set_vim(on, cx));
+            page.view.update(cx, |view, cx| {
+                view.set_vim(on, cx);
+                if hidden {
+                    view.end_file_drag();
+                }
+            });
         }
         // The discard clock of each hidden page starts when it is hidden.
         track_hidden(

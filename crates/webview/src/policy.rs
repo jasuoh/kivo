@@ -173,10 +173,7 @@ pub(crate) fn dropped_files(paths: &[PathBuf]) -> Result<Vec<String>, DropRefuse
         Some(text) if path.is_file() => Ok(text.to_owned()),
         Some(_) => Err(DropRefused::NotAFile),
     };
-    match paths {
-        [] => Err(DropRefused::NotAFile),
-        paths => paths.iter().map(file).collect(),
-    }
+    paths.iter().map(file).collect()
 }
 
 #[cfg(test)]
@@ -367,7 +364,6 @@ mod tests {
         assert_eq!(drop(&[&a, &b]), Ok(vec![text(&a), text(&b)]));
         assert_eq!(drop(&[&a, &dir]), Err(DropRefused::NotAFile), "a folder");
         assert_eq!(drop(&[&dir.join("gone")]), Err(DropRefused::NotAFile));
-        assert_eq!(drop(&[]), Err(DropRefused::NotAFile));
         assert_eq!(drop(&[&a, &odd]), Err(DropRefused::Name));
         // GPUI would have cut the list.
         let many = vec![&a; DROP_LIST_MAX / text(&a).len()];

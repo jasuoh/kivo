@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drags files over a window as a file manager does on X11 (XDND 5), for `check_drop.py`: the
-arguments are URIs, each line on standard input is `move X Y`, `drop` or `leave`, and each is
-answered with a line. Needs python3-xlib."""
+arguments are URIs, each line on standard input is `move X Y`, `drop`, `leave` or `flick X Y` (a
+move and a drop at once), and each is answered with a line. Needs python3-xlib."""
 
 import select
 import sys
@@ -34,7 +34,7 @@ def send(window, name: str, *data: int) -> None:
     screen.flush()
 
 
-def serve(seconds: float) -> None:
+def serve(seconds: float, once: bool = False) -> None:
     """Hands out the list of files to whoever asks."""
     while screen.pending_events() or select.select([screen], [], [], seconds)[0]:
         while screen.pending_events():
@@ -46,12 +46,18 @@ def serve(seconds: float) -> None:
                 time=asked.time, requestor=asked.requestor, selection=asked.selection,
                 target=asked.target, property=asked.property))
             screen.flush()
+            if once:
+                return
 
 
+# Like every program files are dragged from: the browser sees no movement of the pointer itself.
+if root.grab_pointer(False, X.PointerMotionMask, X.GrabModeAsync, X.GrabModeAsync, X.NONE, X.NONE,
+                     X.CurrentTime) != X.GrabSuccess:
+    raise SystemExit("the pointer cannot be grabbed")
 window = None
 for line in sys.stdin:
     command, *place = line.split()
-    if command == "move":
+    if command in ("move", "flick"):
         x, y = map(int, place)
         root.warp_pointer(x, y)
         screen.sync()
@@ -59,7 +65,9 @@ for line in sys.stdin:
             window = target(x, y)
             send(window, "XdndEnter", 5 << 24, atom("text/uri-list"))
         send(window, "XdndPosition", 0, x << 16 | y, X.CurrentTime, atom("XdndActionCopy"))
-    elif command == "drop":
+        if command == "flick":
+            serve(5, once=True)
+    if command in ("drop", "flick"):
         send(window, "XdndDrop", 0, X.CurrentTime)
     elif command == "leave":
         send(window, "XdndLeave")

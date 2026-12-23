@@ -9,7 +9,7 @@ plays the file manager):
 
 A page on 127.0.0.1 has a drop area on its left half only. The script drags files over it and checks:
 the page learns no name before the drop, and then gets exactly those files; a drag that leaves gives
-it nothing; files dropped beside the area do not leave the page; the page gets no lasting access to
+it nothing, nor one whose tab is hidden; a drop right after the start, or after a key press, works; files dropped beside the area do not leave the page; the page gets no lasting access to
 them; and a folder, or more files than the list holds, are refused with a notice.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
@@ -30,8 +30,8 @@ from pathlib import Path
 
 import check_devices
 from check_browser import NOTICE_COLOR, screen_has
-from check_devices import Server, said
-from check_filter_update import check, shoot, wait
+from check_devices import Server, key, said
+from check_filter_update import check, shoot, wait, xdotool
 from check_network import CheckError, stop
 from check_notifications import python_with
 
@@ -52,6 +52,7 @@ area.ondrop = async e => {
   say('drop', JSON.stringify([read, typeof handle]));
 };
 onmousemove = e => e.buttons && say('pressed');
+onmouseup = () => say('released');
 say('ready');
 </script>"""
 
@@ -76,6 +77,9 @@ class Drag:
         self("move", *place)
         self("move", place[0] + 5, place[1])
         self(end)
+        self.end()
+
+    def end(self) -> None:
         self.source.stdin.close()
         self.source.wait(5)
 
@@ -91,6 +95,8 @@ def run(files: Path, shots: Path | None) -> None:
     a.write_text("one")
     b.write_text("two")
     both = [a.as_uri(), b.as_uri()]
+    # GPUI tells apart whether the last input came from the keyboard or the mouse.
+    key("x")
 
     drag = Drag(*both)
     drag("move", *SIDEBAR)
@@ -102,10 +108,19 @@ def run(files: Path, shots: Path | None) -> None:
     drag("move", *SIDEBAR)
     wait("the page does not see the drag leave", lambda: said("leave"))
     drag("move", *AREA)
+    wait("the page does not see the drag again", lambda: len(said("enter")) == 2)
+    key("ctrl+Tab")
+    wait("the page of a hidden tab does not see the drag end", lambda: len(said("leave")) == 2)
+    key("ctrl+shift+Tab")
+    time.sleep(1)
+    drag("move", *AREA)
+    wait("the page of a tab shown again does not see the drag", lambda: len(said("enter")) == 3)
     drag("leave")
-    wait("the page does not see the drag end", lambda: len(said("leave")) == 2)
+    wait("the page does not see the drag end", lambda: len(said("leave")) == 3)
+    drag.end()
     check("a drag that leaves drops nothing", not said("drop"))
 
+    key("x")
     Drag(*both).onto(AREA)
     wait("the page got no files", lambda: said("drop"))
     got, handle = json.loads(said("drop")[0])
@@ -113,12 +128,19 @@ def run(files: Path, shots: Path | None) -> None:
     check("and no lasting access to them", handle == "undefined")
     check("and no mouse button pressed meanwhile", not said("pressed"))
 
+    for count in range(2, 12):
+        drag = Drag(both[0])
+        drag("flick", *AREA)
+        drag.end()
+        wait(f"flick {count - 1} got lost", lambda: len(said("drop")) == count)
+    check("ten drops right after the start of the drag arrive", True)
+
     Drag(both[0]).onto(BESIDE)
     time.sleep(2)
     if shots:
         shoot(shots / "drop-beside.png")
     Drag(both[1]).onto(AREA)
-    wait("the page is gone after a drop beside the area", lambda: len(said("drop")) == 2)
+    wait("the page is gone after a drop beside the area", lambda: len(said("drop")) == 12)
     check("a drop beside the area does nothing", len(said("ready")) == 1 and not notice())
 
     for what, uris in [("a folder", [both[0], files.as_uri()]), ("a list that is cut", both[:1] * 200)]:
@@ -126,8 +148,21 @@ def run(files: Path, shots: Path | None) -> None:
         wait(f"no notice about {what}", notice)
         if shots:
             shoot(shots / f"drop-{what.split()[1]}.png")
-        check(f"{what} is refused with a notice", len(said("drop")) == 2)
+        check(f"{what} is refused with a notice", len(said("drop")) == 12)
         wait("the notice stays", lambda: not notice(), 20)
+
+    Drag("https://example.com/").onto(AREA)
+    time.sleep(1)
+    check("a link is not a file: no notice", len(said("drop")) == 12 and not notice())
+
+    xdotool("mousemove", "500", "400", "mousedown", "1", "mousemove", "450", "400")
+    wait("the page does not see a button pressed in it", lambda: said("pressed"))
+    pressed = len(said("pressed"))
+    xdotool("mousemove", *map(str, SIDEBAR))
+    wait("the page does not see the pointer outside", lambda: len(said("pressed")) > pressed)
+    xdotool("mouseup", "1")
+    wait("the page does not see the release outside", lambda: said("released"))
+    check("a press in the page is followed outside until its release", True)
 
 
 def main() -> int:
@@ -148,7 +183,7 @@ def main() -> int:
         tab = {"id": "page", "url": f"http://127.0.0.1:{server.server_address[1]}/", "title": "",
                "favicon": None, "loading": False}
         space = {"id": "s", "name": "Home", "color": "#4f9d8a", "icon": "home", "pinned": [],
-                 "tabs": [tab], "activeTabId": "page", "split": None}
+                 "tabs": [tab, dict(tab, id="other", url="about:blank")], "activeTabId": "page", "split": None}
         (profile / "session.json").write_text(json.dumps(
             {"activeSpaceId": "s", "compact": False, "spaces": [space],
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))

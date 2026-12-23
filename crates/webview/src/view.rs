@@ -451,6 +451,10 @@ impl WebView {
         }
         let paths = paths.clone();
         self.end_file_drag();
+        // Text or links from another program.
+        if paths.paths().is_empty() {
+            return;
+        }
         self.file_drag = Some(FileDrag {
             files: policy::dropped_files(paths.paths()),
             paths,
@@ -479,22 +483,23 @@ impl WebView {
     }
 
     /// The user let go of the files on the page.
-    fn files_dropped(&mut self, _: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        self.drag_files(window.mouse_position(), true);
+    fn files_dropped(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.drag_files(position, true);
         let Some(drag) = self.file_drag.take() else {
             return;
         };
         match drag.files {
             Ok(_) => {
-                let (x, y) = self.local(window.mouse_position());
+                let (x, y) = self.local(position);
                 self.page.files_drop(x, y);
             }
             Err(refused) => cx.emit(Event::DropRefused(refused)),
         }
     }
 
-    /// The file drag is over, without a drop here.
-    fn end_file_drag(&mut self) {
+    /// The file drag is over for this page, without a drop: it ended elsewhere, or the page is
+    /// hidden now.
+    pub fn end_file_drag(&mut self) {
         if self.file_drag.take().is_some_and(|drag| drag.entered) {
             self.page.files_leave();
         }
@@ -596,7 +601,6 @@ impl Render for WebView {
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
             .on_drag_move(cx.listener(Self::files_moved))
-            .on_drop(cx.listener(Self::files_dropped))
             .child(PageElement { view: cx.entity() })
     }
 }
@@ -808,7 +812,8 @@ impl Element for PageElement {
             let dragging = cx.has_active_drag();
             entity.update(cx, |this, _| {
                 if dragging && this.file_drag.is_some() {
-                    return this.drag_files(e.position, over);
+                    // `is_hovered` is false after a key press, and a file drag does not change that.
+                    return this.drag_files(e.position, hb.is_hovered_at(e.position, window));
                 }
                 if e.pressed_button.is_none() {
                     // Whatever took the release, no button is down any more.
@@ -856,8 +861,19 @@ impl Element for PageElement {
         });
 
         let entity = self.view.clone();
-        window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+        let hb = hitbox.clone();
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
+                return;
+            }
+            // Not GPUI's `on_drop`: it misses drops after a key press, like `is_hovered`.
+            if cx.has_active_drag()
+                && entity.read(cx).file_drag.is_some()
+                && hb.is_hovered_at(e.position, window)
+            {
+                entity.update(cx, |this, cx| this.files_dropped(e.position, cx));
+                cx.stop_active_drag(window);
+                cx.stop_propagation();
                 return;
             }
             let Some(button) = cef_button(e.button) else {

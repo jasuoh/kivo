@@ -254,8 +254,6 @@ pub(crate) struct Shared {
     hidden: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
     pub(crate) typed: AtomicBool,
-    /// The user drags files from another program over the page.
-    file_drag: AtomicBool,
     /// A search is active in the current document.
     pub(crate) finding: AtomicBool,
     /// The user asked for a match that has not been scrolled to yet.
@@ -321,7 +319,6 @@ impl Page {
             opened_by_page: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
             typed: AtomicBool::new(false),
-            file_drag: AtomicBool::new(false),
             finding: AtomicBool::new(false),
             scroll_to_match: AtomicBool::new(false),
             on_match: AtomicBool::new(false),
@@ -559,7 +556,6 @@ impl Page {
         for file in files {
             data.add_file(Some(&CefString::from(file.as_str())), None);
         }
-        self.0.file_drag.store(true, Ordering::SeqCst);
         let event = file_drag_event(x, y);
         host.drag_target_drag_enter(Some(&mut data), Some(&event), file_drag_operations());
         // A page accepts files only by its answer to this.
@@ -576,7 +572,6 @@ impl Page {
         if let Some(host) = self.host() {
             host.drag_target_drag_leave();
         }
-        self.0.file_drag.store(false, Ordering::SeqCst);
     }
 
     /// The page gets the files of the last [`Page::files_enter`].
@@ -586,7 +581,6 @@ impl Page {
         if let Some(host) = self.host() {
             host.drag_target_drop(Some(&file_drag_event(x, y)));
         }
-        self.0.file_drag.store(false, Ordering::SeqCst);
     }
 
     /// The user acted on this page (click, key press, typed navigation): one download or file
@@ -892,7 +886,7 @@ wrap_client! {
             Some(PageContextMenu::new(self.shared.clone()))
         }
         fn drag_handler(&self) -> Option<DragHandler> {
-            Some(FilesOnly::new(self.shared.clone()))
+            Some(FilesOnly::new())
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(PageFocusHandler::new(self.shared.clone()))
@@ -1868,19 +1862,17 @@ fn file_drag_operations() -> DragOperationsMask {
 }
 
 wrap_drag_handler! {
-    struct FilesOnly {
-        shared: Arc<Shared>,
-    }
+    struct FilesOnly;
 
     impl DragHandler {
         fn on_drag_enter(
             &self,
             _browser: Option<&mut Browser>,
-            _drag_data: Option<&mut DragData>,
+            drag_data: Option<&mut DragData>,
             _mask: DragOperationsMask,
         ) -> i32 {
             // Trust: only the user's files (`Page::files_enter`), never data of the chrome.
-            (!self.shared.file_drag.load(Ordering::SeqCst)).into()
+            drag_data.is_none_or(|data| data.is_file() == 0).into()
         }
     }
 }
