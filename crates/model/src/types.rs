@@ -35,6 +35,10 @@ pub struct State {
     /// Developer mode: the chrome shows the UI only developers need. Off: Everyday mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub developer_mode: bool,
+    /// Vim mode: single keys scroll, search and switch tabs while a page has the focus. Off by
+    /// default; written to the session only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vim_mode: bool,
     /// Where typed words are searched.
     #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
     pub search_engine: SearchEngine,
@@ -241,6 +245,10 @@ pub enum Command {
     },
     SetSearchEngine {
         engine: SearchEngine,
+    },
+    /// Turns Vim mode on or off; takes effect at once.
+    SetVimMode {
+        enabled: bool,
     },
     /// The user is done with the first-run screen.
     FinishOnboarding,

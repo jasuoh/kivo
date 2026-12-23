@@ -21,13 +21,23 @@ the browser.** Therefore:
 - **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
   (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
   from a renderer process, with one exception. Nothing a page runs can produce a `Command`.
-  The exception (#89): while protected content is not allowed, renderers wrap
+  A second exception, only while Vim mode is on, is a question the browser asks (below).
+  The process message (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
   `kivo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
+- **Vim mode asks the page one question (#135).** Before a key runs a command, the browser asks
+  whether a text field has the focus. It asks over CEF's in-process DevTools protocol (no port is
+  open): `crates/webview/src/ask.js` runs in an isolated world named `kivo`, which the page can
+  neither see nor change, and only when the browser asks. The answer is untrusted: only yes or no is
+  read from it, answers over 256 KiB are dropped, and a late one is ignored. A page that lies or does
+  not answer within 150 ms can only cause one thing: the key counts as typed, or as the command the
+  user pressed. Commands come from the user's keys alone, and only from the page with the keyboard
+  focus. While the user types, nothing a page does ends insert mode. No DevTools
+  domain is enabled, and the observer that receives the answers is removed after the last one.
 - **Page data is untrusted text.** URL, title, favicon, status and popup/permission requests
   come only from CEF handler callbacks. The chrome shows them as plain text (never parsed as
   markup or commands), caps title length, and decodes favicons with a size limit: only PNG
@@ -41,9 +51,10 @@ the browser.** Therefore:
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
   (command bar, new/close/reopen/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
-  Ctrl+F is not reserved: a focused page gets it first, so web editors keep their own search. Only if
+  The keys of Vim mode are not reserved: they come after these, only while the mode is on and a page
+  has the focus. Ctrl+F is not reserved: a focused page gets it first, so web editors keep their own search. Only if
   the page did not use it (CEF's `OnKeyEvent`, which script-made events never reach) does the find bar
-  open, and only for the active tab whose page still has the keyboard focus.
+  open, and only for a tab on screen whose page still has the keyboard focus.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
   `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`kivo_model::resolve_input`).
@@ -224,8 +235,8 @@ the browser.** Therefore:
 (bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
-hides developer-only UI) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
-`google`), the last three also omitted at their defaults. Each `Space` has `id`, `name`, `color`
+hides developer-only UI), `vim_mode` (bool) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
+`google`), the last four also omitted at their defaults. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
@@ -271,6 +282,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `SetHistory` | `enabled` | history on or off for the active space |
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |
 | `SetProtectedContent` | `enabled` | Widevine opt-in for the profile; takes effect at the next start |
+| `SetVimMode` | `enabled` | Vim mode for the whole browser; takes effect at once |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
@@ -282,7 +294,8 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
-kind }` with `Search { text, forward }` (the same text again: next or previous match; empty: end) or
+kind }` with `Search { text, forward, step }` (`step`: the next or previous match of the same text;
+an empty text: end) or
 `Close`, and the app calls `Page::find` and `Page::stop_finding`.
 
 ## Effects (app → webviews)

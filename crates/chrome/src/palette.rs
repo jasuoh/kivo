@@ -356,6 +356,21 @@ pub fn suggestions(
             Command::UpdateFilterLists,
             typed,
         ),
+        if state.vim_mode {
+            (
+                "Turn off Vim mode",
+                "",
+                Command::SetVimMode { enabled: false },
+                typed,
+            )
+        } else {
+            (
+                "Turn on Vim mode",
+                "",
+                Command::SetVimMode { enabled: true },
+                typed,
+            )
+        },
         // The protected content setting (#89); takes effect at the next start.
         if state.protected_content {
             (
@@ -433,7 +448,7 @@ fn split_query(needle: &str) -> Option<&str> {
 
 /// `url` without its user info (`https://bank@evil.example/` shows as
 /// `https://evil.example/`), so it cannot pose as another site; unparsable text unchanged.
-pub(crate) fn without_userinfo(url: &str) -> String {
+pub fn without_userinfo(url: &str) -> String {
     match url::Url::parse(url) {
         Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
             let _ = parsed.set_username("");
@@ -671,6 +686,20 @@ mod tests {
         );
         let s = suggestions("", BarMode::NewTab, &state, &[], &palette(), 200, 2);
         assert_eq!(s.len(), 2);
+    }
+
+    #[test]
+    fn vim_mode_is_switched_on_and_off_in_the_command_bar() {
+        for (vim_mode, label) in [(false, "Turn on Vim mode"), (true, "Turn off Vim mode")] {
+            let state = State {
+                vim_mode,
+                ..Default::default()
+            };
+            let s = suggestions("vim", BarMode::Navigate, &state, &[], &palette(), 200, 8);
+            assert_eq!(s.last().unwrap().label, label);
+            let enabled = !vim_mode;
+            assert_eq!(s.last().unwrap().command, Command::SetVimMode { enabled });
+        }
     }
 
     #[test]

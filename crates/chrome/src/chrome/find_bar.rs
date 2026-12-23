@@ -12,11 +12,12 @@ pub struct FindAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FindKind {
-    /// The same text again goes on to the next match, or the previous one. An empty text ends the
-    /// search.
+    /// A new text, or with `step` the next (or previous) match of the same one. An empty text ends
+    /// the search.
     Search {
         text: String,
         forward: bool,
+        step: bool,
     },
     Close,
 }
@@ -27,7 +28,7 @@ impl EventEmitter<FindAction> for Chrome {}
 /// saved and goes away with the tab.
 pub(super) struct Find {
     open: bool,
-    input: Entity<TextInput>,
+    pub(super) input: Entity<TextInput>,
     close: FocusHandle,
     /// Matches and which one is current, once the page answered.
     result: Option<(u32, u32)>,
@@ -91,7 +92,7 @@ impl Chrome {
             if let Some(find) = this.finds.get_mut(&id) {
                 find.result = None;
             }
-            this.emit_search(&id, text, true, cx);
+            this.emit_search(&id, text, true, false, cx);
         });
         Find {
             open: false,
@@ -102,29 +103,34 @@ impl Chrome {
         }
     }
 
-    fn emit_search(&mut self, tab_id: &str, text: String, forward: bool, cx: &mut Context<Self>) {
+    fn emit_search(
+        &mut self,
+        tab_id: &str,
+        text: String,
+        forward: bool,
+        step: bool,
+        cx: &mut Context<Self>,
+    ) {
         cx.emit(FindAction {
             tab_id: tab_id.to_owned(),
-            kind: FindKind::Search { text, forward },
+            kind: FindKind::Search {
+                text,
+                forward,
+                step,
+            },
         });
         cx.notify();
     }
 
-    /// Goes to the next or previous match of the active tab's last search, also with the bar
+    /// Goes to the next or previous match of the last search in `tab_id`, also with the bar
     /// closed. Without a search nothing happens.
-    pub fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(tab_id) = active_tab(&self.state).map(|t| t.id.clone()) {
-            self.find_step_in(&tab_id, forward, cx);
-        }
-    }
-
-    fn find_step_in(&mut self, tab_id: &str, forward: bool, cx: &mut Context<Self>) {
+    pub fn find_step(&mut self, tab_id: &str, forward: bool, cx: &mut Context<Self>) {
         let Some(find) = self.finds.get(tab_id) else {
             return;
         };
         let text = find.input.read(cx).text().to_owned();
         if !text.is_empty() {
-            self.emit_search(tab_id, text, forward, cx);
+            self.emit_search(tab_id, text, forward, true, cx);
         }
     }
 
@@ -219,7 +225,7 @@ impl Chrome {
         match k.key.as_str() {
             // The button's own Enter.
             "enter" if on_close => return false,
-            "enter" => self.find_step_in(&tab_id, !m.shift, cx),
+            "enter" => self.find_step(&tab_id, !m.shift, cx),
             // Tab stays in the bar, in both directions: it has two stops.
             "tab" if on_close => window.focus(&find.input.focus_handle(cx), cx),
             "tab" => window.focus(&find.close.clone(), cx),
@@ -288,10 +294,13 @@ impl Chrome {
             .top(px(8.))
             .right(px(8.))
             .occlude()
-            // In split view a click on the inactive half's bar activates its tab, like a click on
-            // its page.
-            .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+            // In split view a click on the inactive half's bar activates its tab and moves the
+            // focus there, like a click on its page.
+            .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 if inactive && e.button == MouseButton::Left {
+                    if let Some(find) = this.finds.get(&clicked) {
+                        window.focus(&find.input.focus_handle(cx), cx);
+                    }
                     let tab_id = clicked.clone();
                     this.send(Command::ActivateTab { tab_id }, cx);
                 }
