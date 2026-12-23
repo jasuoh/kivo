@@ -38,6 +38,8 @@ no telemetry.
 - **Spaces and split view.** Each space keeps its own colour, tabs and, unless you choose otherwise,
   its own logins; two tabs sit side by side.
   Ctrl+S hides the sidebar, it slides back from the left edge.
+- **Three choices, no account.** The first start asks for Everyday or Developer mode, the search
+  engine (DuckDuckGo unless you pick another) and security updates. Ctrl+, changes them later.
 - **The real DevTools.** F12 opens the complete Chromium DevTools: Elements, Network, Performance,
   Memory. A page can never open them itself.
 - **Blocking built in.** EasyList, EasyPrivacy and uBlock Origin's lists ship with the browser.

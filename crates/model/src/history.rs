@@ -198,6 +198,12 @@ impl History {
         self.rewrite()
     }
 
+    /// Deletes every visit, also those of spaces that no longer exist.
+    pub fn clear_all(&mut self) -> io::Result<()> {
+        self.visits.clear();
+        self.rewrite()
+    }
+
     /// The space's visited pages whose URL or title contains `needle` (case-insensitive), best
     /// first by frecency (visit count weighted by age), at most `limit`. An empty needle finds
     /// nothing.

@@ -29,6 +29,7 @@ icons!(
     "plus",
     "reload",
     "search",
+    "settings",
     "shield",
     "shield-off",
     "spinner",

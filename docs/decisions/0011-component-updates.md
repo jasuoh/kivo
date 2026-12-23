@@ -38,8 +38,7 @@ Spike (CEF 158.0.7, Linux x86-64, `--log-net-log` with `Everything`, 2026-12-23)
 3. **Build-age notice:** when the build is more than 60 days old, the sidebar says so until the
    user dismisses it, once per run. It compares the build date in the binary with the clock, at
    the start and once a day, never over the network.
-4. **The security switch lives in the command bar** until the onboarding and settings page (#11)
-   exist.
+4. **The security switch lives on the first-run screen and the settings page** (#11).
 
 ## Consequences
 

@@ -183,7 +183,8 @@ file) before CEF starts.
 
 ## Component updates, opt-in
 
-Off by default: `--disable-component-update`, no request. Two settings, both in the command bar,
+Off by default: `--disable-component-update`, no request. Two settings, "Allow protected content"
+in the command bar and "Security updates" on the first-run screen and the settings page,
 let Chromium's component updater fetch exactly these components (decision
 `docs/decisions/0011-component-updates.md`):
 
@@ -257,7 +258,7 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
 | CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
@@ -267,7 +268,8 @@ History is recorded per space for committed main-frame `http(s)` navigations onl
 `about:`, `data:`, error pages or other schemes). A space's history can be turned off in the
 command bar ("Turn history off for this space"): nothing more is recorded for it. "Clear
 history of the last hour", "… of the last day" and "Clear all history of this space" delete
-those visits from memory and the file. Deleting a space deletes its history.
+those visits from memory and the file. "Clear data" in the settings deletes the history of all
+spaces and the site data of all spaces (below); open tabs stay, reload, and are recorded again. Deleting a space deletes its history.
 
 "Clear cookies and site data of this space" and "Delete this space" delete the space's Chromium
 folder. Chromium has it open while the browser runs, so its cookies are deleted at once, the
