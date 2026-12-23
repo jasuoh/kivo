@@ -349,6 +349,13 @@ mod tests {
                 let ratio = contrast(ink, seen);
                 assert!(ratio >= 4.5, "{ink:?} on {space}: {ratio:.2}");
             }
+            let over = |fill: Rgba, below: Rgba| mix(below, Rgba { a: 1.0, ..fill }, fill.a);
+            // The space icon on the active switcher button (icons need 3:1).
+            let icon = contrast(theme.focus(space).into(), over(c.fill_active, seen));
+            assert!(icon >= 3.0, "space icon {space}: {icon:.2}");
+            // The letter tile on the active pinned tile.
+            let letter = contrast(c.ink, over(c.fill_active, over(c.pinned_active, seen)));
+            assert!(letter >= 4.5, "letter {space}: {letter:.2}");
         }
     }
 

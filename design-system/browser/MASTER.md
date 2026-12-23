@@ -33,7 +33,7 @@
 | `ink_3` | `#8b8d94` | hints, captions, URLs (≥ 4.5:1 on the ground) |
 | `fill_hover` | white 6 % | hover on rows and icon buttons, pinned tiles at rest |
 | `fill_active` | white 11 % | active tab row, selected suggestion, letter tiles |
-| `pinned_active`, `pinned_edge` | white 17 %, white 20 % | the active pinned tile: fill and 1 px inner edge |
+| `pinned_active`, `pinned_edge` | white 13 %, white 20 % | the active pinned tile: fill and 1 px inner edge |
 | `line` | white 8 % | the only divider and the card/overlay edge; 1 px |
 | `card` | `#17181b` | content card (behind the page) |
 | `overlay` | `#1d1e22` | command bar, toast |
@@ -43,9 +43,10 @@
 | `space_palette` | teal `#4f9d8a`, amber `#d0894b`, blue `#5b8def`, rose `#c46b8f`, olive `#8a9a5b`, violet `#9a7fe0`, sky `#5aa9c9`, ochre `#c9a04a` | the "new space" cycle; users may pick any `#rrggbb` |
 
 **Glass** (`State::glass`, on by default; "Turn off window transparency" in the command bar):
-the window ground is drawn at `glass_opacity` (0.85), so the desktop shows faintly around the
-card and in the sidebar. `ink_2` and `ink_3` become `glass_ink_2` (`#d2d3d9`) and `glass_ink_3`
-(`#c0c2c9`), which keep 4.5:1 even over a white desktop (tested in `theme.rs`). The desktop is
+the window ground is drawn at `glass_opacity` (0.87), so the desktop shows faintly around the
+card and in the sidebar. In the sidebar `ink_2` and `ink_3` become `glass_ink_2` (`#d2d3d9`) and `glass_ink_3`
+(`#c0c2c9`), and space icons take the lighter focus colour, so text keeps 4.5:1 and icons 3:1
+even over a white desktop (tested in `theme.rs`). The desktop is
 blurred only where the Wayland compositor offers it; on X11 it shows through sharp, and without
 a compositor the ground looks solid. The card, the command bar, dialogs and the compact sidebar
 overlay stay opaque: pages never let the desktop through.

@@ -1180,18 +1180,46 @@ struct Look {
 }
 
 impl Chrome {
+    /// The look of opaque surfaces: card, command bar, dialogs, toast.
     fn look(&self) -> Look {
         let c = &self.theme.color;
-        let glass = self.state.glass;
         Look {
             ink: c.ink.into(),
-            ink_2: if glass { c.glass_ink_2 } else { c.ink_2 }.into(),
-            ink_3: if glass { c.glass_ink_3 } else { c.ink_3 }.into(),
+            ink_2: c.ink_2.into(),
+            ink_3: c.ink_3.into(),
             hover: c.fill_hover.into(),
             active: c.fill_active.into(),
             line: c.line.into(),
             ring: self.theme.focus(&active_space(&self.state).color),
             ring_width: self.theme.size.focus_ring,
+        }
+    }
+
+    /// The look of what sits on the window ground (the sidebar): lighter inks on glass.
+    fn ground_look(&self) -> Look {
+        let mut look = self.look();
+        if self.state.glass {
+            look.ink_2 = self.theme.color.glass_ink_2.into();
+            look.ink_3 = self.theme.color.glass_ink_3.into();
+        }
+        look
+    }
+
+    /// The opacity of the window ground.
+    fn ground_opacity(&self) -> f32 {
+        if self.state.glass {
+            self.theme.color.glass_opacity
+        } else {
+            1.0
+        }
+    }
+
+    /// A space's icon on the window ground; on glass the lighter focus colour stays visible.
+    fn space_icon(&self, color: &str) -> Hsla {
+        if self.state.glass {
+            self.theme.focus(color)
+        } else {
+            self.theme.space(color)
         }
     }
 
@@ -1204,7 +1232,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = &self.theme;
-        let look = self.look();
+        let look = self.ground_look();
         let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         let handle = self.handle(key, cx);
         div()
@@ -1239,7 +1267,7 @@ impl Chrome {
 
     fn favicon(&self, tab: &Tab, size: f32, id: ElementId, cx: &App) -> gpui::AnyElement {
         let t = &self.theme;
-        let look = self.look();
+        let look = self.ground_look();
         let size = px(size);
         if tab.loading {
             let color = if cx.reduce_motion() {
@@ -1293,7 +1321,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let title = plain(&self.tab_label(tab), t.size.title_max_chars);
         let title = if title.is_empty() {
             "New tab".to_owned()
@@ -1408,7 +1436,7 @@ impl Chrome {
 
     fn pinned_grid(&mut self, space: &Space, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let cols = t.size.pinned_columns as f32;
         let inner = t.size.sidebar_width - 2.0 * t.size.sidebar_padding;
         let tile_w = (inner - (cols - 1.0) * t.size.pinned_gap) / cols;
@@ -1498,7 +1526,7 @@ impl Chrome {
 
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let space = active_space(&self.state).clone();
         let shield = self.state.shield.clone();
 
@@ -1647,7 +1675,7 @@ impl Chrome {
                 svg()
                     .path(icon_path(space.icon))
                     .size(px(t.size.icon - 2.0))
-                    .text_color(t.space(&space.color)),
+                    .text_color(self.space_icon(&space.color)),
             )
             .child(div().truncate().child(plain(&space.name, 60)));
 
@@ -1701,7 +1729,7 @@ impl Chrome {
                             .path(icon_path(s.icon))
                             .size(px(t.size.icon))
                             .text_color(if active {
-                                t.space(&s.color)
+                                self.space_icon(&s.color)
                             } else {
                                 look.ink_3
                             }),
@@ -1771,7 +1799,7 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = &self.theme;
-        let look = self.look();
+        let look = self.ground_look();
         let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         let handle = self.handle(key.clone(), cx);
         div()
@@ -1799,7 +1827,7 @@ impl Chrome {
     /// running; cancel while running, open (harmless types only) and show in folder when done.
     fn downloads_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
+        let look = self.ground_look();
         let mut list = div()
             .id("downloads")
             .debug_selector(|| "downloads".into())
@@ -2869,11 +2897,7 @@ impl Render for Chrome {
         }
         let t = &self.theme;
         let (from, to) = (self.fade.from, self.fade.to);
-        let opacity = if self.state.glass {
-            t.color.glass_opacity
-        } else {
-            1.0
-        };
+        let opacity = self.ground_opacity();
         let fade = Animation::new(Duration::from_millis(t.motion.space_fade_ms))
             .with_easing(ease_out_quint());
         let root = div()
@@ -2952,6 +2976,27 @@ mod tests {
             "https://example.org/"
         );
         assert_eq!(without_userinfo("about:blank"), "about:blank");
+    }
+
+    #[gpui::test]
+    fn glass_reaches_the_window_ground_only(cx: &mut TestAppContext) {
+        let (chrome, cx) = cx.add_window_view(|window, cx| {
+            Chrome::new(State::default(), Theme::default(), window, cx)
+        });
+        chrome.update(cx, |chrome, cx| {
+            let c = chrome.theme.color.clone();
+            assert_eq!(chrome.ground_opacity(), c.glass_opacity);
+            assert_eq!(chrome.ground_look().ink_3, c.glass_ink_3.into());
+            // Opaque surfaces keep their inks, and the compact overlay its solid ground.
+            assert_eq!(chrome.look().ink_3, c.ink_3.into());
+            assert_eq!(chrome.current_ground().a, 1.0);
+
+            let mut state = chrome.state.clone();
+            state.glass = false;
+            chrome.set_state(state, cx);
+            assert_eq!(chrome.ground_opacity(), 1.0);
+            assert_eq!(chrome.ground_look().ink_3, c.ink_3.into());
+        });
     }
 
     fn one_tab(url: &str) -> State {
