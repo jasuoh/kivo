@@ -1864,3 +1864,70 @@ async fn split_view_finds_in_the_active_half(cx: &mut TestAppContext) {
     let bar = h.cx.debug_bounds("find-bar").unwrap();
     assert!(left.contains(&bar.center()), "{left:?} {bar:?}");
 }
+
+#[gpui::test]
+async fn in_split_view_the_find_keys_go_to_the_bar_with_the_focus(cx: &mut TestAppContext) {
+    let (h, actions, ids) = open_with_find(&["a.example", "b.example"], cx).await;
+    let split = Some(Split {
+        left: ids[0].clone(),
+        right: ids[1].clone(),
+        ratio: 0.5,
+    });
+    h.chrome
+        .update(h.cx, |_, cx| cx.emit(Command::Split { split }));
+    h.cx.run_until_parked();
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("r");
+    h.cx.simulate_keystrokes("ctrl-shift-tab ctrl-f");
+    // Ctrl+F stays in the bar that has the focus.
+    h.cx.simulate_input("s");
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[1], "s", true)));
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.open_find_in(&ids[0], window, cx));
+    h.cx.simulate_input("l");
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l", true)));
+    // Enter after Ctrl+Tab, which leaves both bars on screen.
+    h.cx.simulate_keystrokes("ctrl-tab shift-enter");
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "l", false)));
+    // A click into the bar of the inactive half activates its tab.
+    let left = h.cx.debug_bounds("split-left").unwrap();
+    let field = gpui::point(left.right() - px(200.), left.top() + px(24.));
+    h.cx.simulate_click(field, Modifiers::none());
+    h.cx.run_until_parked();
+    assert_eq!(
+        h.state.borrow().spaces[0].active_tab_id.as_ref(),
+        Some(&ids[0])
+    );
+}
+
+#[gpui::test]
+async fn the_close_button_of_the_find_bar_has_keyboard_access(cx: &mut TestAppContext) {
+    let (mut h, _, _) = open_with_find(&["a.example"], cx).await;
+    for keys in ["ctrl-f tab escape", "ctrl-f shift-tab escape"] {
+        h.cx.simulate_keystrokes(keys);
+        assert!(!find_bar_shown(&mut h), "{keys}");
+    }
+    h.cx.simulate_keystrokes("ctrl-f tab tab");
+    h.cx.simulate_input("a");
+    let focused = h.cx.update(|window, cx| {
+        h.chrome
+            .read(cx)
+            .find_focused(window, cx)
+            .map(str::to_owned)
+    });
+    assert!(focused.is_some());
+}
+
+#[gpui::test]
+async fn clearing_browsing_data_forgets_the_search(cx: &mut TestAppContext) {
+    let (h, actions, ids) = open_with_find(&["a.example"], cx).await;
+    h.cx.simulate_keystrokes("ctrl-f");
+    h.cx.simulate_input("s");
+    h.cx.simulate_keystrokes("escape ctrl-, shift-tab shift-tab enter tab enter");
+    h.cx.run_until_parked();
+    assert_eq!(h.user_commands(), [Command::ClearBrowsingData]);
+    assert_eq!(actions.borrow().last(), Some(&search(&ids[0], "", true)));
+    let sent = actions.borrow().len();
+    h.cx.simulate_keystrokes("ctrl-, ctrl-f enter");
+    assert_eq!(actions.borrow().len(), sent, "nothing to search");
+}

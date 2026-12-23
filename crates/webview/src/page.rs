@@ -212,6 +212,8 @@ pub(crate) struct Shared {
     typed: AtomicBool,
     /// A search is active in the current document.
     pub(crate) finding: AtomicBool,
+    /// The user asked for a match that has not been scrolled to yet.
+    pub(crate) scroll_to_match: AtomicBool,
     /// The current document played sound.
     played_audio: AtomicBool,
     /// For a popup until CEF created it: the opener's channel, the popup URL and the URL of
@@ -263,6 +265,7 @@ impl Page {
             hidden: AtomicBool::new(false),
             typed: AtomicBool::new(false),
             finding: AtomicBool::new(false),
+            scroll_to_match: AtomicBool::new(false),
             played_audio: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -1159,7 +1162,9 @@ wrap_load_handler! {
                 // A new document: nothing typed into it and no sound yet.
                 self.shared.typed.store(false, Ordering::SeqCst);
                 self.shared.played_audio.store(false, Ordering::SeqCst);
-                // Chromium goes on searching in the new document and reports its matches.
+                // Chromium goes on searching in the new document and reports its matches. Nobody
+                // asked to go to one of them.
+                self.shared.scroll_to_match.store(false, Ordering::SeqCst);
                 if self.shared.finding.load(Ordering::SeqCst) {
                     self.shared.send(Event::FindReset);
                 }

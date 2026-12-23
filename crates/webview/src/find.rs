@@ -19,6 +19,7 @@ impl Page {
         }
         let Some(host) = self.host() else { return };
         self.0.finding.store(true, Ordering::SeqCst);
+        self.0.scroll_to_match.store(true, Ordering::SeqCst);
         // `find_next` is always 1. CEF 158 hands it to Chromium as "go to a match" (0 would only
         // highlight them); whether the search is new Chromium sees from the text.
         host.find(Some(&CefString::from(text)), forward.into(), 0, 1);
@@ -87,7 +88,10 @@ wrap_find_handler! {
             // The wheel goes to the middle of the view, so the match is found in a page that
             // scrolls inside a frame or a box of its own too, as long as that is what is there.
             let view = self.shared.view_size();
+            // Only once per search: Chromium reports again, with the old rectangle, whenever a
+            // frame comes or goes.
             if active_match_ordinal > 0
+                && self.shared.scroll_to_match.swap(false, Ordering::SeqCst)
                 && let Some((dx, dy)) = selection_rect.and_then(|r| wheel_to(r, view))
                 && let Some(host) = browser.and_then(|b| b.host())
             {

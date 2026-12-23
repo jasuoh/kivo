@@ -90,8 +90,10 @@ the browser.** Therefore:
 - **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
   `focus()` or autofocus never takes focus from an open chrome overlay.
 - **Find in page is the chrome's.** The search text goes to CEF's own find, never into a script, and
-  the page only sees that it is scrolled. The only answer is two numbers (matches, current match). The
-  text belongs to its tab: in memory only, gone with the tab. A page that navigates does not take the
+  the page only sees that it is scrolled: until CEF 160 by one wheel event per search or step (it can
+  tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
+  (matches, current match). The text belongs to its tab: in memory only, gone with the tab or when
+  history or browsing data is cleared. A page that navigates does not take the
   keyboard focus from the find bar.
 - **Fullscreen and locks.** Fullscreen shows a visible notice; Escape always leaves
   fullscreen, whatever has keyboard focus (pointer lock is refused by CEF off-screen rendering

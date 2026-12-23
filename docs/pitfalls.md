@@ -128,5 +128,7 @@ Format:
   the view did not scroll there.
 - **Cause:** CEF 158 passes its arguments to Chromium's `StartFinding` one place off: `find_next` means
   "go to a match", and "scroll to the match" is always off. Fixed in CEF 160.
-- **Fix:** `crates/webview/src/find.rs` always passes `find_next` and scrolls with a wheel event.
+- **Fix:** `crates/webview/src/find.rs` always passes `find_next` and scrolls with a wheel event,
+  once per search or step: Chromium reports again with the old position when a frame comes or goes. A
+  page that handles the wheel itself (a map in the middle of the view) may swallow it.
 - **Prevent:** drop the wheel event with the update to CEF 160 (`docs/workflow.md`, "Updating CEF").

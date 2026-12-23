@@ -28,19 +28,29 @@ impl EventEmitter<FindAction> for Chrome {}
 pub(super) struct Find {
     open: bool,
     input: Entity<TextInput>,
+    close: FocusHandle,
     /// Matches and which one is current, once the page answered.
     result: Option<(u32, u32)>,
     _changed: Subscription,
 }
 
 impl Chrome {
-    /// Opens the find bar of the active tab and puts the keyboard focus into it. Nothing happens
-    /// while no page is on screen or its dialog waits.
+    /// Opens the find bar of the active tab, or goes back to the one with the keyboard focus.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab_id) = active_tab(&self.state).map(|t| t.id.clone()) else {
-            return;
-        };
-        if self.settings.is_some() || self.confirm.is_some() || self.dialog_ui.contains_key(&tab_id)
+        let focused = self.find_focused(window, cx).map(str::to_owned);
+        if let Some(tab_id) = focused.or_else(|| active_tab(&self.state).map(|t| t.id.clone())) {
+            self.open_find_in(&tab_id, window, cx);
+        }
+    }
+
+    /// Opens the find bar of `tab_id` and puts the keyboard focus into it. Nothing happens while
+    /// its page is not on screen or its dialog waits.
+    pub fn open_find_in(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let tab_id = tab_id.to_owned();
+        if !visible_tab_ids(&self.state).contains(&tab_id)
+            || self.settings.is_some()
+            || self.confirm.is_some()
+            || self.dialog_ui.contains_key(&tab_id)
         {
             return;
         }
@@ -54,6 +64,9 @@ impl Chrome {
         };
         let reopened = !std::mem::replace(&mut find.open, true);
         let input = find.input.clone();
+        // The space, or its colour, may be another one than last time.
+        let colors = input_colors(&self.theme, &active_space(&self.state).color);
+        input.update(cx, |input, _| input.colors = colors);
         // The next key replaces the old text; until then a reopened bar shows its matches again.
         let text = input.read(cx).text().to_owned();
         if reopened && !text.is_empty() {
@@ -83,6 +96,7 @@ impl Chrome {
         Find {
             open: false,
             input,
+            close: cx.focus_handle().tab_stop(true),
             result: None,
             _changed: changed,
         }
@@ -99,15 +113,31 @@ impl Chrome {
     /// Goes to the next or previous match of the active tab's last search, also with the bar
     /// closed. Without a search nothing happens.
     pub fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(tab_id) = active_tab(&self.state).map(|t| t.id.clone()) else {
-            return;
-        };
-        let Some(find) = self.finds.get(&tab_id) else {
+        if let Some(tab_id) = active_tab(&self.state).map(|t| t.id.clone()) {
+            self.find_step_in(&tab_id, forward, cx);
+        }
+    }
+
+    fn find_step_in(&mut self, tab_id: &str, forward: bool, cx: &mut Context<Self>) {
+        let Some(find) = self.finds.get(tab_id) else {
             return;
         };
         let text = find.input.read(cx).text().to_owned();
         if !text.is_empty() {
-            self.emit_search(&tab_id, text, forward, cx);
+            self.emit_search(tab_id, text, forward, cx);
+        }
+    }
+
+    /// Clearing history or browsing data clears the search texts too.
+    pub(super) fn forget_after(&mut self, command: &Command, cx: &mut Context<Self>) {
+        if matches!(
+            command,
+            Command::ClearBrowsingData | Command::ClearHistory { .. }
+        ) {
+            for find in self.finds.values() {
+                // An open bar's search ends with it (`Changed`).
+                find.input.update(cx, |input, cx| input.set_text("", cx));
+            }
         }
     }
 
@@ -151,7 +181,9 @@ impl Chrome {
     pub fn find_focused(&self, window: &Window, cx: &App) -> Option<&str> {
         self.finds
             .iter()
-            .find(|(_, f)| f.input.focus_handle(cx).is_focused(window))
+            .find(|(_, f)| {
+                f.input.focus_handle(cx).is_focused(window) || f.close.is_focused(window)
+            })
             .map(|(id, _)| id.as_str())
     }
 
@@ -167,7 +199,7 @@ impl Chrome {
         }
     }
 
-    /// Enter, Shift+Enter and Escape while the find bar has the focus. Returns whether the key
+    /// Enter, Shift+Enter, Tab and Escape while the find bar has the focus. Returns whether the key
     /// was used.
     pub(super) fn on_find_key(
         &mut self,
@@ -182,8 +214,15 @@ impl Chrome {
         let Some(tab_id) = self.find_focused(window, cx).map(str::to_owned) else {
             return false;
         };
+        let find = &self.finds[&tab_id];
+        let on_close = find.close.is_focused(window);
         match k.key.as_str() {
-            "enter" => self.find_step(!m.shift, cx),
+            // The button's own Enter.
+            "enter" if on_close => return false,
+            "enter" => self.find_step_in(&tab_id, !m.shift, cx),
+            // Tab stays in the bar, in both directions: it has two stops.
+            "tab" if on_close => window.focus(&find.input.focus_handle(cx), cx),
+            "tab" => window.focus(&find.close.clone(), cx),
             "escape" => self.close_find(&tab_id, window, cx),
             _ => return false,
         }
@@ -216,8 +255,11 @@ impl Chrome {
         let look = self.look();
         let status = self.find_status(tab_id, cx).unwrap_or_default();
         let id = tab_id.to_owned();
+        let inactive = active_tab(&self.state).is_none_or(|t| t.id != tab_id);
+        let clicked = id.clone();
         let close = div()
             .id("find-close")
+            .track_focus(&find.close)
             .debug_selector(|| "find-close".into())
             .role(Role::Button)
             .aria_label("Close find bar")
@@ -229,6 +271,9 @@ impl Chrome {
             .rounded(px(t.radius.small))
             .hover(move |s| s.bg(look.hover))
             .active(move |s| s.bg(look.active))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
             .on_click(cx.listener(move |this, _, window, cx| this.close_find(&id, window, cx)))
             .child(
                 svg()
@@ -243,6 +288,14 @@ impl Chrome {
             .top(px(8.))
             .right(px(8.))
             .occlude()
+            // In split view a click on the inactive half's bar activates its tab, like a click on
+            // its page.
+            .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                if inactive && e.button == MouseButton::Left {
+                    let tab_id = clicked.clone();
+                    this.send(Command::ActivateTab { tab_id }, cx);
+                }
+            }))
             .role(Role::Search)
             .aria_label("Find in page")
             .w(px(t.size.command_bar_width * 0.6))

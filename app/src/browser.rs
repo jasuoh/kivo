@@ -865,9 +865,9 @@ impl Browser {
                     .pages
                     .get(tab_id)
                     .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
-                if focused && self.state_active(tab_id) {
+                if focused {
                     self.chrome
-                        .update(cx, |chrome, cx| chrome.open_find(window, cx));
+                        .update(cx, |chrome, cx| chrome.open_find_in(tab_id, window, cx));
                 }
                 return;
             }

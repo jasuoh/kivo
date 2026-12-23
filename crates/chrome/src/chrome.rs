@@ -993,6 +993,7 @@ impl Chrome {
             if self.is_settings_open() && shows_a_page(&command) {
                 self.close_settings(cx);
             }
+            self.forget_after(&command, cx);
             cx.emit(command);
             return;
         };
@@ -1012,6 +1013,7 @@ impl Chrome {
         };
         window.focus(confirm.return_focus.as_ref().unwrap_or(&self.focus), cx);
         if accept {
+            self.forget_after(&confirm.command, cx);
             cx.emit(confirm.command);
         }
         cx.notify();
