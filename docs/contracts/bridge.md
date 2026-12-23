@@ -189,7 +189,8 @@ the browser.** Therefore:
       and origin like JS dialogs, but separately from them.
     - **No page gets the rest of a password:** if a sign-in that has the keyboard focus ends without
       the user (its page or opener navigated or closed it, or it crashed), the focus goes to the
-      chrome; no page, popup or later prompt takes it until the user clicks or moves there. While it
+      chrome, where Tab does nothing; no page, popup or later prompt takes it until the user clicks,
+      presses Escape or uses a shortcut. While it
       has the focus, popups are refused.
     - Cancel shows what the server sent with its 401. A new load of the main frame
       (`Event::SignInReset`), a commit on another origin, a user navigation, closing the tab and

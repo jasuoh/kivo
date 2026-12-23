@@ -44,6 +44,8 @@ pub struct Chrome {
     state: State,
     theme: Theme,
     focus: FocusHandle,
+    /// Has the focus after a page ended a sign-in ([`Chrome::rest_focus`]).
+    resting: FocusHandle,
     input: Entity<TextInput>,
     bar: Option<Bar>,
     /// Focus handles of the focusable controls, by a stable key ("tab:<id>", "back", ...).
@@ -392,6 +394,7 @@ impl Chrome {
             glass_shown: None,
             dialogs: Dialogs::default(),
             dialog_ui: HashMap::new(),
+            resting: cx.focus_handle(),
             focus_dialog: None,
             confirm: None,
             settings,
@@ -998,6 +1001,18 @@ impl Chrome {
         self.focus_dialog = None;
     }
 
+    /// Takes the focus from a sign-in that a page ended. The user may go on typing the password:
+    /// Tab leads nowhere from here (it could reach that page) until Escape, a click or a shortcut.
+    pub fn rest_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_focus_from_dialogs();
+        window.focus(&self.resting, cx);
+    }
+
+    /// Whether the focus is where [`Chrome::rest_focus`] put it.
+    pub fn is_focus_resting(&self, window: &Window) -> bool {
+        self.resting.is_focused(window)
+    }
+
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let Some(bar) = &mut self.bar else { return };
         let query = self.input.read(cx).text().to_owned();
@@ -1224,6 +1239,14 @@ impl Chrome {
         if event.keystroke.key == "f" && m.secondary(cx) && !m.alt && !m.shift {
             self.open_find(window, cx);
             cx.stop_propagation();
+        }
+        if self.is_focus_resting(window) && matches!(event.keystroke.key.as_str(), "tab" | "escape")
+        {
+            if event.keystroke.key == "escape" {
+                window.focus(&self.focus, cx);
+            }
+            cx.stop_propagation();
+            return;
         }
         if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform {
             if m.shift {
@@ -3386,6 +3409,7 @@ impl Render for Chrome {
             .on_mouse_exit(cx.listener(|this, _, _, cx| this.on_pointer_exit(cx)))
             .when(!self.state.compact, |d| d.child(self.sidebar(cx)))
             .child(self.card(cx))
+            .child(div().absolute().track_focus(&self.resting))
             .children(overlay)
             .children(onboarding)
             .children(confirm);

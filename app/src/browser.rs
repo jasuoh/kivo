@@ -386,7 +386,7 @@ impl Browser {
         // The page shown now may have closed this one to get the rest of a password, itself or in
         // a dialog of its own: it takes only the focus that the closed page had.
         if sign_in_had_focus && !self.sign_in_focused(window, cx) {
-            self.focus_chrome(window, cx);
+            self.rest_focus(window, cx);
         } else if had_focus && !sign_in_had_focus {
             self.focus_active(window, cx);
         } else {
@@ -755,8 +755,8 @@ impl Browser {
                     popup.close();
                     return;
                 }
-                // The chrome keeps the focus it got when a page ended a sign-in.
-                let chrome_focused = self.chrome.focus_handle(cx).is_focused(window);
+                // Nor may it take them just after a page ended a sign-in.
+                let focus_rests = self.chrome.read(cx).is_focus_resting(window);
                 // Opened after a user gesture (the webview checked it) with its own CEF browser.
                 match self.state.open_page_tab(tab_id, url, true) {
                     Some(new_id) => match popup.adopt() {
@@ -773,7 +773,7 @@ impl Browser {
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page
                                 .insert(new_id.clone(), tab_id.to_owned());
-                            if !chrome_focused {
+                            if !focus_rests {
                                 self.focus_tab(&new_id, window, cx);
                             }
                         }
@@ -1046,11 +1046,10 @@ impl Browser {
         })
     }
 
-    /// Gives the keyboard focus to the chrome itself, and no dialog takes it from there.
-    fn focus_chrome(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes the keyboard focus from a sign-in that a page ended ([`Chrome::rest_focus`]).
+    fn rest_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.chrome
-            .update(cx, |chrome, _| chrome.keep_focus_from_dialogs());
-        window.focus(&self.chrome.focus_handle(cx), cx);
+            .update(cx, |chrome, cx| chrome.rest_focus(window, cx));
     }
 
     /// Whether the user is typing into a sign-in on screen.
@@ -1073,7 +1072,7 @@ impl Browser {
         let focused = self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
         self.dismiss_dialog(tab_id, cx);
         if focused {
-            self.focus_chrome(window, cx);
+            self.rest_focus(window, cx);
         }
     }
 

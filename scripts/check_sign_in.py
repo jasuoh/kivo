@@ -76,12 +76,13 @@ class Server(http.server.BaseHTTPRequestHandler):
             return self.answer(200, page("rewrites", """<script>let n = 0;
 onkeydown = () => fetch('/seen/keys-behind');
 setInterval(() => history.replaceState(null, '', '/open/rewrites?' + ++n), 300)</script>"""))
-        if self.path == "/open/leaves":
+        if self.path.startswith("/open/leaves"):
             # Goes to the page that asks and, while the user types there, somewhere else.
-            return self.answer(200, page("leaves", f"""<script>
+            name = self.path.removeprefix("/open/")
+            return self.answer(200, page(name, f"""<script>
 onkeydown = () => fetch('/seen/keys-behind');
-setTimeout(() => location = '{Server.other}/taken/x', 1000);
-setTimeout(() => location = '/hang/x', 5000)</script>"""))
+setTimeout(() => location = '{Server.other}/taken/{name}', 1000);
+setTimeout(() => location = '/hang/{name}', 5000)</script>"""))
         if self.path.startswith("/open/opens"):
             # Closes its popup while the user types there, with a sign-in of its own waiting.
             name = self.path.removeprefix("/open/")
@@ -105,7 +106,7 @@ onclick = () => {
             return self.answer(200, page(
                 "popped", "<script>onkeydown = () => fetch('/seen/keys-behind')</script>"))
         if area == "hang":
-            Server.seen.add("hang")
+            Server.seen.add(self.path)
             time.sleep(30)
             return None
         if area in ["open", "favicon.ico"]:
@@ -167,10 +168,10 @@ def sign_in(path: str, times: int, password: str) -> None:
     wait(f"no answer for {path}", lambda: len(asked(path)) > times)
 
 
-def type_for(seconds: float) -> None:
+def type_for(seconds: float, *more: str) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        xdotool("type", "q")
+        xdotool("key", "q", *more)
         time.sleep(0.1)
 
 
@@ -243,11 +244,16 @@ def run(url: str, shots: Path | None) -> None:
     check("Tab never leads to the page behind the prompt",
           "keys-behind" not in Server.seen and asked("/behind/x") == [""])
 
-    go(f"{url}/open/leaves")
-    wait("/taken/x was not requested", lambda: asked("/taken/x"))
-    type_for(7)
-    check("a page that takes the prompt away does not get the keys",
-          "hang" in Server.seen and "keys-behind" not in Server.seen)
+    # Tab goes on to the password. In compact mode the page is the only other place for it.
+    for name, tab in [("leaves", "shift+Tab"), ("leaves-compact", "Tab")]:
+        if name == "leaves-compact":
+            xdotool("key", "ctrl+s")
+        go(f"{url}/open/{name}")
+        wait(f"/taken/{name} was not requested", lambda: asked(f"/taken/{name}"))
+        type_for(6, tab)
+        check(f"a page that takes the prompt away does not get the keys ({name})",
+              f"/hang/{name}" in Server.seen and "keys-behind" not in Server.seen)
+    xdotool("key", "ctrl+s")
 
     # The second one takes the popup's prompt away before it closes the popup.
     for name in ["opens", "opens-left"]:

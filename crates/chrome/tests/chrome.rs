@@ -1172,6 +1172,32 @@ async fn a_dialog_shown_by_a_page_does_not_take_the_focus(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+async fn tab_does_nothing_after_a_page_ended_a_sign_in(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let resting = |h: &mut Harness<'_>| {
+        let chrome = h.chrome.clone();
+        h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window))
+    };
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.rest_focus(window, cx));
+    h.cx.run_until_parked();
+    for key in ["tab", "shift-tab", "enter", "a"] {
+        h.cx.simulate_keystrokes(key);
+        assert!(resting(&mut h), "{key}");
+    }
+    // Shortcuts work, and Escape gives Tab back.
+    h.cx.simulate_keystrokes("ctrl-l");
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open() && resting(&mut h));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!resting(&mut h));
+    let before = h.cx.update(|window, cx| window.focused(cx));
+    h.cx.simulate_keystrokes("tab");
+    assert_ne!(h.cx.update(|window, cx| window.focused(cx)), before);
+}
+
+#[gpui::test]
 async fn closing_the_tab_drops_its_dialog(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let id = tab_ids(&h)[0].clone();
