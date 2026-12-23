@@ -14,6 +14,8 @@ use kivo_model::downloads::{
     unique_file_name,
 };
 
+use crate::log::address;
+
 /// What the download handler reports to the app.
 #[derive(Clone, Debug)]
 pub enum DownloadEvent {
@@ -265,7 +267,7 @@ wrap_download_handler! {
                 return 1;
             }
             let origin = page_origin(browser);
-            eprintln!("webview: download without a user gesture refused ({origin})");
+            eprintln!("webview: download without a user gesture refused: {}", address(&origin));
             send(DownloadEvent::Blocked { origin });
             0
         }

@@ -16,6 +16,7 @@ use gpui::CursorStyle;
 use crate::download::PageDownloads;
 use crate::eme;
 use crate::keys;
+use crate::log::address;
 use crate::policy::{self, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS, TITLE_MAX_CHARS};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
@@ -903,7 +904,7 @@ wrap_life_span_handler! {
             let url = text(target_url);
             let allowed = policy::popup_allowed(user_gesture == 1, &url);
             let (Some(window_info), Some(client), true) = (window_info, client, allowed) else {
-                eprintln!("webview: popup blocked: {url}");
+                eprintln!("webview: popup blocked: {}", address(url));
                 return 1;
             };
             // Keep CEF's popup browser (window.opener keeps working) but render it off-screen:
@@ -1183,7 +1184,7 @@ wrap_request_handler! {
             let main = frame.map(|f| f.is_main() == 1);
             let allowed = policy::navigation_allowed(main, &url);
             if !allowed {
-                eprintln!("webview: navigation cancelled (main frame: {main:?}): {url}");
+                eprintln!("webview: navigation cancelled (main frame: {main:?}): {}", address(url));
             }
             (!allowed).into()
         }
@@ -1228,7 +1229,7 @@ wrap_request_handler! {
             _callback: Option<&mut AuthCallback>,
         ) -> i32 {
             // No chrome prompt yet (M1): cancel instead of CEF's default.
-            eprintln!("webview: HTTP auth cancelled for {}", text(origin_url));
+            eprintln!("webview: HTTP auth cancelled for {}", address(text(origin_url)));
             0
         }
 
@@ -1241,7 +1242,7 @@ wrap_request_handler! {
             _callback: Option<&mut Callback>,
         ) -> i32 {
             // Never bypassed: the request fails and Chromium shows its error page.
-            eprintln!("webview: certificate error for {}", text(request_url));
+            eprintln!("webview: certificate error for {}", address(text(request_url)));
             0
         }
 
@@ -1495,7 +1496,7 @@ wrap_permission_handler! {
             callback: Option<&mut MediaAccessCallback>,
         ) -> i32 {
             // M1: camera, microphone and screen capture denied without a prompt.
-            eprintln!("webview: media access denied for {}", text(requesting_origin));
+            eprintln!("webview: media access denied for {}", address(text(requesting_origin)));
             if let Some(callback) = callback {
                 callback.cancel();
             }
@@ -1511,7 +1512,7 @@ wrap_permission_handler! {
             callback: Option<&mut PermissionPromptCallback>,
         ) -> i32 {
             // M1: every other permission (location, notifications, clipboard, MIDI, ...) denied.
-            eprintln!("webview: permission denied for {}", text(requesting_origin));
+            eprintln!("webview: permission denied for {}", address(text(requesting_origin)));
             if let Some(callback) = callback {
                 callback.cont(PermissionRequestResult::DENY);
             }
@@ -1911,7 +1912,7 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
-            eprintln!("webview: DevTools popup refused: {}", text(target_url));
+            eprintln!("webview: DevTools popup refused: {}", address(text(target_url)));
             1
         }
     }
@@ -1929,7 +1930,7 @@ wrap_request_handler! {
             _target_disposition: WindowOpenDisposition,
             _user_gesture: i32,
         ) -> i32 {
-            eprintln!("webview: DevTools link refused: {}", text(target_url));
+            eprintln!("webview: DevTools link refused: {}", address(text(target_url)));
             1
         }
     }

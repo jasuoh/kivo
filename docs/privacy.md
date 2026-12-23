@@ -311,9 +311,14 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
 | `chrome_debug.log` | Chromium's own warnings and errors of this run, for bug reports | by CEF, started anew at each start | — |
 
-Kivo also prints warnings to its terminal, some with addresses (a blocked popup, a certificate
-error). Started from a desktop menu, the system may keep that output in its own log (the systemd
-journal), where neither "Clear history" nor "Clear data" reaches it.
+Kivo also prints warnings to its terminal. Started from a desktop menu, the system may keep that
+output in its own log (the systemd journal), where neither "Clear history" nor "Clear data"
+reaches it. So Kivo's warnings about pages (a blocked popup, a certificate error, a refused
+download) say "(address hidden)" instead of the address (#147). Only when Kivo is started with
+`KIVO_LOG_ADDRESSES=1`, for a bug report, do they contain it.
+Chromium's own warnings and errors reach the terminal as well as `chrome_debug.log`, and that
+setting does not change them: they can still name a server a page contacted (for example a WebRTC
+server whose name does not resolve).
 
 History is recorded per space for committed main-frame `http(s)` navigations only (never
 `about:`, `data:`, error pages or other schemes). A space's history can be turned off in the
