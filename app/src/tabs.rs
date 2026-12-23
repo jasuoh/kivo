@@ -128,14 +128,25 @@ pub fn page_may_close(
 
 /// Whether a download that starts in `tab_id` leaves it empty: a page opened the tab at the file
 /// (`target="_blank"`) and nothing committed in it. A popup opened at `about:blank` counts as
-/// committed from the start (its opener can have written content into it) and stays.
+/// committed from the start (its opener can have written content into it) and stays. So does a
+/// tab whose opener is gone: without a tab the download would end with it ([`opener_is_open`]).
 pub fn opened_only_to_download(
     state: &State,
     committed: &HashMap<String, String>,
     opened_by_page: &HashMap<String, String>,
     tab_id: &str,
 ) -> bool {
-    page_may_close(state, opened_by_page, tab_id) && !committed.contains_key(tab_id)
+    page_may_close(state, opened_by_page, tab_id)
+        && !committed.contains_key(tab_id)
+        && opened_by_page
+            .get(tab_id)
+            .is_some_and(|opener| opener_is_open(state, opener))
+}
+
+/// Whether the tab whose page opened a download still exists, in any space: a page kept without a
+/// tab for its download ends with it.
+pub fn opener_is_open(state: &State, opener: &str) -> bool {
+    state.space_of(opener).is_some()
 }
 
 /// Whether an event of a page kept without a tab for its download ends that page: it does more
@@ -472,6 +483,16 @@ mod tests {
         assert!(!closes(&committed, "gone"));
         committed.insert(file.clone(), "https://a.example/".to_owned());
         assert!(!closes(&committed, &file), "it shows a page");
+
+        committed.remove(&file);
+        assert!(opener_is_open(&state, &ids[0]));
+        let tab_id = ids[0].clone();
+        state.apply(Command::CloseTab { tab_id }).unwrap();
+        assert!(!opener_is_open(&state, &ids[0]));
+        assert!(
+            !opened_only_to_download(&state, &committed, &by_page, &file),
+            "without its opener the tab stays and keeps its download"
+        );
     }
 
     #[test]

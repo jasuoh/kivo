@@ -24,9 +24,9 @@ use crate::session::Session;
 use crate::tabs::{
     Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
     discarded_tabs, ends_download_page, fullscreen_on_screen, navigation_pending,
-    opened_only_to_download, page_may_close, record_page_event, reopen_url, retain_open_tabs,
-    revived_tab, session_state, should_discard, space_keeps_storage, tabs_to_open,
-    tabs_with_new_storage, track_hidden, visible_tabs,
+    opened_only_to_download, opener_is_open, page_may_close, record_page_event, reopen_url,
+    retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
+    tabs_to_open, tabs_with_new_storage, track_hidden, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -878,7 +878,7 @@ impl Browser {
         retain_open_tabs(&mut self.committed, &self.state);
         let state = &self.state;
         self.download_pages
-            .retain(|_, p| state.space_of(&p.opener).is_some());
+            .retain(|_, p| opener_is_open(state, &p.opener));
         let visible = visible_tabs(&self.state);
         for id in tabs_to_open(&visible, |id| self.pages.contains_key(id), &self.dead) {
             if let Some(url) = reopen_url(&self.state, &self.committed, &id) {

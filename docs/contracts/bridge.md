@@ -143,7 +143,7 @@ the browser.** Therefore:
     exists only for finished files whose type does not run code and that have no execute bit,
     otherwise only "Show in folder". The list is kept in memory only.
     A tab a page opened only to download (`target="_blank"`: its page never commits) closes when
-    the download starts; its page stays alive, unseen, until the download ends. If that page does
+    the download starts, if its opener's tab is still there; its page stays alive, unseen, until the download ends. If that page does
     more than that (its opener navigates it), or its opener's tab, its space or its storage goes,
     it is closed and the download cancelled. Script its opener put into it runs until then, like
     in a hidden tab.
