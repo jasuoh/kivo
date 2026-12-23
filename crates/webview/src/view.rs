@@ -442,9 +442,16 @@ impl WebView {
     fn files_moved(
         &mut self,
         event: &DragMoveEvent<ExternalPaths>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // GPUI's moves for a file drag have the left button down. Without it the drag is over: the
+        // other program sent its list after the drop, and GPUI 0.3 took that for a new drag.
+        if event.event.pressed_button.is_none() {
+            self.end_file_drag();
+            cx.stop_active_drag(window);
+            return;
+        }
         let paths = event.drag(cx);
         if self.file_drag.as_ref().is_some_and(|d| d.paths == *paths) {
             return;
@@ -836,6 +843,10 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+            // No drag goes on when the left button goes down (see `files_moved`).
+            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                cx.stop_active_drag(window);
+            }
             if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
                 return;
             }

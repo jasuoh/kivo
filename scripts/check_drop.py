@@ -9,8 +9,10 @@ plays the file manager):
 
 A page on 127.0.0.1 has a drop area on its left half only. The script drags files over it and checks:
 the page learns no name before the drop, and then gets exactly those files; a drag that leaves gives
-it nothing, nor one whose tab is hidden; a drop right after the start, or after a key press, works; files dropped beside the area do not leave the page; the page gets no lasting access to
-them; and a folder, or more files than the list holds, are refused with a notice.
+it nothing, nor one whose tab is hidden; a drop right after the start, or after a key press, works
+(only the very first drag of a browser may need a moment more); files dropped beside the area do not
+leave the page; the page gets no lasting access to them; a folder, or more files than the list holds,
+are refused with a notice; and files that arrive after the drop are not handed over by a later click.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
 `--no-sandbox`). Never contacts anything but 127.0.0.1.
@@ -155,13 +157,28 @@ def run(files: Path, shots: Path | None) -> None:
     time.sleep(1)
     check("a link is not a file: no notice", len(said("drop")) == 12 and not notice())
 
+    # The pointer moves before the next click, or not.
+    for steps in (["mousemove", "390", "400", "click", "1"],
+                  ["mousedown", "1", "mousemove", "390", "400", "mouseup", "1"]):
+        drag = Drag(both[0])
+        drag("late", *AREA)
+        drag.end()
+        before = len(said("released"))
+        xdotool(*steps)
+        wait("the page does not see the click", lambda: len(said("released")) > before)
+        time.sleep(1)
+        check("files that arrive after the drop are not given to a later click", len(said("drop")) == 12)
+        # GPUI 0.3 misses the drag after such a one.
+        Drag(both[0]).onto(SIDEBAR)
+
+    pressed, released = len(said("pressed")), len(said("released"))
     xdotool("mousemove", "500", "400", "mousedown", "1", "mousemove", "450", "400")
-    wait("the page does not see a button pressed in it", lambda: said("pressed"))
+    wait("the page does not see a button pressed in it", lambda: len(said("pressed")) > pressed)
     pressed = len(said("pressed"))
     xdotool("mousemove", *map(str, SIDEBAR))
     wait("the page does not see the pointer outside", lambda: len(said("pressed")) > pressed)
     xdotool("mouseup", "1")
-    wait("the page does not see the release outside", lambda: said("released"))
+    wait("the page does not see the release outside", lambda: len(said("released")) > released)
     check("a press in the page is followed outside until its release", True)
 
 
