@@ -58,6 +58,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers xdotool xvfb
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_network.py target/debug/kivo
+      - name: Filter list update (against a local server)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py target/debug/kivo
   package:
     # Release build packaged like a download; fails when it grows past the size budget (#66).
     runs-on: ubuntu-24.04

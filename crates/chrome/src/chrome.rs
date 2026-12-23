@@ -72,6 +72,8 @@ pub struct Chrome {
     /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
     /// writes it.
     history: Rc<RefCell<History>>,
+    /// What the command bar says about the filter lists ([`Chrome::set_filter_lists`]).
+    filter_lists: String,
     /// "Play protected content on <origin>?" by tab id ([`Chrome::set_protected_content_prompts`]).
     protected_prompts: HashMap<String, String>,
     /// This run's downloads, newest first ([`Chrome::set_downloads`]).
@@ -328,6 +330,7 @@ impl Chrome {
             favicons,
             openers: HashMap::new(),
             history: Rc::default(),
+            filter_lists: String::new(),
             protected_prompts: HashMap::new(),
             downloads: Vec::new(),
             protected_allow,
@@ -348,6 +351,13 @@ impl Chrome {
     /// writing to it; the chrome only reads it while the bar is open.
     pub fn set_history(&mut self, history: Rc<RefCell<History>>) {
         self.history = history;
+    }
+
+    /// What the command bar shows next to "Update filter lists": when they were last updated, or
+    /// that an update is running.
+    pub fn set_filter_lists(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
+        self.filter_lists = status.into();
+        self.refresh_suggestions(cx);
     }
 
     /// The pages to draw, by tab id. The active tab's view fills the content card; in split
@@ -870,6 +880,7 @@ impl Chrome {
             &self.state,
             &self.openers,
             &history,
+            &self.filter_lists,
             &self.theme.color.space_palette,
             self.theme.size.title_max_chars,
             self.theme.size.command_bar_rows,

@@ -158,6 +158,7 @@ pub fn shutdown() {
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
     // No download may outlive the browser as a partial file.
     crate::download::cancel_all_downloads();
+    crate::fetch::cancel_all_fetches();
     let open: Vec<cef::Browser> = OPEN_BROWSERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
