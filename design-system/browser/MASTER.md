@@ -98,6 +98,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Vim mode label: "Normal" or "Insert" at the bottom left of the active tab's slot, 8 px from its
   edges, on `overlay` with a `line` edge and `radius.small` (`small`, `ink_2`). It takes no clicks.
   Only while Vim mode is on, also in compact mode. No animation.
+- Link hints (`f`, `F` in Vim mode): one label at the top left corner of every link, button and field
+  in view, on `overlay` with a `line` edge and `radius.small` (`small`, medium, `ink`, capitals; the
+  letters already typed in `ink_3`). They stay inside the card and take no clicks. No animation.
 - Vim mode keys (`?`): a panel as wide as the command bar, centred over the card on a `shadow` scrim;
   keys in `ink`, what they do in `ink_2`. No animation.
 - Context menu of a page: at the pointer, inside the window, at least as wide as the sidebar, on `overlay` with
@@ -155,7 +158,7 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   closes and gives the focus back to the page. The page gets Ctrl+F first, so it is not reserved.
 - Vim mode (off by default, turned on in the command bar): the key table is in
   `docs/superpowers/specs/2026-12-23-vim-mode-design.md`, and `?` shows it. Esc, `?` or a click beside
-  the panel closes it.
+  the panel closes it. Link hints go away with Esc, scrolling, a click or a new page.
 - Context menu (right click, menu key, Shift+F10): ↑/↓ or Tab choose, Enter or Space runs, Esc, scrolling or a
   click outside closes; a shortcut closes it and works.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice

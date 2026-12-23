@@ -59,7 +59,7 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
 
 ```text
   [A] Docs   [S] Pricing   [D] Sign in
-  Read the [F] changelog or open an [G] issue.
+  Read the [J] changelog or open an [K] issue.
 ```
 
 - Typing narrows the labels down; a complete label clicks. Esc, scrolling, a click or a page change

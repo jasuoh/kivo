@@ -14,7 +14,7 @@ use gpui::{
 };
 use kivo_chrome::{
     BarMode, Chrome, DialogReply, DialogRequest, DownloadAction, ExitFullscreen, FindAction,
-    FindKind, PageMenuAction, PageMenuReply, ProtectedContentReply, Theme, VimLabel,
+    FindKind, Hint, PageMenuAction, PageMenuReply, ProtectedContentReply, Theme, VimLabel,
     without_userinfo,
 };
 use kivo_model::downloads::Downloads;
@@ -229,7 +229,8 @@ impl Browser {
             window,
             |this, _, reply: &PageMenuReply, window, cx| {
                 if let Some(page) = this.pages.get(&reply.tab_id) {
-                    page.view.update(cx, |view, _| view.set_menu_open(false));
+                    page.view
+                        .update(cx, |view, cx| view.set_menu_open(false, cx));
                 }
                 let menu = this.menu.take().filter(|(tab, _)| *tab == reply.tab_id);
                 if let (Some((tab_id, menu)), Some(action)) = (menu, reply.action) {
@@ -966,6 +967,18 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.set_vim_label(tab_id, mode, cx));
                 return;
             }
+            Event::Hints(hints) => {
+                let hints = hints.iter().map(|hint| Hint {
+                    label: hint.label.clone(),
+                    typed: hint.typed,
+                    x: hint.x,
+                    y: hint.y,
+                });
+                let hints = hints.collect();
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_hints(tab_id, hints, cx));
+                return;
+            }
             Event::Vim(action) => {
                 self.on_vim_action(tab_id, *action, window, cx);
                 return;
@@ -1028,7 +1041,8 @@ impl Browser {
             chrome.open_page_menu(tab_id, at, items, cx)
         });
         if opened {
-            page.view.update(cx, |view, _| view.set_menu_open(true));
+            page.view
+                .update(cx, |view, cx| view.set_menu_open(true, cx));
             self.menu = Some((tab_id.to_owned(), menu.clone()));
         }
     }
@@ -1210,7 +1224,8 @@ impl Browser {
             *chooser = None;
         }
         self.chrome.update(cx, |chrome, cx| {
-            chrome.set_vim_label(tab_id, VimLabel::Normal, cx)
+            chrome.set_vim_label(tab_id, VimLabel::Normal, cx);
+            chrome.set_hints(tab_id, Vec::new(), cx);
         });
         self.protected.forget(tab_id);
         self.blocked.remove(tab_id);
@@ -1292,8 +1307,9 @@ impl Browser {
                 });
                 return;
             }
-            // The webview scrolls by itself.
-            VimAction::Scroll { .. }
+            // The webview scrolls and clicks by itself.
+            VimAction::Hints { .. }
+            | VimAction::Scroll { .. }
             | VimAction::HalfPage(_)
             | VimAction::Top
             | VimAction::Bottom => return,

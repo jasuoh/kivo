@@ -6,11 +6,12 @@ Run under Xvfb with a built binary (needs `xdotool` and `xclip`):
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_context_menu.py \\
         target/debug/kivo -- --no-sandbox
 
-A server on 127.0.0.1 has pages that report what happens to them. The script right-clicks like a user
-and checks: links and images open in a new tab and give their address, also from a frame; a selection
-can be copied; cut, copy, paste and "Select all" work in a text field; Back and
-"Inspect element" work; the menu works with the keyboard; the page gets neither the click that closes the menu nor its keys; a page with a menu of
-its own keeps it; and a menu that a page holds back until the user clicks again never appears.
+A server on 127.0.0.1 has pages that report what happens to them. The script right-clicks like a
+user and checks: links and images open in a new tab and give their address, also from a frame; a
+selection can be copied; cut, copy, paste and "Select all" work in a text field; Back and "Inspect
+element" work; the menu works with the keyboard; the page gets neither the click that closes the
+menu nor its keys; a page with a menu of its own keeps it; and a menu that a page holds back until
+the user does something else never appears.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
 `--no-sandbox`). Standard library only; never contacts anything but 127.0.0.1.
@@ -210,6 +211,12 @@ def run(url: str, shots: Path | None) -> None:
     time.sleep(0.5)
     check("afterwards it gets both again",
           len(said("click")) > clicks and said("key")[-1:] == said("keyup")[-1:] == ["b"])
+
+    ups = len(said("up"))
+    x, y = (str(o + a) for o, a in zip(POINTER.origin, EMPTY))
+    xdotool("mousemove", x, y, "mousedown", "1", "mousemove", "5", y, "sleep", "0.2", "mouseup", "1")
+    time.sleep(0.5)
+    check("and the release of a drag that left it", len(said("up")) == ups + 1)
 
     POINTER.click(EMPTY, 3)
     xdotool("click", "5")

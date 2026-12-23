@@ -126,8 +126,8 @@ impl ContextMenu {
     }
 }
 
-/// `target` with what CEF's edit flags allow; `selected`: there is a selection, if only of spaces. Outside a text field only copying makes sense, and
-/// only with a selection.
+/// `target` with what CEF's edit flags allow; `selected`: there is a selection, if only of spaces.
+/// Outside a text field only copying makes sense, and only with a selection.
 fn with_edit_flags(target: MenuTarget, selected: bool, editable: bool, flags: u32) -> MenuTarget {
     use sys::cef_context_menu_edit_state_flags_t as Flag;
     let can = |flag: Flag| flags & flag.0 != 0;
