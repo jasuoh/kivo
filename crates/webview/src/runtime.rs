@@ -389,9 +389,13 @@ fn pref_outcome(
 
 /// Sets the hardening preferences on the global request context (profile prefs) and the global
 /// preference manager (local state). Runs on the CEF UI thread once the context exists, before
-/// the first browser is created.
-fn apply_prefs(profile: Option<cef::RequestContext>) {
-    set_prefs(profile.as_ref(), kivo_hardening::prefs());
+/// the first browser is created: pages of the shared storage wait for it, and stay closed if a
+/// preference does not hold.
+pub(crate) fn open_shared_storage(profile: Option<cef::RequestContext>) {
+    let hold = set_prefs(profile.as_ref(), kivo_hardening::prefs());
+    // Before the first page: it may start a service worker.
+    storage::watch_shared_workers();
+    storage::shared_ready(hold);
 }
 
 /// Sets the hardening preferences of a space's own request context (#10); the local state ones
@@ -404,6 +408,7 @@ pub(crate) fn apply_space_prefs(context: &cef::RequestContext) -> bool {
 }
 
 /// Sets each preference and reads it back; returns whether all of them hold.
+#[must_use]
 fn set_prefs(profile: Option<&cef::RequestContext>, prefs: Vec<kivo_hardening::Pref>) -> bool {
     let global = cef::preference_manager_get_global();
     let profile = profile.map(cef::PreferenceManager::from);
@@ -480,8 +485,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            apply_prefs(cef::request_context_get_global_context());
-            storage::watch_shared_workers();
+            open_shared_storage(cef::request_context_get_global_context());
             components::start();
         }
 
