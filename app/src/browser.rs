@@ -22,10 +22,10 @@ use kivo_webview::{DownloadEvent, Event, FileChooser, JsDialog, WebView};
 use crate::filters::FilterLists;
 use crate::session::Session;
 use crate::tabs::{
-    Keep, changes_storage, close_page_opened_tab, dialog_request, discard_threshold,
-    discarded_tabs, ends_download_page, fullscreen_on_screen, navigation_pending,
-    opened_only_to_download, opener_is_open, page_may_close, record_page_event, reopen_url,
-    retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
+    Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, dialog_request,
+    discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
+    navigation_pending, opened_only_to_download, opener_is_open, page_may_close, record_page_event,
+    reopen_url, retain_open_tabs, revived_tab, session_state, should_discard, space_keeps_storage,
     tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
 };
 
@@ -801,6 +801,10 @@ impl Browser {
                     // The load died with the browser: no spinner until the tab is revived.
                     if let Some(tab) = self.state.tab_mut(tab_id) {
                         tab.loading = false;
+                    }
+                    let blocked = kivo_webview::shared_storage_blocked();
+                    if let Some(notice) = blocked_storage_notice(&self.state, tab_id, blocked) {
+                        self.notify_user(notice, cx);
                     }
                     self.sync(window, cx);
                     return;

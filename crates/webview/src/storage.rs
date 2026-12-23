@@ -35,8 +35,18 @@ enum Context {
     Ready(RequestContext),
 }
 
+/// The global context.
+enum Shared {
+    /// Its hardening preferences are not checked yet; these pages wait for it.
+    Opening(Vec<Waiter>),
+    Ready,
+    /// A hardening preference does not hold: no page opens in it.
+    Blocked,
+}
+
 struct Storages {
     root: PathBuf,
+    shared: Shared,
     contexts: HashMap<String, Context>,
     /// Keeps [`SharedContextHandler`] alive ([`watch_shared_workers`]).
     shared_workers: Option<RequestContext>,
@@ -59,6 +69,7 @@ pub(crate) fn open(root: &Path) {
     remove_marked(root);
     *storages() = Some(Storages {
         root: root.to_owned(),
+        shared: Shared::Opening(Vec::new()),
         contexts: HashMap::new(),
         shared_workers: None,
     });
@@ -90,13 +101,19 @@ pub(crate) fn close() -> Option<PathBuf> {
 /// Calls `waiter` with the context of `storage` once its hardening preferences are applied, or
 /// with an error if that is impossible: no page may run without them.
 pub(crate) fn with_context(storage: Option<&str>, waiter: Waiter) {
-    let Some(id) = storage else {
-        return waiter(Ok(None));
-    };
     let mut guard = storages();
     let Some(all) = guard.as_mut() else {
         drop(guard);
         return waiter(Err(()));
+    };
+    let Some(id) = storage else {
+        let context = match &mut all.shared {
+            Shared::Opening(waiters) => return waiters.push(waiter),
+            Shared::Ready => Ok(None),
+            Shared::Blocked => Err(()),
+        };
+        drop(guard);
+        return waiter(context);
     };
     match all.contexts.get_mut(id) {
         Some(Context::Ready(context)) => {
@@ -133,6 +150,34 @@ pub(crate) fn with_context(storage: Option<&str>, waiter: Waiter) {
         }
         None => ready(id, None),
     }
+}
+
+/// The global context has its hardening preferences (`hold`) or not: the waiting pages open or
+/// stay closed, and so does every later one.
+pub(crate) fn shared_ready(hold: bool) {
+    let (state, context) = if hold {
+        (Shared::Ready, Ok(None))
+    } else {
+        eprintln!("webview: the shared storage is not usable: its pages stay closed");
+        (Shared::Blocked, Err(()))
+    };
+    let before = match storages().as_mut() {
+        Some(all) => std::mem::replace(&mut all.shared, state),
+        None => return,
+    };
+    if let Shared::Opening(waiters) = before {
+        for waiter in waiters {
+            waiter(context.clone());
+        }
+    }
+}
+
+/// Whether the pages of the shared storage stay closed because a hardening preference does not
+/// hold in it.
+pub fn shared_storage_blocked() -> bool {
+    storages()
+        .as_ref()
+        .is_some_and(|all| matches!(all.shared, Shared::Blocked))
 }
 
 /// CEF opened the context of `id` (`None`: it failed): the waiting pages get it.
@@ -291,6 +336,51 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// Asks for the shared storage; the receiver gets whether the page may open.
+    fn ask_shared() -> std::sync::mpsc::Receiver<bool> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        with_context(
+            None,
+            Box::new(move |context| tx.send(context.is_ok()).unwrap()),
+        );
+        rx
+    }
+
+    /// The tests of the shared storage use the one [`STORAGES`] of the process: one at a time.
+    static ONE_PROFILE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn shared_pages_wait_for_the_hardening_check_and_follow_its_result() {
+        let _one = ONE_PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        let root = profile("shared");
+        for hold in [false, true] {
+            open(&root);
+            let waiting = ask_shared();
+            assert!(waiting.try_recv().is_err(), "opened before the check");
+            shared_ready(hold);
+            assert_eq!(waiting.try_recv(), Ok(hold));
+            assert_eq!(ask_shared().try_recv(), Ok(hold), "a later page");
+            assert_eq!(shared_storage_blocked(), !hold);
+        }
+        close();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_preference_that_does_not_hold_keeps_shared_pages_closed() {
+        let _one = ONE_PROFILE.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+        let root = profile("unhardened");
+        open(&root);
+        let waiting = ask_shared();
+        // No context to set the preferences in: none of them holds.
+        runtime::open_shared_storage(None);
+        assert_eq!(waiting.try_recv(), Ok(false));
+        assert!(shared_storage_blocked());
+        close();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

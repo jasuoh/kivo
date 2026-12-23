@@ -142,6 +142,20 @@ pub fn page_may_close(
             .any(|s| s.pinned.iter().chain(&s.tabs).any(|t| t.id == tab_id))
 }
 
+/// What to tell the user when `tab_id` has no page because the shared storage is blocked
+/// (`shared_blocked`, [`kivo_webview::shared_storage_blocked`]); a space with its own storage is
+/// not affected.
+pub fn blocked_storage_notice(
+    state: &State,
+    tab_id: &str,
+    shared_blocked: bool,
+) -> Option<&'static str> {
+    (shared_blocked && state.storage_of_tab(tab_id).is_none()).then_some(
+        "This page stays closed: some privacy settings could not be applied. \
+         Restart Kivo or install the latest version.",
+    )
+}
+
 /// Whether a download that starts in `tab_id` leaves it empty: a page opened the tab at the file
 /// (`target="_blank"`) and nothing committed in it. A popup opened at `about:blank` counts as
 /// committed from the start (its opener can have written content into it) and stays. So does a
@@ -1163,6 +1177,32 @@ mod tests {
         assert!(navigation_pending(&state, &committed, true, tab));
         assert!(navigation_pending(&state, &committed, false, tab));
         assert!(!navigation_pending(&state, &committed, true, "gone"));
+    }
+
+    #[test]
+    fn a_blocked_shared_storage_is_explained_only_in_its_own_tabs() {
+        let (mut state, ids) = with_tabs(&["a.example"]);
+        assert_eq!(state.storage_of_tab(&ids[0]), None, "the shared storage");
+        let notice = blocked_storage_notice(&state, &ids[0], true).expect("a notice");
+        assert!(notice.contains("privacy settings"), "{notice}");
+        assert_eq!(blocked_storage_notice(&state, &ids[0], false), None);
+
+        state
+            .apply(Command::NewSpace {
+                name: "Own logins".into(),
+                color: state.spaces[0].color.clone(),
+                icon: state.spaces[0].icon,
+                isolated: true,
+            })
+            .unwrap();
+        state
+            .apply(Command::NewTab {
+                input: Some("b.example".into()),
+            })
+            .unwrap();
+        let isolated = visible_tabs(&state)[0].clone();
+        assert!(state.storage_of_tab(&isolated).is_some());
+        assert_eq!(blocked_storage_notice(&state, &isolated, true), None);
     }
 
     #[test]
