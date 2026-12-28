@@ -20,9 +20,6 @@ changes=$(git status --porcelain --untracked-files=no)
   exit 1
 }
 
-lists=$(mktemp -d)
-trap 'rm -rf "$lists"' EXIT
-DATA_DIR=$lists python3 scripts/fetch_filters.py
 # The version the browser compares with later releases (app/src/new_version.rs): the tag.
 # A trial build without one says so: SUVO_VERSION=none.
 version=${SUVO_VERSION:-$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || true)}
@@ -35,6 +32,10 @@ else
     "tag, or set SUVO_VERSION=none for a trial build" >&2
   exit 1
 fi
+
+lists=$(mktemp -d)
+trap 'rm -rf "$lists"' EXIT
+DATA_DIR=$lists python3 scripts/fetch_filters.py
 cargo build --release --locked -p suvo
 FILTERS_DIR=$lists/filters scripts/package.sh "${CARGO_TARGET_DIR:-$root/target}/release" "$out"
 (cd "$out" && sha256sum suvo-linux-x86_64.tar.xz | tee SHA256SUMS)
