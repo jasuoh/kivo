@@ -13,6 +13,7 @@ mod filter_update;
 mod filters;
 mod history;
 mod menu;
+mod print;
 mod session;
 mod tabs;
 mod upload;

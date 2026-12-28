@@ -315,6 +315,7 @@ fn page_command(k: &gpui::Keystroke, cx: &App) -> Option<Command> {
         ("+" | "=" | "add", true, _, false) => zoom(Zoom::In),
         ("-" | "_" | "subtract", true, _, false) => zoom(Zoom::Out),
         ("0", true, false, false) => zoom(Zoom::Reset),
+        ("p", true, false, false) => Some(Command::Print),
         _ => None,
     }
 }
