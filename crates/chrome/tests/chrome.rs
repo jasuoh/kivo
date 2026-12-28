@@ -1924,11 +1924,26 @@ async fn four_pinned_tabs_share_one_row_and_show_their_name(cx: &mut TestAppCont
     assert!(tiles[..4].iter().all(|t| t.top() == tiles[0].top()));
     assert!(tiles[4].top() > tiles[3].bottom());
 
-    assert!(h.cx.debug_bounds("pin-tooltip").is_none());
+    assert!(h.cx.debug_bounds("tooltip").is_none());
     h.cx.simulate_mouse_move(tiles[1].center(), None, Modifiers::none());
     h.cx.executor().advance_clock(Duration::from_secs(2));
     h.cx.run_until_parked();
-    assert!(h.cx.debug_bounds("pin-tooltip").is_some());
+    assert!(h.cx.debug_bounds("tooltip").is_some());
+}
+
+#[gpui::test]
+async fn icon_buttons_show_their_name_while_the_pointer_rests(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.org"]), cx).await;
+    for button in ["open-settings", "back", "shield", "space-0"] {
+        h.cx.simulate_mouse_move(gpui::point(px(0.), px(0.)), None, Modifiers::none());
+        h.cx.run_until_parked();
+        assert!(h.cx.debug_bounds("tooltip").is_none(), "before {button}");
+        let at = h.bounds(button).center();
+        h.cx.simulate_mouse_move(at, None, Modifiers::none());
+        h.cx.executor().advance_clock(Duration::from_secs(2));
+        h.cx.run_until_parked();
+        assert!(h.cx.debug_bounds("tooltip").is_some(), "{button}");
+    }
 }
 
 fn first_run() -> State {
