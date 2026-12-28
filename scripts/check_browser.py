@@ -18,6 +18,9 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     closed       and when its opener's tab closes
     crash        a killed renderer shows the notice, and a reload brings the page back
     worker       the shield blocks a service worker in a space with its own storage
+    collapsed    elements the shield blocked are hidden: images, frames, those a redirect led to a
+                 blocked address, those added later; and no listener stays behind for each of them
+    leave        "Leave site?" counts for the page that is left, not for the address typed
     written      a tab whose empty page its opener wrote into stays when it starts a download
     certificate  the warning page about a certificate does not offer "enhanced protection"
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
@@ -95,6 +98,41 @@ PAGES = {
         const act = command => {{
           if (command == 'navigate frame') document.querySelector('iframe').src = '/upload?later';
         }}</script>""" + BEAT,
+    # Reports the ids of the elements still visible, and how many listeners for errors are left.
+    "/collapsed": """<title>collapsed</title><script>
+        let listeners = 0;
+        const [add, remove] = [addEventListener, removeEventListener];
+        window.addEventListener = (type, ...rest) => {
+          listeners += type == 'error'; add.call(window, type, ...rest) };
+        window.removeEventListener = (type, ...rest) => {
+          listeners -= type == 'error'; remove.call(window, type, ...rest) };
+        </script><body>
+        <img id=missing src=/missing.png alt=missing>
+        <img id=good src=/good.svg>
+        <img id=sometimes src=/redirect?lazy alt=ad>
+        <img id=lazy src=/redirect?lazy loading=lazy alt=lazy
+             style="position:absolute;top:30000px">
+        <img id=image src=/tracker.js?image alt=ad>
+        <iframe id=frame src=/tracker.js?frame></iframe>
+        <img id=moved-image src=/redirect?image alt=ad>
+        <iframe id=moved-frame src=/redirect?frame></iframe>
+        <iframe id=holder srcdoc="<img id=inner src=/tracker.js?inner alt=ad>"></iframe>
+        <script>
+        const image = (id, address) => Object.assign(new Image(), {id, alt: 'ad', src: address});
+        const early = image('early', '/tracker.js?early');
+        early.onerror = () => setTimeout(() => document.body.append(early), 300);
+        for (let i = 0; i < 30; i++) document.body.append(image('many' + i, '/tracker.js?' + i));
+        setTimeout(() => document.body.append(image('again', '/tracker.js?image')), 6000);
+        const act = () => {};
+        setInterval(() => {
+          const inner = document.getElementById('holder').contentDocument;
+          const all = [...document.querySelectorAll('img, iframe'), ...inner.images];
+          fetch('/shown?' + (document.getElementById('again') ? 'late' : 'soon') + '&' + listeners +
+            '&' + all.filter(e => e.checkVisibility()).map(e => e.id).join());
+        }, 200)</script>""" + BEAT,
+    "/leave": f"""<title>leave</title><div {FILL} onclick="fetch('/asked').then(() => {{
+          alert(1); alert(2); fetch('/answered') }})">ask</div><script>addEventListener('beforeunload', e => e.preventDefault());
+        const act = () => {{}}</script>""" + BEAT,
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
@@ -122,6 +160,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         site.hits.append(self.path)
         if path.startswith("/beat"):
             self.answer(site.command, "text/plain")
+        elif path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/tracker.js?redirected")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif path == "/good.svg":
+            self.answer("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
+                        "image/svg+xml")
         elif path == "/worker.js":
             self.answer(WORKER, "text/javascript")
         else:
@@ -431,6 +477,52 @@ def closed(browser: Browser, site: Site) -> None:
     kept_page_ended(browser, site, "/beat/kept")
 
 
+def collapsed(browser: Browser, site: Site) -> None:
+    def report(start: str) -> list[str]:
+        """The latest report: the listeners, and the visible elements."""
+        return next((h.split("&")[1:] for h in reversed(list(site.hits)) if h.startswith(start)), [])
+
+    browser.wait("the page never opened", lambda: report("/shown?soon"), 60)
+    # `lazy` did not load yet: its address led to a blocked one only for another image so far.
+    clean = {"missing", "good", "holder", "lazy"}
+
+    def only_clean() -> bool:
+        return set(report("/shown?")[1].split(",")) == clean
+
+    try:
+        browser.wait("blocked elements stay", only_clean)
+    except CheckError as error:
+        raise CheckError(f"{error}: {report('/shown?')[1]}") from None
+    check("only elements that are not blocked are visible", True)
+    browser.wait("the later image was never added", lambda: report("/shown?late"))
+    browser.wait("a blocked address is not hidden again later", only_clean)
+    check("a blocked address is hidden again later", True)
+    check("scripts listened", any(h.startswith("/shown?") and h.split("&")[1] != "0"
+                                  for h in list(site.hits)))
+    browser.wait("listeners stay", lambda: report("/shown?")[0] == "0")
+    check("no listener stays", True)
+    check("the shield blocked them", not site.count("/tracker.js"))
+
+
+def leave(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/leave?visible"), 60)
+    browser.click_until("the click never arrived", lambda: site.count("/asked"))
+    time.sleep(1)
+    browser.key("Return")
+    time.sleep(1)
+    # The second dialog offers to allow no more of them: ticks the box, then OK.
+    for key in ["shift+Tab", "space", "Tab", "Return"]:
+        browser.key(key)
+        time.sleep(0.3)
+    browser.wait("the dialogs stay open", lambda: site.count("/answered"))
+    browser.key("ctrl+l")
+    # Another site than 127.0.0.1, which the tab shows as its address before the page is left.
+    xdotool("type", f"http://localhost:{site.server_address[1]}/plain")
+    browser.key("Return")
+    browser.wait("the page still asks", lambda: site.count("/beat/plain"))
+    check("a page that may ask no more is left without asking", True)
+
+
 def written(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/writer?visible"), 60)
     browser.click_until("the click never started the download", lambda: site.files)
@@ -611,6 +703,8 @@ CHECKS = {
     spaces: ["/here?first", "/here?second"],
     navigated: ["/opener", "/plain"],
     closed: ["/opener", "/plain"],
+    collapsed: ["/collapsed"],
+    leave: ["/leave"],
     written: ["/writer"],
     certificate: ["/plain"],
     crash: ["/plain"],
