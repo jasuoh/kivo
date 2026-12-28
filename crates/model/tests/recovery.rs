@@ -303,6 +303,22 @@ fn bookmarks_of_a_space_the_session_lacks_go_to_no_other_space_but_to_the_backup
         let backup = profile.json("bookmarks.json.bak").to_string();
         assert!(backup.contains("b.example"));
         assert!(!profile.load().damaged, "said once");
+
+        // Another space goes: the backup is all that is left of this one.
+        let mut state = read.state;
+        let space = Command::NewSpace {
+            name: "Other".into(),
+            color: "#112233".into(),
+            icon: Icon::Work,
+            isolated: false,
+        };
+        state.apply(space).unwrap();
+        let written = state.clone();
+        let space_id = state.active_space_id.clone();
+        state.apply(Command::DeleteSpace { space_id }).unwrap();
+        let path = profile.path("session.json");
+        state.forget_deleted_spaces(&path, &written).unwrap();
+        assert!(profile.path("bookmarks.json.bak").exists());
     }
 }
 

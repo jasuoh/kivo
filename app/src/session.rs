@@ -88,8 +88,8 @@ impl Session {
             }) => {
                 let state = restored(state);
                 let notice = damaged.then_some(
-                    "Some saved tabs, bookmarks or settings could not be read. \
-                     The old file is kept in the profile folder.",
+                    "Some saved tabs, bookmarks or settings do not fit this version and were left \
+                     out. The old file is kept in the profile folder.",
                 );
                 (state.clone(), Some(state), Some(repair), notice)
             }

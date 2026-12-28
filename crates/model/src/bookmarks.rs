@@ -39,25 +39,25 @@ pub(crate) fn save(state: &State, session: &Path) -> io::Result<()> {
     write_atomic(&path, &serde_json::to_vec(&marks)?)
 }
 
-/// Deletes the copies and backups that hold bookmarks of a space `state` does not have: with a space
-/// go its bookmarks. One that cannot be read may hold some.
-pub(crate) fn forget_deleted(state: &State, session: &Path) -> io::Result<()> {
+/// Deletes the copies and backups with bookmarks of a space that `written` had and `state` has not:
+/// with a space go its bookmarks. One that cannot be read may hold some. A copy also goes for any
+/// other unknown space, because the bookmarks in use may have been adopted from it ([`load`]); a
+/// backup does not, because it may be all that is left of that space.
+pub(crate) fn forget_deleted(state: &State, written: &State, session: &Path) -> io::Result<()> {
     let path = file(session);
-    let kept = [".copy", ".bak"]
-        .into_iter()
-        .flat_map(|suffix| (0..KEPT).map(move |n| (suffix, n)));
-    for (suffix, n) in kept {
-        let copy = copy_path(&path, suffix, n);
-        let bytes = match fs::read(&copy) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        let spaces = serde_json::from_slice::<BTreeMap<String, Value>>(&bytes);
-        if spaces.is_ok_and(|spaces| spaces.keys().all(|id| state.has_space(id))) {
-            continue;
+    for (suffix, any_unknown) in [(".copy", true), (".bak", false)] {
+        for copy in (0..KEPT).map(|n| copy_path(&path, suffix, n)) {
+            let bytes = match fs::read(&copy) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            let goes = |id: &String| !state.has_space(id) && (any_unknown || written.has_space(id));
+            let spaces = serde_json::from_slice::<BTreeMap<String, Value>>(&bytes);
+            if spaces.is_err() || spaces.is_ok_and(|spaces| spaces.keys().any(goes)) {
+                fs::remove_file(copy)?;
+            }
         }
-        fs::remove_file(copy)?;
     }
     Ok(())
 }

@@ -74,7 +74,7 @@ impl State {
         if written.spaces.iter().all(|s| self.has_space(&s.id)) {
             return Ok(());
         }
-        bookmarks::forget_deleted(self, path)
+        bookmarks::forget_deleted(self, written, path)
     }
 
     /// Reads the state from `path` and the bookmarks next to it, and writes nothing. A missing file
