@@ -166,6 +166,16 @@ impl Chrome {
         self.settings.as_ref().is_some_and(|s| !s.first_run)
     }
 
+    /// The user asked for a page outside the chrome (a click on its notification): closes the
+    /// command bar and the settings, which would keep the keys or cover it. The app calls this
+    /// before it shows and focuses the page.
+    pub fn uncover_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_command_bar(window, cx);
+        if self.is_settings_open() {
+            self.close_settings(cx);
+        }
+    }
+
     /// Opens the settings page, or closes it. Not during the first-run screen.
     pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_command_bar(window, cx);
@@ -455,6 +465,7 @@ impl Chrome {
                 .occlude()
                 .overflow_y_scroll()
                 .bg(ground)
+                .when(!first_run, |d| d.rounded(px(t.radius.card)))
                 .flex()
                 .flex_col()
                 .items_center()

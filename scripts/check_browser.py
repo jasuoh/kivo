@@ -67,7 +67,7 @@ from check_network import CheckError, stop
 FILE_SIZE = 2_000_000
 # `danger` in crates/chrome/themes/default.toml: the dot in the chrome's notices. No page here
 # uses it.
-NOTICE_COLOR = 0xF0766A
+NOTICE_COLOR = 0xC8402F
 
 # Of the warning page: the box about "enhanced protection", and the button "Back to safety".
 ENHANCED_COLOR, BACK_COLOR = 0xF8F9FA, 0x1A73E8
@@ -451,6 +451,9 @@ def images(browser: Browser, site: Site) -> None:
             browser.wait(f"page {color:06x} {round_}: not on the screen",
                          lambda: screen_has(color, 700, 400, 1, 1), 10)
     check("hidden pages are on the screen again when their tab is shown", True)
+    # The page area ends at (241, 791), right of the sidebar and above the card's margin.
+    check("the page's bottom corners are round", screen_has(COLORS[0], 700, 790, 1, 1)
+          and not screen_has(COLORS[0], 241, 790, 1, 1))
 
 
 def keys(browser: Browser, site: Site) -> None:
@@ -692,7 +695,7 @@ def crash(browser: Browser, site: Site) -> None:
     site.hits.clear()
     time.sleep(1)
     check("the page is not reloaded on its own", not site.hits)
-    xdotool("mousemove", "85", "22", "click", "1")  # the reload button
+    xdotool("mousemove", "323", "30", "click", "1")  # the reload button
     browser.wait("a reload did not bring the page back", lambda: site.count("/beat/plain"))
     check("a reload brings the page back", True)
     time.sleep(1)

@@ -16,6 +16,7 @@ mod hints;
 pub mod keys;
 mod log;
 mod menu;
+mod notification_click;
 mod page;
 mod permission;
 pub mod policy;

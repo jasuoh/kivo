@@ -1,5 +1,5 @@
 //! Notices a page asking for the Widevine key system, so the chrome can offer protected content
-//! (#89). The only signal any page can send to the browser, and it carries nothing:
+//! (#89). One of two signals a page can cause (the other: `notification_click.rs`); it carries nothing:
 //!
 //! - Renderer process, only while protected content is not allowed (without
 //!   [`ALLOWED_SWITCH`]): when a main frame's script context is created, before the page's own
@@ -11,9 +11,9 @@
 //!   nothing a page can enumerate or call directly. Trade-off: a page can tell the method is
 //!   wrapped (`toString()` of a proxy names no function, `===` with a saved reference fails);
 //!   `docs/privacy.md` says so.
-//! - Browser process: `page.rs` accepts this one message name ([`accept`]): only from the
+//! - Browser process: `page.rs` accepts this message name ([`accept`]): only from the
 //!   browser's current main frame, at most once per page load, origin from CEF's frame URL
-//!   (never data from the message). Every other renderer message is dropped unread.
+//!   (never data from the message). Every renderer message but these two is dropped unread.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -86,10 +86,13 @@ wrap_render_process_handler! {
             crate::device_names::install(context);
             // Iframes never prompt (EME's permissions policy defaults to 'self'; the browser
             // drops their messages anyway), so they keep the untouched method.
-            if frame.is_none_or(|f| f.is_main() != 1) || protected_content_allowed() {
+            if frame.is_none_or(|f| f.is_main() != 1) {
                 return;
             }
-            install(context);
+            crate::notification_click::install(context);
+            if !protected_content_allowed() {
+                install_with_message(context, WRAPPER, MESSAGE);
+            }
         }
     }
 }
@@ -100,15 +103,16 @@ fn protected_content_allowed() -> bool {
         .is_some_and(|cl| cl.has_switch(Some(&CefString::from(ALLOWED_SWITCH))) == 1)
 }
 
-/// Wraps `requestMediaKeySystemAccess` in `context`. Failures leave the page as it was.
-fn install(context: &mut V8Context) {
-    let mut handler = EmeNotify::new();
+/// Runs the function `wrapper` in `context` with a native function that sends `message` to the
+/// browser process. Failures leave the page as it was.
+pub(crate) fn install_with_message(context: &mut V8Context, wrapper: &str, message: &'static str) {
+    let mut handler = SendMessage::new(message);
     let Some(notify) =
         v8_value_create_function(Some(&CefString::from("notify")), Some(&mut handler))
     else {
         return;
     };
-    if let Some(wrapper) = evaluate(context, WRAPPER) {
+    if let Some(wrapper) = evaluate(context, wrapper) {
         wrapper.execute_function_with_context(Some(context), None, Some(&[Some(notify)]));
     }
 }
@@ -128,7 +132,9 @@ pub(crate) fn evaluate(context: &mut V8Context, script: &str) -> Option<V8Value>
 }
 
 wrap_v8_handler! {
-    struct EmeNotify;
+    struct SendMessage {
+        message: &'static str,
+    }
 
     impl V8Handler {
         fn execute(
@@ -139,9 +145,9 @@ wrap_v8_handler! {
             _retval: Option<&mut Option<V8Value>>,
             _exception: Option<&mut CefString>,
         ) -> i32 {
-            // The arguments are ignored: the message says only "a page here asked".
+            // The arguments are ignored: the message says only that it happened in this page.
             if let Some(frame) = v8_context_get_current_context().and_then(|c| c.frame())
-                && let Some(mut message) = process_message_create(Some(&CefString::from(MESSAGE)))
+                && let Some(mut message) = process_message_create(Some(&CefString::from(self.message)))
             {
                 frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
             }

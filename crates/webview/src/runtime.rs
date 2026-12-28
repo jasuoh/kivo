@@ -1,11 +1,11 @@
 //! CEF start-up and shutdown for off-screen rendering: sub-processes through the same binary,
 //! a private profile, `crates/hardening` applied, and no JavaScript-to-native bridge (no V8
-//! extension, no message router, no custom scheme, no message a page controls), with one
-//! narrow exception (#89, `eme.rs`): while protected content is not allowed, the render process
-//! handler wraps `requestMediaKeySystemAccess` in main frames so a Widevine request sends one
-//! argument-free process message. The browser reads only its name, only from the current main
-//! frame, once per page load, and takes the origin from CEF; every other renderer message is
-//! dropped unread.
+//! extension, no message router, no custom scheme, no message a page controls), with two narrow
+//! exceptions: argument-free process messages from wrappers that the render process handler puts
+//! into main frames. One says that a page asked for Widevine (#89, `eme.rs`), the other that the user
+//! clicked a notification of the page (#174, `notification_click.rs`). The browser reads only the
+//! name, only from the current main frame, and takes the origin from CEF; every other renderer
+//! message is dropped unread.
 
 use std::collections::HashMap;
 use std::fmt;

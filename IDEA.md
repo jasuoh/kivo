@@ -21,7 +21,7 @@ The product scope on one page. Fill it in together at the start, before `/projec
 What can a user do with the first release? Write it as 3–6 steps someone can watch.
 
 1. Start the browser: no network request happens until they type something.
-2. Press Ctrl+T, type a site or a search, land on it with ads and trackers blocked (counter in the sidebar).
+2. Press Ctrl+T, type a site or a search, land on it with ads and trackers blocked (counter above the page).
 3. Open DevTools with F12 and inspect the page with the full Chromium DevTools.
 4. Create a second space with its own colour, drag a tab there, pin it.
 5. Put two tabs side by side in split view; toggle compact mode.

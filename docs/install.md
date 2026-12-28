@@ -71,8 +71,8 @@ tabs, bookmarks and logins.
 - Videos that a site offers only as H.264 or AAC do not play.
 - Location and sharing the screen are refused for every site. Camera and microphone work, but not for a
   call embedded from another site.
-- Notifications come only from sites open in a tab. A click on one does not show its tab, and its button
-  "Settings" does nothing: the sites are in Suvo's own settings.
+- Notifications come only from sites open in a tab. A click on one shows its tab, except for sites
+  whose service worker shows it. Its button "Settings" does nothing: the sites are in Suvo's own settings.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - Extensions only for DevTools (see above), no sync, no import from other browsers.
 - Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only
