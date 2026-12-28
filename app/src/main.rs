@@ -25,7 +25,7 @@ use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use suvo_chrome::Assets;
 use suvo_model::{Command, State};
-use suvo_webview::ComponentOptIns;
+use suvo_webview::{ComponentOptIns, InitError};
 
 use crate::browser::Browser;
 use crate::filters::FilterLists;
@@ -50,9 +50,14 @@ fn main() -> ExitCode {
     if !state.protected_content {
         remove_widevine_cdm(&root);
     }
-    if let Err(error) = suvo_webview::initialize_with_profile(&root) {
-        eprintln!("{error}");
-        return ExitCode::FAILURE;
+    match suvo_webview::initialize_with_profile(&root) {
+        Ok(()) => {}
+        // Not a failure: a program that opened a link here would report one, or try another browser.
+        Err(InitError::AlreadyRunning) => return ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
     }
     let filter_lists = FilterLists::new(
         std::env::current_exe().ok(),
@@ -75,6 +80,8 @@ fn main() -> ExitCode {
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // The name of the app menu entry (`scripts/menu-entry.sh`): the desktop finds its icon.
+            app_id: Some("suvo".into()),
             ..Default::default()
         };
         cx.on_window_closed(|cx, _| cx.quit()).detach();

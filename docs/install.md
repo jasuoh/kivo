@@ -12,6 +12,7 @@ Download `suvo-linux-x86_64.tar.xz` and `SHA256SUMS` into one folder, then:
 sha256sum -c SHA256SUMS                               # must say: OK
 sudo tar -xJf suvo-linux-x86_64.tar.xz -C /opt        # creates /opt/suvo
 sudo chmod 4755 /opt/suvo/chrome-sandbox              # see "The sandbox"
+/opt/suvo/menu-entry.sh                               # optional: into your app menu
 /opt/suvo/suvo
 ```
 
@@ -19,6 +20,13 @@ Start it as your normal user, never with `sudo`.
 
 Uploading files and printing need `xdg-desktop-portal` with the backend of your desktop. GNOME, KDE Plasma and
 most other desktops install it by default.
+
+## App menu and default browser
+
+`menu-entry.sh` adds Suvo with its icon to your app menu. After that you can choose it as your default
+browser in the settings of your desktop, or with
+`xdg-settings set default-web-browser suvo.desktop`. Links from other programs then open in the running
+window. Run the script again if you move the folder.
 
 ## The sandbox
 
@@ -37,8 +45,9 @@ Do not start Suvo with `--no-sandbox`: every page could then reach your files.
 There is no automatic update. Suvo tells you when its Chromium is older than 60 days. To update,
 delete `/opt/suvo` and install the new archive the same way; your profile stays.
 
-Your profile is `~/.local/share/suvo` (`$XDG_DATA_HOME/suvo` if that is set). To remove Suvo, delete
-`/opt/suvo`, and the profile if you no longer want your tabs, bookmarks and logins.
+Your profile is `~/.local/share/suvo` (`$XDG_DATA_HOME/suvo` if that is set). To remove Suvo, run
+`/opt/suvo/menu-entry.sh --remove` and delete `/opt/suvo`, and the profile too if you no longer want your
+tabs, bookmarks and logins.
 
 ## Known limits of the beta
 
