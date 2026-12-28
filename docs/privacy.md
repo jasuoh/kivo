@@ -311,7 +311,7 @@ through Google's servers, so pages do not have them.
 
 A page does not learn which cameras, microphones and speakers you have before it may use them (#173):
 `enumerateDevices()` answers with one of each kind, without a name or an id, whether you have one or
-not. Once the page got a camera or a microphone, it sees the names of that kind, until it is reloaded
+not. In a frame that may not run scripts the method is missing. Once the page got a camera or a microphone, it sees the names of that kind, until it is reloaded
 or left; the microphone opens the speakers too. A remembered site also sees them only after it asked
 for the device, which then needs no prompt.
 
@@ -321,6 +321,9 @@ that, so Kivo wraps `enumerateDevices` and `getUserMedia` in every frame
 
 - A page can tell that the methods are wrapped, as with protected content (above).
 - On a computer without a camera, a page may offer video and get an error when it asks for the camera.
+- A page that fills its stack to keep the wrapper out of a new frame is ended, like after a crash.
+- Without a prompt, a page can still ask for a camera with impossible properties and learn from the
+  error that none fits. That is Chromium's own behaviour; it gives no names.
 - A page you gave only the microphone can still read the names of the cameras, and the other way
   round, if it is built to get around the wrapper.
 - A page that uses the old `navigator.getUserMedia` gets picture and sound, but no names.

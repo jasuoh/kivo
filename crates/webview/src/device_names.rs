@@ -17,12 +17,12 @@
 
 use cef::*;
 
-/// Returns nothing. It takes every built-in it needs before the page can replace it, and nothing the
+/// Returns `true` once the list is safe. It takes every built-in it needs before the page can replace it, and nothing the
 /// page replaced later gets hold of a real device.
 const WRAPPER: &str = r#"(function () {
   'use strict';
   // Only secure pages have it. The names `MediaDevices` and `MediaDeviceInfo` do not exist this early.
-  if (!navigator.mediaDevices) return;
+  if (!navigator.mediaDevices) return true;
   const { apply, defineProperty, getPrototypeOf } = Reflect;
   const methods = getPrototypeOf(navigator.mediaDevices);
   const { create } = Object;
@@ -52,13 +52,11 @@ const WRAPPER: &str = r#"(function () {
     defineProperty(methods, name, desc);
   };
   wrap('getUserMedia', (target, self, args) => {
-    const promise = apply(target, self, args);
-    // Before the page's own reaction, which may ask for the list at once.
-    apply(then, promise, [(stream) => {
+    return apply(then, apply(target, self, args), [(stream) => {
       if (apply(getAudioTracks, stream, []).length) audio = true;
       if (apply(getVideoTracks, stream, []).length) video = true;
-    }, () => {}]);
-    return promise;
+      return stream;
+    }]);
   });
   wrap('enumerateDevices', (target, self, args) => {
     if (!audio && !video) {
@@ -87,11 +85,46 @@ const WRAPPER: &str = r#"(function () {
       return list;
     }]);
   });
+  return true;
 })"#;
 
-/// Wraps the two methods in `context`, a page's new script context.
+/// Wraps the two methods in `context`, a page's new script context. A page can make that fail: in a
+/// frame that may not run scripts (`sandbox`), whose methods the page around it can still call, and
+/// with a stack that is almost full. Then the context gets no `enumerateDevices` at all, and if even
+/// that fails, the renderer ends, which
+/// the user sees as a crashed page.
 pub(crate) fn install(context: &mut V8Context) {
-    if let Some(wrapper) = crate::eme::evaluate(context, WRAPPER) {
-        wrapper.execute_function_with_context(Some(context), None, None);
+    let wrapped = crate::eme::evaluate(context, WRAPPER)
+        .and_then(|wrapper| wrapper.execute_function_with_context(Some(context), None, None))
+        .is_some_and(|done| done.is_bool() == 1 && done.bool_value() == 1);
+    if !wrapped && !remove(context) {
+        eprintln!("webview: cannot hide the names of devices from a page, ending it");
+        std::process::abort();
     }
+}
+
+/// Deletes `enumerateDevices` without running a script; whether it is gone.
+fn remove(context: &mut V8Context) -> bool {
+    if context.enter() != 1 {
+        return false;
+    }
+    let method = CefString::from("enumerateDevices");
+    let get = |object: &V8Value, name: &str| object.value_bykey(Some(&CefString::from(name)));
+    let gone = context
+        .global()
+        .and_then(|window| get(&window, "navigator"))
+        .and_then(|navigator| get(&navigator, "mediaDevices"))
+        .is_some_and(|devices| {
+            if devices.is_object() != 1 {
+                // Not a secure page.
+                return devices.is_undefined() == 1;
+            }
+            get(&devices, "__proto__").is_some_and(|methods| {
+                methods.is_object() == 1
+                    && methods.delete_value_bykey(Some(&method)) == 1
+                    && devices.has_value_bykey(Some(&method)) == 0
+            })
+        });
+    context.exit();
+    gone
 }

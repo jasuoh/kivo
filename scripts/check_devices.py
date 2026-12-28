@@ -94,6 +94,29 @@ const act = {{
     delete Array.prototype.then;
     say('names', fields(seen.length ? seen : list));
   }},
+  // A frame without scripts, whose methods this page can call; and one made with an almost full stack.
+  o: () => {{
+    const frame = document.createElement('iframe');
+    frame.sandbox = 'allow-same-origin';
+    document.body.append(frame);
+    const media = frame.contentWindow.navigator.mediaDevices;
+    media.enumerateDevices ? names('names', media) : say('names', 'none');
+  }},
+  k: () => {{
+    const found = [];
+    const dig = () => {{
+      try {{ dig() }} catch {{}}
+      if (found.length > 40) return;
+      try {{
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        found.push(frame.contentWindow.navigator.mediaDevices);
+      }} catch {{}}
+    }};
+    dig();
+    Promise.all(found.map(m => m.enumerateDevices ? m.enumerateDevices() : [])).then(
+      lists => say('deep', fields(lists.flat().filter(d => d.label || d.deviceId || d.groupId))));
+  }},
   m: () => ask('both', navigator.mediaDevices.getUserMedia({{audio: true}}).then(s => stream = s)),
   g: () => ask('location', new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, no))),
   r: () => location.reload(),
@@ -251,6 +274,7 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     check("nor does it get names of devices", not named(said("frame-names")[0]))
     for how, name in [("", "n"), (" through a new document", "i"), (" through a changed array", "t")]:
         check(f"no names of devices{how}", not named(answered("names", name)))
+    check("no list in a frame without scripts", answered("names", "o") == "none")
 
     check("Block refuses", answer("Block") == "NotAllowedError")
     check("the page cannot ask again", answered("both", "a") == "NotAllowedError"
@@ -313,6 +337,11 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     wait("the session file does not have it", lambda: json.loads(session.read_text()).get(
         "siteDevices") == [{"origin": url, "allowed": {"camera": True, "microphone": True},
                             "blocked": {}}])
+    key("k", 3)
+    key("x", 1)
+    gone = said("key")[-1] != "x"
+    check("no names of devices with a full stack: the page is ended",
+          gone and not said("deep") or said("deep") == ["[]"])
     if shots:
         key("ctrl+comma", 1)
         shot("settings")
