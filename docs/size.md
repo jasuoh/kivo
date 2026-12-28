@@ -65,7 +65,7 @@ crates in the binary (`scripts/crate_licenses.py`, 0.9 MB unpacked). Only en-US 
 
 CI never calls external services, so the CI job `package` packages the committed sample list
 (`FILTERS_DIR=data/sample/filters`, 1 KB): it checks the copy and credits step, and its sizes
-(343 MB / 111 MB, whole MB) are about 6 MB unpacked and 2 MB compressed below a real package. Keep that
+are about 6 MB unpacked and 2 MB compressed below a real package. Keep that
 headroom in mind when the CI numbers approach the budget.
 
 What makes it small:

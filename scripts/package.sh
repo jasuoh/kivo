@@ -59,7 +59,7 @@ ubo="uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAsse
   for list in "${lists[@]}"; do
     name=$(basename "$list")
     # The download date; the upstream date too when the header has a real one.
-    fetched=$(date -r "$list" +%F)
+    fetched=$(date -u -r "$list" +%F)
     upstream=$(grep -m1 '^! Last modified: .*[0-9]' "$list" | sed 's/^! Last modified: //; s/\r$//' || true)
     dates="fetched $fetched${upstream:+, upstream last modified $upstream}"
     case $name in
