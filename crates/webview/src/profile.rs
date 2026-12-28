@@ -101,6 +101,15 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Copies a program for a test that runs the copy. Another process writes it: if this one did, a
+/// program that another test starts at that moment would inherit the open file, and Linux refuses to
+/// run a file that is open for writing.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn copy_program(from: &str, to: &Path) {
+    let copied = std::process::Command::new("cp").arg(from).arg(to).status();
+    assert!(copied.unwrap().success());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,7 +244,7 @@ mod tests {
         // A running program with the old binary's name holds Chromium's lock.
         let exe = base.join("kivo-bin/kivo");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::copy("/bin/sleep", &exe).unwrap();
+        copy_program("/bin/sleep", &exe);
         let mut running = std::process::Command::new(&exe).arg("60").spawn().unwrap();
         let lock = old.join("SingletonLock");
         symlink(format!("my-host-{}", running.id()), &lock).unwrap();

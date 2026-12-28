@@ -444,7 +444,7 @@ mod tests {
         let root = profile("running");
         mark(&root, Some("a")).unwrap();
         let exe = root.join("suvo");
-        std::fs::copy("/bin/sleep", &exe).unwrap();
+        profile::copy_program("/bin/sleep", &exe);
         let mut running = std::process::Command::new(&exe).arg("60").spawn().unwrap();
         std::os::unix::fs::symlink(format!("host-{}", running.id()), root.join("SingletonLock"))
             .unwrap();

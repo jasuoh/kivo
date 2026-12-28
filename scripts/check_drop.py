@@ -12,7 +12,8 @@ the page learns no name before the drop, and then gets exactly those files; a dr
 it nothing, nor one whose tab is hidden; a drop right after the start, or after a key press, works
 (only the very first drag of a browser may need a moment more); files dropped beside the area do not
 leave the page; the page gets no lasting access to them; a folder, or more files than the list holds,
-are refused with a notice; and files that arrive after the drop are not handed over by a later click.
+are refused with a notice; files that arrive after the drop are not handed over by a later click; and
+a button that was down while its tab was hidden neither costs a drop nor its own release.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
 `--no-sandbox`). Never contacts anything but 127.0.0.1.
@@ -182,6 +183,31 @@ def run(files: Path, shots: Path | None) -> None:
     xdotool("mouseup", "1")
     wait("the page does not see the release outside", lambda: len(said("released")) > released)
     check("a press in the page is followed outside until its release", True)
+
+    released = len(said("released"))
+    xdotool("mousemove", *map(str, AREA), "mousedown", "1")
+    time.sleep(0.5)
+    key("ctrl+Tab")
+    time.sleep(1)
+    key("ctrl+shift+Tab")
+    time.sleep(1)
+    xdotool("mouseup", "1")
+    wait("the page does not see the release after its tab was hidden",
+         lambda: len(said("released")) > released)
+    check("a button held while its tab was hidden comes up in the page", True)
+
+    # The release goes to the other tab, and the pointer does not move over the browser after it.
+    xdotool("mousemove", *map(str, AREA), "mousedown", "1")
+    time.sleep(0.5)
+    key("ctrl+Tab")
+    time.sleep(1)
+    xdotool("mouseup", "1")
+    key("ctrl+shift+Tab")
+    time.sleep(1)
+    before = len(said("drop"))
+    Drag(both[0]).onto(AREA)
+    wait("a drop is lost after a button came up over another tab", lambda: len(said("drop")) > before)
+    check("a button that came up over another tab does not cost a drop", True)
 
 
 def main() -> int:

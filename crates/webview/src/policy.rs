@@ -202,6 +202,13 @@ pub(crate) fn accepted_types(
     types
 }
 
+/// What a page gets of the files the user chose for it: nothing once it has another document
+/// (`same_page`), and `None` if a name is not UTF-8, because CEF takes text only.
+pub(crate) fn chosen_files(paths: &[PathBuf], same_page: bool) -> Option<Vec<&str>> {
+    let texts: Option<Vec<&str>> = paths.iter().map(|p| p.to_str()).collect();
+    texts.map(|texts| if same_page { texts } else { Vec::new() })
+}
+
 /// Why a page does not get the files the user dropped on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropRefused {
@@ -463,5 +470,19 @@ mod tests {
         let many = vec![&a; DROP_LIST_MAX / text(&a).len()];
         assert_eq!(drop(&many), Err(DropRefused::TooMany));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_page_gets_all_chosen_files_unless_it_navigated() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let odd = PathBuf::from(std::ffi::OsString::from_vec(b"/\xff".into()));
+        let (a, b) = (PathBuf::from("/a b.txt"), PathBuf::from("/\u{e4}"));
+        let both = [a.clone(), b];
+        assert_eq!(chosen_files(&both, true), Some(vec!["/a b.txt", "/\u{e4}"]));
+        assert_eq!(chosen_files(&both, false), Some(vec![]), "another document");
+        assert_eq!(chosen_files(&[], true), Some(vec![]), "cancelled");
+        for same_page in [true, false] {
+            assert_eq!(chosen_files(&[a.clone(), odd.clone()], same_page), None);
+        }
     }
 }
