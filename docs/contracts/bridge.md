@@ -177,30 +177,31 @@ the browser.** Therefore:
     nothing from the answer: its EME request fails as without a CDM. Allow is stored per
     profile (`protectedContent`) and takes effect at the next start; the command bar turns it
     off again, which removes the CDM at the next start.
-  - File choosers: only after a user gesture (one chooser or download per gesture, within 5 s),
-    from a tab on screen, one at a time. The app opens the system's file dialog
-    (xdg-desktop-portal), never CEF's; its button names the main frame's origin from CEF
-    ("Upload on https://…"; CEF does not say which
-    frame asked, so a frame of another site is not named). It offers the types the field takes (#145) and
-    always "All files"; the page's words for them are passed on only as plain MIME types and extensions,
-    never as text. The page gets only the files the user chose, never folders (a notice says so, #176), and
-    cannot open a save dialog (the File System Access pickers are off, `docs/privacy.md`). If the page goes away first, the choice goes nowhere.
-  - Downloads (#100, decision 0007): one download per user gesture (mouse or key press sent to
-    the page, or a user navigation), within 5 s; a second download from the same gesture or any
-    download without one is refused in `CanDownload`, and the chrome shows a non-modal notice
-    "Blocked a download from <origin>" (main-frame origin from CEF). Files go to the XDG
-    download folder under a sanitised name (last path segment, no control, bidi or reserved
-    characters, no leading dots, at most 200 bytes) that never overwrites an existing file; data
-    goes to `<name>.part` until complete, and the `.part` file is deleted on cancel, failure or
-    quit, and when its tab closes, which cancels the download (kept if only the final move fails, so a finished download is never lost); execute bits are cleared. The sidebar panel shows file name, origin (of the file URL;
-    the page's for opaque URLs), progress and state. Nothing is opened automatically; "Open"
-    exists only for finished files whose type does not run code and that have no execute bit,
-    otherwise only "Show in folder". The list is kept in memory only.
-    A tab a page opened only to download (`target="_blank"`: its page never commits) closes when
-    the download starts, if its opener's tab is still there; its page stays alive, unseen, until the download ends. If that page does
-    more than that (its opener navigates it and the new page commits), or its opener's tab, its space or its storage goes,
-    it is closed and the download cancelled. Script its opener put into it runs until then, like
-    in a hidden tab.
+  - File choosers: only after a user gesture (one chooser or download per gesture, within 5 s), from
+    a tab on screen, one at a time. The app opens the system's file dialog (xdg-desktop-portal),
+    never CEF's; its button names the main frame's origin from CEF ("Upload on https://…"; CEF does
+    not say which frame asked, so a frame of another site is not named). It offers the types the
+    field takes (#145) and always "All files"; the page's words for them are passed on only as plain
+    MIME types and extensions, never as text. The page gets only the files the user chose, never
+    folders (a notice says so, #176), and cannot open a save dialog (the File System Access pickers
+    are off, `docs/privacy.md`). If the page goes away first, the choice goes nowhere.
+  - Downloads (#100, decision 0007): one download per user gesture (mouse or key press sent to the
+    page, or a user navigation), within 5 s; a second download from the same gesture or any download
+    without one is refused in `CanDownload`, and the chrome shows a non-modal notice "Blocked a
+    download from <origin>" (main-frame origin from CEF). Files go to the XDG download folder under
+    a sanitised name (last path segment, no control, bidi or reserved characters, no leading dots,
+    at most 200 bytes) that never overwrites an existing file; data goes to `<name>.part` until
+    complete, and the `.part` file is deleted on cancel, failure or quit, and when its tab closes,
+    which cancels the download (kept if only the final move fails, so a finished download is never
+    lost); execute bits are cleared. The sidebar panel shows file name, origin (of the file URL; the
+    page's for opaque URLs), progress and state. Nothing is opened automatically; "Open" exists only
+    for finished files whose type does not run code and that have no execute bit, otherwise only
+    "Show in folder". The list is kept in memory only.
+    A tab a page opened only to download (`target="_blank"`: its page never commits) closes when the
+    download starts, if its opener's tab is still there; its page stays alive, unseen, until the
+    download ends. If that page does more than that (its opener navigates it and the new page
+    commits), or its opener's tab, its space or its storage goes, it is closed and the download
+    cancelled. Script its opener put into it runs until then, like in a hidden tab.
   - Sign-ins (HTTP authentication, #142): "Sign in to <origin>" with user name and password, drawn
     like a JS dialog over the tab's own slot, with the same focus rule. The origin is that of the
     refused request's URL from CEF; the server's own text (the realm) is never shown.

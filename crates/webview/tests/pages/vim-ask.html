@@ -5,7 +5,8 @@
      Vim mode: the label must say "Insert" for everything in the first group and "Normal" for the
      second one. After `f`: no label on "covered link" and "hidden link", and the one of "partly
      covered" beside the grey box, not on it (#136). A label on "slotted", none
-     in the scaled frame. If "Keep" gets another value before its label is typed, nothing is clicked. -->
+     in the scaled frame. If "Keep" gets another value before its label is typed, nothing is clicked,
+     nor "in a row" if its row gets another text. -->
 <meta charset="utf-8"><title>vim-ask</title>
 <style>#under{position:absolute;left:500px;top:20px}#cover{position:absolute;left:490px;top:10px;width:120px;height:40px;background:#ccc}#partly{position:absolute;left:500px;top:30px;width:90px;height:80px;background:#eee}</style>
 <form name="activeElement"></form><img name="querySelectorAll" alt=""><form name="elementFromPoint"></form>
@@ -21,14 +22,17 @@
 <div id="plain">
   <button id="button">button</button> <input id="checkbox" type="checkbox">
   <a id="link" href="#x">link</a> <details><summary id="summary">summary</summary></details>
+  <img id="image" tabindex="0" alt="image button" width="80" height="20">
 </div>
 <a id="under" href="#under">covered link</a><a id="partly" href="#partly"><br>partly covered</a><div id="cover"></div>
 <a id="hidden" href="#h" style="visibility:hidden">hidden link</a>
 <ul id="list"><li><button class="delete">Delete</button><li><button class="delete">Delete</button></ul>
+<ul><li><span id="row">Row A</span> <x-button id="inrow"></x-button></ul>
 <x-button id="slotted"><span>slotted</span></x-button> <input id="keep" type="submit" value="Keep">
 <iframe id="scaled" srcdoc="<a href=#s>in a scaled frame</a>" height="40" style="transform:scale(.5)"></iframe>
 <script>
   slotted.attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>";
+  inrow.attachShadow({ mode: "open" }).innerHTML = "<button>in a row</button>";
   other.src = `http://localhost:${location.port}/close-on-load.html?${Math.random()}`;
   for (const [id, mode] of [["closed", "closed"], ["closedtab", "closed"], ["open", "open"]]) {
     const host = document.getElementById(id);

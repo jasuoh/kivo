@@ -1050,6 +1050,32 @@ async fn repeated_dialogs_can_be_blocked(cx: &mut TestAppContext) {
     assert!(!h.chrome.read_with(h.cx, |c, _| c.has_dialog(&id)));
 }
 
+#[gpui::test]
+async fn the_box_against_more_dialogs_is_ticked_with_the_keyboard(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    // The last tab is active.
+    for (id, key) in [(&ids[1], "space"), (&ids[0], "enter")] {
+        show(&mut h, id, dialog(DialogKind::Confirm, "1"));
+        press(&mut h, "escape");
+        // Ticked and unticked, then ticked: OK has the focus, the box comes next.
+        for (keys, blocked) in [([key, key].as_slice(), false), (&[key], true)] {
+            show(&mut h, id, dialog(DialogKind::Confirm, "2"));
+            press(&mut h, "tab");
+            for key in keys {
+                press(&mut h, key);
+            }
+            assert!(h.chrome.read_with(h.cx, |c, _| c.has_dialog(id)), "{key}");
+            press(&mut h, "escape");
+            let next = show(&mut h, id, dialog(DialogKind::Confirm, "3"));
+            assert_eq!(next, blocked.then_some(false), "{key}");
+            press(&mut h, "escape");
+        }
+        h.cx.simulate_keystrokes("ctrl-shift-tab");
+        h.cx.run_until_parked();
+    }
+}
+
 const SIGN_IN: DialogKind = DialogKind::SignIn { proxy: false };
 
 #[gpui::test]

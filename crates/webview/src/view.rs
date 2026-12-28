@@ -27,7 +27,7 @@ use crate::hints::{Hinting, Hints, Typed};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
 use crate::policy::{self, DropRefused};
-use crate::vim::{Step, Vim, VimAction, VimMode, types_text};
+use crate::vim::{Step, Vim, VimAction, VimMode, types_text, without_hints};
 
 /// Pixels per wheel "line" (GTK's tick size in cefclient).
 const PIXELS_PER_LINE: f32 = 40.0;
@@ -179,7 +179,13 @@ impl WebView {
             Msg::Answer { id, answer } => {
                 self.page.answered();
                 match answer {
-                    Answer::Focus { editing } => self.vim(cx, |vim| vim.answer(id, editing)),
+                    Answer::Focus { editing } => {
+                        let focused = self.focus.is_focused(window);
+                        self.vim(cx, |vim| match vim.answer(id, editing) {
+                            steps if focused => steps,
+                            steps => without_hints(steps),
+                        })
+                    }
                     Answer::Left => {}
                     Answer::Hints(targets) => self.hints_found(id, targets, cx),
                     Answer::Where(target) => self.hint_click(id, target, cx),
@@ -504,9 +510,16 @@ impl WebView {
         }
     }
 
+    /// The page is not on screen any more: it sees no drag, and no button come up.
+    pub fn hidden(&mut self) {
+        self.end_file_drag();
+        // A button still in here would make the next drop look like its release.
+        self.pressed.clear();
+    }
+
     /// The file drag is over for this page, without a drop: it ended elsewhere, or the page is
     /// hidden now.
-    pub fn end_file_drag(&mut self) {
+    fn end_file_drag(&mut self) {
         if self.file_drag.take().is_some_and(|drag| drag.entered) {
             self.page.files_leave();
         }
@@ -922,7 +935,7 @@ impl Element for PageElement {
                 ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
             };
             entity.update(cx, |this, cx| {
-                this.close_hints(cx);
+                this.lose_hints(cx);
                 let (x, y) = this.local(e.position);
                 let flags = keys::cef_modifiers(&e.modifiers);
                 this.page.wheel(x, y, dx as i32, dy as i32, flags);

@@ -55,7 +55,7 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
 
 ## Link hints
 
-`f` draws one or two letters next to everything clickable on screen:
+`f` draws one or two letters (three from 157 targets on) next to everything clickable on screen:
 
 ```text
   [A] Docs   [S] Pricing   [D] Sign in
@@ -75,10 +75,12 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
 - **Normal mode** applies only while a page has keyboard focus. The command bar, dialogs and the
   sidebar keep their own keys. Keys with Ctrl, Alt or Command, and keys not in the table, go on as
   they do today.
-- **Insert mode** starts with `i`, or by itself when a text field in the page has focus. It ends
-  with `Esc`, with a click elsewhere, or on a new page once no key was typed for a second. A page
-  that moves focus away cannot end it, or the rest of the typed text would run as commands. That `Esc` is not sent to the page; in normal
-  mode `Esc` is, so sites can still close their own dialogs.
+- **Insert mode** starts with `i`, or by itself when a text field in the page has focus, or when text
+  was typed after a label whose click did not come. It ends with `Esc`, with a click elsewhere, or on
+  a new page once no key was typed for a second (after a click that did not come: once no key was typed
+  for a second). A page that moves focus away cannot end it, or the rest of the typed text would run as
+  commands. That `Esc` is not sent to the page; in normal mode `Esc` is, so sites can still close their
+  own dialogs.
 - **When in doubt, the key goes to the page:** if the page does not answer in time, or focus is in
   a frame from another site, Kivo treats it as typing. The built-in PDF viewer is such a frame.
 - That `Esc` also takes the focus out of the field, as in Vimium, so the next key is not seen as

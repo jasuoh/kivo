@@ -1443,7 +1443,8 @@ wrap_request_handler! {
             _ssl_info: Option<&mut Sslinfo>,
             _callback: Option<&mut Callback>,
         ) -> i32 {
-            // Never bypassed: the request fails and Chromium shows its error page.
+            // Kivo never goes past it: the request fails and Chromium shows its warning page, where
+            // only the user can.
             eprintln!("webview: certificate error for {}", address(text(request_url)));
             0
         }
@@ -1788,13 +1789,13 @@ impl FileChooser {
     /// Hands the files the user chose to the page that asked, or cancels if it is gone. CEF takes
     /// text only: if a path is not UTF-8 the page gets nothing and this returns `false`.
     pub fn choose(&self, paths: &[std::path::PathBuf]) -> bool {
-        let texts: Option<Vec<&str>> = paths.iter().map(|p| p.to_str()).collect();
         let Some(callback) = lock(&self.reply.0).take() else {
             return true;
         };
         let same_page = self.shared.load.load(Ordering::SeqCst) == self.load;
+        let texts = policy::chosen_files(paths, same_page);
         match &texts {
-            Some(texts) if same_page && !texts.is_empty() => {
+            Some(texts) if !texts.is_empty() => {
                 let mut files = CefStringList::new();
                 for path in texts {
                     files.append(path);

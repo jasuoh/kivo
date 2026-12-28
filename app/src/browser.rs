@@ -1531,7 +1531,7 @@ impl Browser {
             page.view.update(cx, |view, cx| {
                 view.set_vim(on, cx);
                 if hidden {
-                    view.end_file_drag();
+                    view.hidden();
                 }
             });
         }

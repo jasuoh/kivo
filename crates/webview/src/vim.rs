@@ -143,6 +143,13 @@ fn meaning(key: &Keystroke) -> Option<Meaning> {
     Some(Meaning::Action(action))
 }
 
+/// `steps` for a page that lost the focus after `f` (a dialog or the command bar opened): labels
+/// would appear under what has it now. The keys typed for them are dropped too.
+pub(crate) fn without_hints(mut steps: Vec<Step>) -> Vec<Step> {
+    steps.retain(|step| !matches!(step, Step::Do(VimAction::Hints { .. }) | Step::ToHints(_)));
+    steps
+}
+
 /// The state of one tab's Vim mode.
 #[derive(Default)]
 pub(crate) struct Vim {
@@ -815,6 +822,16 @@ mod tests {
                 ToHints(typed('s')),
                 ToHints(typed('a'))
             ]
+        );
+    }
+
+    #[test]
+    fn a_page_that_lost_the_focus_gets_no_hints() {
+        let mut d = Driver::new();
+        let id = asked(&d.type_text("jfsa"));
+        assert_eq!(
+            without_hints(d.vim.answer(id, false)),
+            [Do(A::Scroll { x: 0, y: 1 })]
         );
     }
 

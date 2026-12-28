@@ -2980,12 +2980,8 @@ impl Chrome {
                         window.focus(&stops[next], cx);
                     }
                     "escape" => this.answer_dialog(&id, false, cx),
-                    "enter" | "space" if block_box.is_focused(window) => {
-                        if let Some(ui) = this.dialog_ui.get_mut(&id) {
-                            ui.block = !ui.block;
-                            cx.notify();
-                        }
-                    }
+                    // GPUI clicks the box when the key comes up.
+                    "enter" | "space" if block_box.is_focused(window) => {}
                     "enter" | "space" if cancel.is_focused(window) => {
                         this.answer_dialog(&id, false, cx)
                     }

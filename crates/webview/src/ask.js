@@ -12,6 +12,7 @@
     return (of, ...args) => f.apply(of, args);
   };
   const parentOf = getter(Node, "parentNode");
+  const rootOf = method(Node, "getRootNode");
   const connected = getter(Node, "isConnected");
   const textOf = getter(Node, "textContent");
   const nameOf = getter(Element, "localName");
@@ -66,7 +67,7 @@
 
   const PLAIN =
     "a[href], button, summary, input:is([type=button i], [type=checkbox i], [type=radio i]," +
-    " [type=submit i], [type=reset i], [type=image i], [type=file i], [type=color i])";
+    " [type=submit i], [type=reset i], [type=image i], [type=file i], [type=color i]), img";
 
   // Lists what is not a text field; an unknown element may hide one in a closed shadow root.
   // A slider counts as one: it uses the keys itself, Home and End too.
@@ -202,6 +203,14 @@
     "href", "xlink:href", "type", "name", "value", "role", "aria-label", "title", "alt", "src", "d",
   ];
   const says = (el) => SAYS.map((name) => attribute(el, name)?.slice(0, 200));
+  const ROW = "li, tr, article, [role=row i], [role=listitem i]";
+  // The row an element is in, also from inside shadow roots, where `closest` stops.
+  const rowOf = (el) => {
+    const row = closest(el, ROW);
+    if (row) return row;
+    const root = rootOf(el);
+    return nodeType(root) === 11 ? rowOf(hostOf(root)) : null;
+  };
   const identity = (el) => {
     const shown = [says(el)];
     let nodes = 0;
@@ -219,7 +228,7 @@
       }
     };
     read(el);
-    const row = closest(el, "li, tr, article, [role=row i], [role=listitem i]");
+    const row = rowOf(el);
     return JSON.stringify([nameOf(el), shown, row && textOf(row).slice(0, 200)]);
   };
   const kept = Symbol.for("kivo");

@@ -183,6 +183,19 @@ def run(files: Path, shots: Path | None) -> None:
     wait("the page does not see the release outside", lambda: len(said("released")) > released)
     check("a press in the page is followed outside until its release", True)
 
+    # The release goes to the other tab, and the pointer does not move over the browser after it.
+    xdotool("mousemove", *map(str, AREA), "mousedown", "1")
+    time.sleep(0.5)
+    key("ctrl+Tab")
+    time.sleep(1)
+    xdotool("mouseup", "1")
+    key("ctrl+shift+Tab")
+    time.sleep(1)
+    before = len(said("drop"))
+    Drag(both[0]).onto(AREA)
+    wait("a drop is lost after a button came up over another tab", lambda: len(said("drop")) > before)
+    check("a button that came up over another tab does not cost a drop", True)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
