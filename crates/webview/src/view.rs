@@ -58,8 +58,6 @@ pub struct WebView {
     /// The buttons that went down on the page: moves and the release follow it outside the view.
     /// It gets no other release.
     pressed: Vec<MouseButton>,
-    /// The page was hidden since then: they may have come up unseen, so a release may be a drop.
-    pressed_before_hidden: bool,
     hovered: bool,
     /// Files dragged over the window from another program.
     file_drag: Option<FileDrag>,
@@ -137,7 +135,6 @@ impl WebView {
             cursor: CursorStyle::Arrow,
             composing: None,
             pressed: Vec::new(),
-            pressed_before_hidden: false,
             hovered: false,
             file_drag: None,
             bounds: Bounds::default(),
@@ -513,15 +510,15 @@ impl WebView {
         }
     }
 
-    /// The page is not on screen any more: it sees no drag, and no button come up.
-    pub fn hidden(&mut self) {
-        self.end_file_drag();
-        self.pressed_before_hidden = !self.pressed.is_empty();
+    /// A button came up while the page was hidden. Left in `pressed`, it would make the next drop
+    /// look like its release.
+    pub fn released_while_hidden(&mut self, button: MouseButton) {
+        self.pressed.retain(|b| *b != button);
     }
 
     /// The file drag is over for this page, without a drop: it ended elsewhere, or the page is
     /// hidden now.
-    fn end_file_drag(&mut self) {
+    pub fn end_file_drag(&mut self) {
         if self.file_drag.take().is_some_and(|drag| drag.entered) {
             self.page.files_leave();
         }
@@ -882,7 +879,6 @@ impl Element for PageElement {
                 if !this.pressed.contains(&e.button) {
                     this.pressed.push(e.button);
                 }
-                this.pressed_before_hidden = false;
                 let flags = WebView::mouse_flags(&e.modifiers, Some(e.button));
                 this.page
                     .mouse_click(x, y, button, false, e.click_count as i32, flags);
@@ -901,7 +897,7 @@ impl Element for PageElement {
             let view = entity.read(cx);
             if cx.has_active_drag()
                 && view.file_drag.is_some()
-                && (view.pressed.is_empty() || view.pressed_before_hidden)
+                && view.pressed.is_empty()
                 && e.button == MouseButton::Left
                 && hb.is_hovered_at(e.position, window)
             {

@@ -210,8 +210,9 @@
     }
     return null;
   };
-  const identity = (el) => {
-    const shown = [says(el)];
+  // What is drawn in an element, in slots and shadow roots too: its texts, or everything (`fully`).
+  const drawn = (el, fully) => {
+    const shown = [];
     let nodes = 0;
     const read = (parent) => {
       const slotted = nameOf(parent) === "slot" ? assigned(parent, { flatten: true }) : [];
@@ -220,15 +221,20 @@
         if (++nodes > 200) return;
         if (nodeType(node) === 3) shown.push(textOf(node).trim().slice(0, 200));
         if (nodeType(node) !== 1) continue;
-        // An icon may be nothing but a class.
-        const icon = matches(node, "i, span, svg, use") && attribute(node, "class");
-        shown.push(nameOf(node), icon, says(node));
+        if (fully) {
+          // An icon may be nothing but a class.
+          const icon = matches(node, "i, span, svg, use") && attribute(node, "class");
+          shown.push(nameOf(node), icon, says(node));
+        }
         read(node);
       }
     };
     read(el);
-    const rows = [closest(el, ROW), rowOf(el)].map((row) => row && textOf(row).slice(0, 200));
-    return JSON.stringify([nameOf(el), shown, rows]);
+    return shown;
+  };
+  const identity = (el) => {
+    const rows = [closest(el, ROW), rowOf(el)].map((row) => row && drawn(row).join(" ").slice(0, 200));
+    return JSON.stringify([nameOf(el), says(el), drawn(el, true), rows]);
   };
   const kept = Symbol.for("suvo");
 

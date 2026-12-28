@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, App, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
-    Subscription, Window, div, prelude::*,
+    AnyView, App, ClipboardItem, Context, DispatchPhase, Entity, Focusable as _, IntoElement,
+    MouseButton, MouseUpEvent, Render, Subscription, Window, canvas, div, prelude::*,
 };
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -1531,7 +1531,7 @@ impl Browser {
             page.view.update(cx, |view, cx| {
                 view.set_vim(on, cx);
                 if hidden {
-                    view.hidden();
+                    view.end_file_drag();
                 }
             });
         }
@@ -1667,10 +1667,37 @@ impl Drop for Browser {
     }
 }
 
+impl Browser {
+    /// `button` came up: a hidden page it went down on sees no mouse events.
+    fn tell_hidden_pages(&self, button: MouseButton, cx: &mut Context<Self>) {
+        let visible = visible_tabs(&self.state);
+        for (_, page) in self.pages.iter().filter(|(id, _)| !visible.contains(id)) {
+            page.view
+                .update(cx, |view, _| view.released_while_hidden(button));
+        }
+    }
+}
+
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.take_focus_from_gone_prompts(window, cx);
         self.keep_keys_from_waiting_pages(window, cx);
-        div().size_full().child(self.chrome.clone())
+        let browser = cx.entity();
+        // Not `capture_any_mouse_up`: it misses a release after a key press or outside the window.
+        let releases = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    // The end of a file drag is no release of a button.
+                    if phase == DispatchPhase::Capture && !cx.has_active_drag() {
+                        browser.update(cx, |this, cx| this.tell_hidden_pages(e.button, cx));
+                    }
+                })
+            },
+        );
+        div()
+            .size_full()
+            .child(self.chrome.clone())
+            .child(releases.absolute().size_0())
     }
 }
