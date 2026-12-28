@@ -1764,6 +1764,14 @@ impl Browser {
                 None => window.focus(&self.chrome.focus_handle(cx), cx),
             }
         }
+        // A page took the tabs away under an open menu: no page gets the keys meant for it.
+        let menu_closed = self.chrome.update(cx, |chrome, cx| {
+            chrome.close_stale_tab_menu(&self.state, cx)
+        });
+        let mut pages = self.pages.values();
+        if menu_closed && !pages.any(|page| page.view.focus_handle(cx).is_focused(window)) {
+            self.rest_focus(window, cx);
+        }
 
         let (shown, notice) =
             fullscreen_on_screen(&visible, &self.fullscreen, &self.fullscreen_shown);

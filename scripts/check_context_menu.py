@@ -33,7 +33,15 @@ from check_filter_update import check, shoot, wait, xdotool
 from check_network import CheckError, stop
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>'
+# A page that opens one which closes itself, and tells the keys it gets.
+OPENER = """<!doctype html><title>opener</title><body style="height: 90vh"><script>
+onkeydown = e => fetch('/say/opener/' + e.key);
+onclick = () => window.open('/closer');
+</script>"""
+CLOSER = """<!doctype html><title>closer</title><script>setTimeout(() => window.close(), 3000)</script>"""
 FRAME = """<!doctype html><body style="margin:0"><a href="/from-frame">a link in a frame</a>"""
+# The first tab of the sidebar, on the screen.
+TAB = ("100", "60")
 # Where things are in the page, in its own pixels.
 LINK, IMAGE, WORD, FIELD, FRAMED, EMPTY = (30, 30), (40, 100), (30, 170), (60, 230), (30, 330), (500, 500)
 OWN, SLOW = (400, 30), (400, 130)
@@ -81,6 +89,10 @@ class Server(http.server.BaseHTTPRequestHandler):
             return self.answer(SVG, "image/svg+xml")
         if self.path == "/frame":
             return self.answer(FRAME.encode())
+        if self.path == "/opener":
+            return self.answer(OPENER.encode())
+        if self.path == "/closer":
+            return self.answer(CLOSER.encode())
         return self.answer(PAGE.encode())
 
     def answer(self, body, kind="text/html"):
@@ -230,6 +242,19 @@ def run(url: str, shots: Path | None) -> None:
     time.sleep(0.5)
     check("a page with a menu of its own keeps it", said("own") and said("key")[-1:] == ["d"])
 
+    # The page's own tab, first in the sidebar: pin, copy address, move to a space, close.
+    keys = len(said("key"))
+    xdotool("mousemove", *TAB, "sleep", "0.2", "click", "3", "sleep", "0.6")
+    if shots:
+        shoot(shots / "tab-menu.png")
+    xdotool("key", "g", "Down", "Down", "Return")
+    time.sleep(0.6)
+    check("the menu of a tab copies its address", clipboard().startswith(url))
+    check("and the page gets none of its keys", len(said("key")) == keys)
+    xdotool("key", "h")
+    time.sleep(0.5)
+    check("but the ones after it", said("key")[-1:] == ["h"])
+
     x, y = (o + a for o, a in zip(POINTER.origin, SLOW))
     xdotool("mousemove", str(x), str(y), "click", "3", "sleep", "0.3", "click", "1")
     wait("the slow page never woke up", lambda: said("awake"))
@@ -275,6 +300,27 @@ def run(url: str, shots: Path | None) -> None:
     wait("the right half did not reload", lambda: Server.asked.count("/right") > rights)
     check("the menu works on its own half of a split", Server.asked.count("/left") == lefts)
     xdotool("key", "ctrl+1")
+    time.sleep(1)
+
+    # The page on screen closes itself under the menu of a tab: its opener gets no key meant for that.
+    xdotool("key", "ctrl+t")
+    xdotool("type", f"{url}/opener")
+    xdotool("key", "Return")
+    wait("the opener did not load", lambda: "/opener" in Server.asked)
+    time.sleep(1)
+    POINTER.click(EMPTY)
+    wait("the popup did not open", lambda: "/closer" in Server.asked)
+    time.sleep(0.5)
+    xdotool("mousemove", *TAB, "click", "3")
+    for _ in range(12):
+        xdotool("key", "z")
+        time.sleep(0.4)
+    check("no page gets the keys of a menu that a page closed", not said("opener"))
+    POINTER.click(EMPTY, 3)
+    xdotool("key", "Escape", "y")
+    time.sleep(0.5)
+    check("until it is clicked", said("opener")[-1:] == ["y"])
+    xdotool("key", "ctrl+w")
     time.sleep(1)
 
     # The last entry.
