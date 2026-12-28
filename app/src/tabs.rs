@@ -214,6 +214,7 @@ pub fn ends_download_page(event: &Event) -> bool {
     match event {
         Event::TitleChanged(title) => !title.is_empty(),
         Event::LoadingChanged { .. }
+        | Event::Shown(_)
         | Event::BlockedCount(_)
         | Event::DevicesReset
         | Event::DropRefused(_)
@@ -694,6 +695,8 @@ mod tests {
         };
         assert!(!ends_download_page(&loading(false)));
         assert!(!ends_download_page(&loading(true)), "it can arrive late");
+        // Sent when that load ends, with the empty document's URL.
+        assert!(!ends_download_page(&Event::Shown(String::new())));
         assert!(
             !ends_download_page(&Event::DevicesReset),
             "an empty document"
