@@ -37,7 +37,7 @@ Spike (CEF 158.0.7, Linux x86-64, `--log-net-log` with `Everything`, 2026-12-23)
    rhythm. Checking signatures and installing stays Chromium's job.
 3. **Build-age notice:** when the Chromium in the build is more than 60 days old, the sidebar says
    so until the user dismisses it, once per run. It compares Chromium's release date with the
-   clock, at the start and once a day, never over the network. Not the date Kivo was built: the
+   clock, at the start and once a day, never over the network. Not the date Suvo was built: the
    70-day limit counts from Chromium's build, and a rebuild with the same CEF is no fresher. A test
    fails after a CEF update until the date is changed too.
 4. **The security switch lives on the first-run screen and the settings page** (#11).

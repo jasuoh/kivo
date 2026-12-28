@@ -1,7 +1,7 @@
 //! Behaviour of `Shield` against the committed sample list (`data/sample/filters/`).
 //! These tests never touch the network.
 
-use kivo_shield::{Decision, Shield};
+use suvo_shield::{Decision, Shield};
 
 fn sample_shield() -> Shield {
     let path = concat!(

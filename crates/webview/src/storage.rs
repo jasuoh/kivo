@@ -316,7 +316,7 @@ fn mark(root: &Path, storage: Option<&str>) -> io::Result<()> {
 /// Deletes the marked folders, and a marker only after its folder: what fails is tried again at
 /// the next start. Does nothing while another instance runs on the profile.
 pub(crate) fn remove_marked(root: &Path) {
-    if profile::in_use(root, "kivo") {
+    if profile::in_use(root, "suvo") {
         return;
     }
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -345,7 +345,7 @@ mod tests {
     use super::*;
 
     fn profile(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("kivo-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("suvo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["Default", "profile", "space-a", "space-b", "WidevineCdm"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
@@ -443,7 +443,7 @@ mod tests {
     fn a_second_launch_deletes_nothing_under_the_running_browser() {
         let root = profile("running");
         mark(&root, Some("a")).unwrap();
-        let exe = root.join("kivo");
+        let exe = root.join("suvo");
         std::fs::copy("/bin/sleep", &exe).unwrap();
         let mut running = std::process::Command::new(&exe).arg("60").spawn().unwrap();
         std::os::unix::fs::symlink(format!("host-{}", running.id()), root.join("SingletonLock"))

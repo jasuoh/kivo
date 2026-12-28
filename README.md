@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/readme/logo.svg" width="260" alt="Kivo">
+<img src="docs/assets/readme/logo.svg" width="260" alt="Suvo">
 
 **Real Chromium. Full DevTools. Zero background noise.**
 
@@ -18,7 +18,7 @@ no telemetry.
 
 <p align="center">
   <img src="docs/assets/readme/hero.png" width="100%"
-       alt="Kivo in split view: a sidebar with pinned tabs and three spaces, a shop page and its API reference side by side.">
+       alt="Suvo in split view: a sidebar with pinned tabs and three spaces, a shop page and its API reference side by side.">
 </p>
 
 ## What you get
@@ -36,12 +36,12 @@ no telemetry.
 
 <p align="center">
   <img src="docs/assets/readme/demo.gif" width="720"
-       alt="Ctrl+L opens the command bar, typing split puts a second tab next to the first, then Kivo switches to two other spaces and back.">
+       alt="Ctrl+L opens the command bar, typing split puts a second tab next to the first, then Suvo switches to two other spaces and back.">
 </p>
 
 <p align="center">
   <img src="docs/assets/readme/devtools.png" width="100%"
-       alt="The Chromium DevTools in their own window over a page in Kivo, with the Elements and Styles panels open.">
+       alt="The Chromium DevTools in their own window over a page in Suvo, with the Elements and Styles panels open.">
 </p>
 
 <details>
@@ -72,7 +72,7 @@ page for the list. `f` puts a label on every link; type it to click.
        alt="The idle check: a fresh profile, typing into a local page, two minutes idle, then the network log names loopback hosts only.">
 </p>
 
-Kivo does not contact anyone on its own. [`scripts/check_network.py`](scripts/check_network.py) tests
+Suvo does not contact anyone on its own. [`scripts/check_network.py`](scripts/check_network.py) tests
 that: it starts a fresh profile, types into a local page, waits two minutes and fails if Chromium's
 network log names any outside host. You can run it against your own build.
 
@@ -90,9 +90,9 @@ the silence. Pages cannot control the browser either: the rules are under "Trust
 
 ## Install
 
-Kivo is one archive for x86-64 Linux; betas appear under
+Suvo is one archive for x86-64 Linux; betas appear under
 [Releases](https://github.com/jasuoh/kivo/releases). **[`docs/install.md`](docs/install.md)** shows
-how to check, install, update and remove it. Do not skip the step for Chromium's sandbox: Kivo does
+how to check, install, update and remove it. Do not skip the step for Chromium's sandbox: Suvo does
 not start on current Ubuntu without it.
 
 ## What is missing in the beta
@@ -100,12 +100,12 @@ not start on current Ubuntu without it.
 - **Some videos.** Sites that offer only H.264 or AAC do not play
   ([#131](https://github.com/jasuoh/kivo/issues/131)).
 - **Location and screen sharing.** They are refused for every site. Camera, microphone and notifications
-  work: Kivo asks you first. Notifications come only from sites open in a tab.
+  work: Suvo asks you first. Notifications come only from sites open in a tab.
 - **Phishing warnings.** Google Safe Browsing is off, because it contacts Google. The filter lists do not
   replace it.
 - **Extensions and a password manager.** Extensions start with a developer mode
   ([decision 0004](docs/decisions/0004-extensions.md)).
-- **Automatic updates.** Kivo tells you when its Chromium is more than 60 days old; you install the
+- **Automatic updates.** Suvo tells you when its Chromium is more than 60 days old; you install the
   new version yourself.
 - **Sync, import from other browsers, macOS and Windows.**
 
@@ -132,7 +132,7 @@ On Linux with Rust and the packages listed in the [`Dockerfile`](Dockerfile):
 ```bash
 python3 scripts/fetch_filters.py   # once: the filter lists, into data/raw/
 export CEF_PATH=$HOME/.cache/cef   # Chromium (about 1 GB) is downloaded here once
-cargo run -p kivo
+cargo run -p suvo
 ```
 
 With only `make` and Docker or Podman, no root: `make run` opens the browser and `make test` runs

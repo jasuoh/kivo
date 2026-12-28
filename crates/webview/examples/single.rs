@@ -1,4 +1,4 @@
-//! One web page in a plain GPUI window: `cargo run -p kivo-webview --example single [URL]`.
+//! One web page in a plain GPUI window: `cargo run -p suvo-webview --example single [URL]`.
 //!
 //! Without a URL it serves `spikes/rust-ui/testpage/` on 127.0.0.1 and shows it (never an
 //! external site). F12 opens DevTools. Containers running as root: append `-- --no-sandbox`.
@@ -13,7 +13,7 @@ use gpui::{
     px, rgb, size,
 };
 use gpui_platform::application;
-use kivo_webview::{Event, WebView};
+use suvo_webview::{Event, WebView};
 
 /// Serves the files of `spikes/rust-ui/testpage/` on an ephemeral port of 127.0.0.1.
 fn serve_test_page() -> String {
@@ -86,14 +86,14 @@ impl Render for Single {
 }
 
 fn main() {
-    if let Some(code) = kivo_webview::run_subprocess() {
+    if let Some(code) = suvo_webview::run_subprocess() {
         std::process::exit(code);
     }
     let url = std::env::args()
         .skip(1)
         .find(|a| !a.starts_with("--"))
         .unwrap_or_else(serve_test_page);
-    if let Err(error) = kivo_webview::initialize() {
+    if let Err(error) = suvo_webview::initialize() {
         eprintln!("{error}");
         std::process::exit(1);
     }
@@ -121,5 +121,5 @@ fn main() {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
-    kivo_webview::shutdown();
+    suvo_webview::shutdown();
 }

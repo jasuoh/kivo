@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use kivo_model::State;
+use suvo_model::State;
 
 use crate::tabs::restored;
 
@@ -88,8 +88,8 @@ fn protected_content_lost(raw: Option<&str>, state: &State) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kivo_model::Command;
     use std::fs;
+    use suvo_model::Command;
 
     struct TempDir(PathBuf);
 

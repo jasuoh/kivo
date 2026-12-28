@@ -23,7 +23,7 @@ changes=$(git status --porcelain --untracked-files=no)
 lists=$(mktemp -d)
 trap 'rm -rf "$lists"' EXIT
 DATA_DIR=$lists python3 scripts/fetch_filters.py
-cargo build --release --locked -p kivo
+cargo build --release --locked -p suvo
 FILTERS_DIR=$lists/filters scripts/package.sh "${CARGO_TARGET_DIR:-$root/target}/release" "$out"
-(cd "$out" && sha256sum kivo-linux-x86_64.tar.xz | tee SHA256SUMS)
+(cd "$out" && sha256sum suvo-linux-x86_64.tar.xz | tee SHA256SUMS)
 echo "built from $commit"

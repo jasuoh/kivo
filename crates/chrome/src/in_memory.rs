@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{App, Entity, Subscription};
-use kivo_model::{Command, State};
+use suvo_model::{Command, State};
 
 use crate::Chrome;
 

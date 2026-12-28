@@ -4,7 +4,7 @@
 Run under Xvfb with a built binary:
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_network.py \\
-        target/debug/kivo -- --no-sandbox
+        target/debug/suvo -- --no-sandbox
 
 The script serves a page with one text field on 127.0.0.1, starts the browser on it with a
 fresh, temporary profile and Chromium's network log (`--log-net-log`), clicks into the field and
@@ -224,7 +224,7 @@ def record(args: argparse.Namespace, tmp: Path) -> Path:
     url = f"http://127.0.0.1:{server.server_address[1]}/"
 
     net_log = tmp / "net-log.json"
-    profile = tmp / "data" / "kivo"
+    profile = tmp / "data" / "suvo"
     profile.mkdir(parents=True)
     (profile / "session.json").write_text(json.dumps(session(url + "space")))
     env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"))
@@ -253,7 +253,7 @@ def record(args: argparse.Namespace, tmp: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--idle", type=float, default=120, help="seconds to idle after typing")
     parser.add_argument("--keep", action="store_true", help="keep the profile and network log")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")

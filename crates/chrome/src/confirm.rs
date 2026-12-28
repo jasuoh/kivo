@@ -1,7 +1,7 @@
 //! The question the chrome asks before a command that reloads a page with other logins or
 //! deletes data (#10). Text only; `chrome.rs` draws it over the whole window.
 
-use kivo_model::{Command, Space, State};
+use suvo_model::{Command, Space, State};
 
 use crate::palette::plain;
 
@@ -102,7 +102,7 @@ fn sharing(state: &State, space: &Space) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kivo_model::Icon;
+    use suvo_model::Icon;
 
     /// Personal and Family share their logins, Work has its own; one tab in Personal.
     fn state() -> State {

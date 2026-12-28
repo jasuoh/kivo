@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use ashpd::WindowIdentifier;
 use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
-use kivo_webview::AcceptedTypes;
+use suvo_webview::AcceptedTypes;
 
 /// What the dialog offers.
 pub struct Request {

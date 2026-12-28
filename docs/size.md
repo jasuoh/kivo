@@ -29,30 +29,30 @@ of that day without lists: 454–455 MB (1 tab) and 851–856 MB (20 tabs) idle,
 cost about 15–30 MB PSS; without lists it was 342 MB / 111 MB.
 
 Memory and startup run under Xvfb with local pages only and are not checked in CI yet. Tabs hidden
-for longer than `KIVO_DISCARD_AFTER_SECS` (default 600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
+for longer than `SUVO_DISCARD_AFTER_SECS` (default 600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
 "Discarded tabs" below).
 
 ## The package
 
-`scripts/package.sh` turns a release build into `target/package/kivo/` and
-`target/package/kivo-linux-x86_64.tar.xz`, and fails when either is over its budget
+`scripts/package.sh` turns a release build into `target/package/suvo/` and
+`target/package/suvo-linux-x86_64.tar.xz`, and fails when either is over its budget
 (`MAX_UNPACKED_MB`, `MAX_COMPRESSED_MB`) or when it finds no filter lists:
 
 ```bash
 export CEF_PATH=$HOME/.cache/cef
 python3 scripts/fetch_filters.py   # once: the lists, into $DATA_DIR/filters
-cargo build --release -p kivo
+cargo build --release -p suvo
 scripts/package.sh
 ```
 
 The filter lists come from `FILTERS_DIR` (default `$DATA_DIR/filters`, else `data/raw/filters`);
-the script itself downloads nothing. They go to `kivo/filters/` with the GPLv3 text
+the script itself downloads nothing. They go to `suvo/filters/` with the GPLv3 text
 (`COPYING`) and a `CREDITS` file naming each list's source, licence and dates (fetched, upstream,
 and the modification of the uBlock Origin lists), and a `DATE` file with the day they were
 downloaded. A list without a credits entry in the script
 fails the package. The app uses only one directory (`app/src/filters.rs`): the user's updated lists
-in the profile's `updated-filters/`, unless `kivo/filters/` has a later `DATE`, then
-`kivo/filters/`; a package ignores `$DATA_DIR/filters` and the profile's `filters/`. The lists add
+in the profile's `updated-filters/`, unless `suvo/filters/` has a later `DATE`, then
+`suvo/filters/`; a package ignores `$DATA_DIR/filters` and the profile's `filters/`. The lists add
 6.4 MB unpacked and 1.6 MB compressed. They are updated only when the user asks (#82), never
 in the background.
 
@@ -83,7 +83,7 @@ the package; the only way to go much smaller is a smaller engine build.
 
 ```bash
 xvfb-run -a -s "-screen 0 1280x800x24 -noreset" \
-  python3 scripts/measure.py target/package/kivo/kivo -- --no-sandbox
+  python3 scripts/measure.py target/package/suvo/suvo -- --no-sandbox
 ```
 
 (`--no-sandbox` only when running as root in a container. Without `-noreset` Xvfb resets when the

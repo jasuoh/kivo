@@ -1,5 +1,5 @@
 [package]
-name = "kivo-hardening"
+name = "suvo-hardening"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

@@ -1,8 +1,8 @@
 //! What a page's context menu offers.
 
-use kivo_chrome::{PageMenuAction as Action, PageMenuItem};
-use kivo_model::State;
-use kivo_webview::MenuTarget;
+use suvo_chrome::{PageMenuAction as Action, PageMenuItem};
+use suvo_model::State;
+use suvo_webview::MenuTarget;
 
 /// Longest piece of the selection in "Search … for", in characters.
 const SEARCH_LABEL_CHARS: usize = 30;
