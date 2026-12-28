@@ -242,6 +242,7 @@ pub fn ends_download_page(event: &Event) -> bool {
     match event {
         Event::TitleChanged(title) => !title.is_empty(),
         Event::LoadingChanged { .. }
+        | Event::Shown(_)
         | Event::BlockedCount(_)
         | Event::DevicesReset
         | Event::DropRefused(_)
@@ -475,6 +476,36 @@ pub fn session_state(state: &State, committed: &HashMap<String, String>) -> Stat
     saved
 }
 
+/// Notes what a tab's page shows (`AddressChanged`, `Shown`). An initial empty document has no URL.
+pub fn record_shown(shown: &mut HashMap<String, String>, tab_id: &str, url: &str) {
+    if let Some(url) = loadable_url(url) {
+        shown.insert(tab_id.to_owned(), url);
+    }
+}
+
+/// The URL of what each of the `pages` (tab ids) shows, for the bar above it: what the page
+/// reported (`shown`), or the URL committed before the page was opened again. A tab a page opened
+/// shows `about:blank` until then: its opener can write that document, under any URL it asked for
+/// (bridge.md, Trust: Spoofing). Any other page without a report is empty and has no entry.
+pub fn page_urls<'a>(
+    pages: impl Iterator<Item = &'a String>,
+    shown: &HashMap<String, String>,
+    committed: &HashMap<String, String>,
+    opened_by_page: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    pages
+        .filter_map(|id| {
+            let opened = || {
+                opened_by_page
+                    .contains_key(id)
+                    .then(|| "about:blank".into())
+            };
+            let url = shown.get(id).or_else(|| committed.get(id)).cloned();
+            Some((id.clone(), url.or_else(opened)?))
+        })
+        .collect()
+}
+
 /// Whether the tab shows a URL its page has not committed: a typed navigation that is still
 /// loading (or never commits), or a page opened in this run (`has_page`) that has committed
 /// nothing yet. A restored tab without a page shows its saved, committed URL. A bookmark is
@@ -585,6 +616,27 @@ pub fn changes_storage(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_named_by_what_it_shows() {
+        let ids = ["failed", "popup", "typed", "restored"].map(String::from);
+        let url = "https://a.example/".to_owned();
+        let committed = [&ids[0], &ids[3]].map(|id| (id.clone(), url.clone()));
+        let by_page = HashMap::from([(ids[1].clone(), ids[0].clone())]);
+        let mut shown = HashMap::new();
+        // An error page: the URL that failed, not the page before it.
+        record_shown(&mut shown, &ids[0], "https://dead.example/");
+        // The empty document of a popup whose load ended without a page.
+        record_shown(&mut shown, &ids[1], "");
+        assert_eq!(
+            page_urls(ids.iter(), &shown, &committed.into(), &by_page),
+            HashMap::from([
+                (ids[0].clone(), "https://dead.example/".to_owned()),
+                (ids[1].clone(), "about:blank".to_owned()),
+                (ids[3].clone(), url),
+            ])
+        );
+    }
     use suvo_model::Split;
 
     fn with_tabs(urls: &[&str]) -> (State, Vec<String>) {
@@ -671,6 +723,8 @@ mod tests {
         };
         assert!(!ends_download_page(&loading(false)));
         assert!(!ends_download_page(&loading(true)), "it can arrive late");
+        // Sent when that load ends, with the empty document's URL.
+        assert!(!ends_download_page(&Event::Shown(String::new())));
         assert!(
             !ends_download_page(&Event::DevicesReset),
             "an empty document"
