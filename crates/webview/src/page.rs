@@ -40,6 +40,9 @@ use suvo_shield::Decision;
 pub enum Event {
     /// The main frame committed a new URL (the only address the chrome may show).
     AddressChanged(String),
+    /// A load ended: the URL of what is on screen now. For an error or warning page, which reports
+    /// no `AddressChanged`, that is the URL that failed; after a download or a 204 the old page's.
+    Shown(String),
     TitleChanged(String),
     /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]) and the main
     /// frame URL when its download started: drop it if the tab is on another site by now.
@@ -1411,6 +1414,12 @@ wrap_load_handler! {
             can_go_forward: i32,
         ) {
             if is_loading == 0 {
+                let browser = browser.map(|b| b.clone());
+                let host = browser.as_ref().and_then(|b| b.host());
+                if let Some(entry) = host.and_then(|h| h.visible_navigation_entry()) {
+                    let url = CefString::from(&entry.url()).to_string();
+                    self.shared.send(Event::Shown(url));
+                }
                 // Chromium reports no load of its warning page.
                 if self.shared.certificate_error.swap(false, Ordering::SeqCst)
                     && let Some(frame) = browser.and_then(|b| b.main_frame())

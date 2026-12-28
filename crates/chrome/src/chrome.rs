@@ -573,8 +573,11 @@ impl Chrome {
         decode_favicons(&self.state, &mut self.favicons);
         // A popup shows its opener's origin only until it commits another URL.
         let state = &self.state;
-        self.openers
-            .retain(|id, _| find_tab(state, id).is_some_and(|t| t.url == "about:blank"));
+        self.openers.retain(|id, _| {
+            let blank = |url: &String| url == "about:blank";
+            find_tab(state, id)
+                .is_some_and(|t| blank(&t.url) || self.page_urls.get(id).is_some_and(blank))
+        });
         let live: std::collections::HashSet<String> = self
             .state
             .spaces
@@ -2015,7 +2018,7 @@ impl Chrome {
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
     /// pages only) and blocking. A bar narrower than `page_bar_narrow` leaves out back, forward
-    /// and the star: the address needs their room.
+    /// and the star, one narrower than half of that all but the address: it needs their room.
     fn page_bar(&mut self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let mut tab = tab.clone();
@@ -2024,6 +2027,8 @@ impl Chrome {
         }
         let tab = &tab;
         let narrow = width < t.size.page_bar_narrow;
+        // Less than half of that: the address alone.
+        let tiny = width < t.size.page_bar_narrow / 2.0;
         let look = self.look();
         let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
         let mut nav = div().flex().flex_none().gap(px(2.));
@@ -2037,7 +2042,7 @@ impl Chrome {
             ),
             ("reload", "icons/reload.svg", "Reload", Command::Reload),
         ] {
-            if narrow && key != "reload" {
+            if tiny || narrow && key != "reload" {
                 continue;
             }
             let id = tab.id.clone();
@@ -2159,7 +2164,7 @@ impl Chrome {
             .child(nav)
             .child(address)
             .children(bookmark)
-            .child(shield)
+            .children((!tiny).then_some(shield))
     }
 
     /// "This version is more than 60 days old" at the bottom of the sidebar (#29).

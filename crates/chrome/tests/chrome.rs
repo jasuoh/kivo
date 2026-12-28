@@ -1492,6 +1492,27 @@ async fn a_narrow_half_keeps_room_for_its_address(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_prompt_that_moved_with_its_half_waits_again(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[0])).unwrap();
+    let mut h = open(state, cx).await;
+    let replies = ask_for_devices(&mut h, &ids[0], CAMERA);
+    wait_out_the_input_delay(&mut h);
+    // The page in the other half closes itself, and this one gets the whole card.
+    let tab_id = ids[1].clone();
+    h.chrome
+        .update(h.cx, |_, cx| cx.emit(Command::CloseTab { tab_id }));
+    h.cx.run_until_parked();
+    click(&mut h, "devices-allow".into());
+    assert!(replies.borrow().is_empty());
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-allow".into());
+    assert_eq!(replies.borrow().len(), 1);
+}
+
+#[gpui::test]
 async fn closing_the_bar_after_a_click_on_the_address_leaves_the_focus(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let focused = h.cx.update(|window, cx| window.focused(cx));

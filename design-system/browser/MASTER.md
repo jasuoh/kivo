@@ -93,7 +93,7 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   `https://`; `http://` stays, except on this computer. Too little room cuts the path first, then
   the start of the host, never its end. A click opens the command bar. In split view both halves have
   one, and a button means the page below it. Narrower than `page_bar_narrow` (320 px) it leaves out back,
-  forward and the star, so the address stays readable.
+  forward and the star, and below half of that everything but the address, so the address stays readable.
 - Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 12 (cards, pinned
   tiles), `overlay` 12 (command bar, toast).
 - Pinned tabs: a `pinned_columns` (4) column grid of `pinned_tile_height` 44 px tiles,
