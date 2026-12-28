@@ -120,6 +120,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   a `line` edge, `radius.overlay` and the card's shadow. Entries are `icon_button` high (`row`), without
   icons; a `line` separates link, image, text, navigation and "Inspect element" (Developer mode only).
   Pointer and arrow keys share one `fill_active` highlight. No animation.
+- Menu of a tab (row or pinned tile): looks like the context menu of a page, at the pointer, or below the
+  tab when opened with the keyboard. Pin or unpin, split view; copy address; move to each other space;
+  close.
 - Prompt of a page (camera and microphone, notifications, protected content): at the top of the page it belongs to, 16 px from its edge,
   three quarters of `command_bar_width` wide, on `overlay` with a `line` edge, `radius.overlay` and a shadow:
   a question with the origin (`input`, medium, `ink`), one sentence (`row`, `ink_2`), a check box if the
@@ -185,6 +188,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   the panel closes it. Link hints go away with Esc, scrolling, a click or a new page.
 - Context menu (right click, menu key, Shift+F10): ↑/↓ or Tab choose, Enter or Space runs, Esc, scrolling or a
   click outside closes; a shortcut closes it and works.
+- Menu of a tab (right click; menu key or Shift+F10 on a focused tab): the same keys. It takes the focus and
+  gives it back when it closes.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
   is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
   first-run screen Enter starts browsing, except on an Import button.

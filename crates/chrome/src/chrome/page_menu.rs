@@ -59,6 +59,36 @@ pub(super) struct PageMenu {
     selected: Option<usize>,
 }
 
+pub(super) enum MenuKey {
+    /// Not the menu's: close it and let the key go on.
+    Shortcut,
+    Close,
+    Choose(usize),
+    Select(usize),
+    /// Swallowed.
+    Other,
+}
+
+/// What a key does in an open menu of `count` entries.
+pub(super) fn menu_key(k: &gpui::Keystroke, selected: Option<usize>, count: usize) -> MenuKey {
+    let m = &k.modifiers;
+    if m.control || m.alt || m.platform || k.key == "f12" {
+        return MenuKey::Shortcut;
+    }
+    let back = k.key == "up" || (k.key == "tab" && m.shift);
+    match k.key.as_str() {
+        "escape" => MenuKey::Close,
+        "enter" | "space" => selected.map_or(MenuKey::Other, MenuKey::Choose),
+        "up" | "down" | "tab" => MenuKey::Select(match (selected, back) {
+            (None, false) => 0,
+            (None, true) => count - 1,
+            (Some(i), false) => (i + 1) % count,
+            (Some(i), true) => (i + count - 1) % count,
+        }),
+        _ => MenuKey::Other,
+    }
+}
+
 impl Chrome {
     /// Opens the menu of `tab_id`'s page at `at` (window coordinates). Returns whether it did: not
     /// over a dialog, a question or another overlay of the chrome.
@@ -98,6 +128,7 @@ impl Chrome {
             && self.settings.is_none()
             && self.bar.is_none()
             && self.vim_help.is_none()
+            && self.tab_menu.is_none()
     }
 
     /// Every frame: a dialog, another overlay or another tab closes the menu.
@@ -131,45 +162,79 @@ impl Chrome {
         let Some(menu) = &mut self.page_menu else {
             return false;
         };
-        let m = &k.modifiers;
-        if m.control || m.alt || m.platform || k.key == "f12" {
-            self.finish_page_menu(None, cx);
-            return false;
-        }
-        let count = menu.items.len();
-        let back = k.key == "up" || (k.key == "tab" && m.shift);
-        match k.key.as_str() {
-            "escape" => self.finish_page_menu(None, cx),
-            "enter" | "space" => {
-                if let Some(i) = menu.selected {
-                    let action = menu.items[i].action;
-                    self.finish_page_menu(Some(action), cx);
-                }
+        match menu_key(k, menu.selected, menu.items.len()) {
+            MenuKey::Shortcut => {
+                self.finish_page_menu(None, cx);
+                return false;
             }
-            "up" | "down" | "tab" => {
-                menu.selected = Some(match (menu.selected, back) {
-                    (None, false) => 0,
-                    (None, true) => count - 1,
-                    (Some(i), false) => (i + 1) % count,
-                    (Some(i), true) => (i + count - 1) % count,
-                });
+            MenuKey::Close => self.finish_page_menu(None, cx),
+            MenuKey::Choose(i) => {
+                let action = menu.items[i].action;
+                self.finish_page_menu(Some(action), cx);
+            }
+            MenuKey::Select(i) => {
+                menu.selected = Some(i);
                 cx.notify();
             }
-            _ => {}
+            MenuKey::Other => {}
         }
         true
     }
 
-    /// The menu over the whole window: the first click anywhere else only closes it.
     pub(super) fn page_menu_view(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
         let menu = self.page_menu.as_ref()?;
+        let rows = menu
+            .items
+            .iter()
+            .map(|i| (i.label.clone(), i.action.group()));
+        let scrim = self.menu_view(
+            "page-menu",
+            "Page menu",
+            menu.at,
+            rows.collect(),
+            menu.selected,
+            |this, i| {
+                if let Some(menu) = &mut this.page_menu {
+                    menu.selected = Some(i);
+                }
+            },
+            |this, chosen, _, cx| {
+                let action = this
+                    .page_menu
+                    .as_ref()
+                    .zip(chosen)
+                    .map(|(m, i)| m.items[i].action);
+                this.finish_page_menu(action, cx);
+            },
+            None,
+            cx,
+        );
+        Some(scrim.into_any_element())
+    }
+
+    /// A menu over the whole window: the first click anywhere else only closes it. `rows` are
+    /// labels with their group; `finish` gets the row the user chose, or none.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn menu_view(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        at: gpui::Point<Pixels>,
+        rows: Vec<(String, u8)>,
+        chosen: Option<usize>,
+        select: fn(&mut Self, usize),
+        finish: fn(&mut Self, Option<usize>, &mut Window, &mut Context<Self>),
+        focus: Option<&FocusHandle>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let t = &self.theme;
         let look = self.look();
         let mut list = div()
-            .id("page-menu")
-            .debug_selector(|| "page-menu".into())
+            .id(id)
+            .debug_selector(move || id.into())
             .role(Role::Menu)
-            .aria_label("Page menu")
+            .when_some(focus, |d, focus| d.track_focus(focus))
+            .aria_label(label)
             .min_w(px(t.size.sidebar_width))
             .max_w(px(t.size.command_bar_width * 0.75))
             .flex()
@@ -187,24 +252,24 @@ impl Chrome {
                 inset: false,
             }])
             .text_size(px(t.font.row))
-            // The page keeps the focus, and the scrim beneath does not close the menu.
+            // The focus stays where it is, and the scrim beneath does not close the menu.
             .on_any_mouse_down(|_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
             });
-        for (i, item) in menu.items.iter().enumerate() {
-            let selected = menu.selected == Some(i);
-            let action = item.action;
-            if i > 0 && menu.items[i - 1].action.group() != action.group() {
+        let mut last = None;
+        for (i, (label, group)) in rows.into_iter().enumerate() {
+            let selected = chosen == Some(i);
+            if last.replace(group).is_some_and(|last| last != group) {
                 list = list.child(div().h(px(1.)).flex_none().my(px(4.)).bg(look.line));
             }
             list = list.child(
                 div()
-                    .id(("page-menu-item", i))
-                    .debug_selector(move || format!("page-menu-{i}"))
+                    .id((id, i))
+                    .debug_selector(move || format!("{id}-{i}"))
                     .role(Role::MenuItem)
                     .aria_selected(selected)
-                    .aria_label(item.label.clone())
+                    .aria_label(label.clone())
                     .h(px(t.size.icon_button))
                     .flex_none()
                     .px(px(10.))
@@ -215,34 +280,32 @@ impl Chrome {
                     .when(selected, |d| d.bg(look.active))
                     // One highlight for pointer and arrow keys.
                     .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                        if let Some(menu) = this.page_menu.as_mut().filter(|_| *over) {
-                            menu.selected = Some(i);
+                        if *over {
+                            select(this, i);
                             cx.notify();
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.finish_page_menu(Some(action), cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        finish(this, Some(i), window, cx);
                     }))
-                    .child(div().truncate().child(item.label.clone())),
+                    .child(div().truncate().child(label)),
             );
         }
-        Some(
-            div()
-                .id("page-menu-scrim")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .on_any_mouse_down(cx.listener(|this, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.finish_page_menu(None, cx);
-                }))
-                .on_scroll(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.finish_page_menu(None, cx);
-                }))
-                .child(gpui::anchored().position(menu.at).child(list))
-                .into_any_element(),
-        )
+
+        div()
+            .id("menu-scrim")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                finish(this, None, window, cx);
+            }))
+            .on_scroll(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                finish(this, None, window, cx);
+            }))
+            .child(gpui::anchored().position(at).child(list))
     }
 }
