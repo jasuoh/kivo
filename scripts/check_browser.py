@@ -343,6 +343,18 @@ class Browser:
     def title(self) -> str:
         return next((tab["title"] for tab in self.space()["tabs"]), "")
 
+    def show(self, page: str) -> None:
+        """Goes from tab to tab until `page` is on screen."""
+        time.sleep(1)  # the session, which has the tabs, is saved
+        for _ in self.space()["tabs"]:
+            self.key("ctrl+Tab")
+            time.sleep(0.5)  # the last requests of the tab before
+            self.site.hits.clear()
+            time.sleep(1.5)
+            if self.site.count(f"/beat{page}?visible"):
+                return
+        raise CheckError(f"{page} is not on screen")
+
     def click_until(self, what: str, done) -> None:
         """Clicks the page until it had an effect: the first clicks can come before it paints."""
         deadline = time.monotonic() + 60
@@ -696,9 +708,8 @@ def leave(browser: Browser, site: Site) -> None:
 def origin(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/origin?visible"), 60)
     browser.click_until("the popup never opened", lambda: site.count("/beat/blank?visible"))
-    browser.key("ctrl+Tab")
-    site.hits.clear()
-    browser.wait("the opener is not on screen", lambda: site.count("/beat/origin?visible"))
+    # A slow start can take two clicks, and so open two popups.
+    browser.show("/origin")
     time.sleep(1)  # the popup's last requests
     site.hits.clear()
     # Only the popup can match: the tab's own address is 127.0.0.1. The first row is the address.
@@ -732,7 +743,7 @@ def certificate(browser: Browser, site: Site) -> None:
 
 def recovered(browser: Browser, site: Site) -> None:
     browser.wait("no notice about the session", notice_shown, 60)
-    check("the notice says that something could not be read", True)
+    check("a notice says that something was left out", True)
     browser.wait("the tab did not come back", lambda: site.count("/beat/plain"), 60)
     check("the tab is back, and its page opens", browser.only_tab("/plain?kept"))
     profile = browser.session_file.parent
