@@ -317,7 +317,7 @@ speakers too. A remembered site also sees them only after it asked for the devic
 no prompt.
 
 Chromium has this built in, but CEF tells it that every page may see the names and has no setting for
-that, so Kivo wraps `enumerateDevices` and `getUserMedia` in every frame
+that, so Suvo wraps `enumerateDevices` and `getUserMedia` in every frame
 (`crates/webview/src/device_names.rs`). What that costs:
 
 - A page can tell that the methods are wrapped, as with protected content (above).
