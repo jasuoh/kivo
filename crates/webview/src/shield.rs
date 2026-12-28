@@ -47,9 +47,18 @@ pub(crate) fn worker_requests(
     (browser.is_none() && !initiator.is_empty()).then(|| WorkerResources::new(initiator))
 }
 
+/// The handler for a request in a DevTools window: the panels and DevTools pages of extensions are
+/// frames in it (#94). What DevTools loads itself, such as source maps, is left alone.
+pub(crate) fn dev_tools_requests(initiator: Option<&CefString>) -> Option<ResourceRequestHandler> {
+    let initiator = initiator.map(|i| i.to_string()).unwrap_or_default();
+    initiator
+        .starts_with("chrome-extension://")
+        .then(|| WorkerResources::new(initiator))
+}
+
 wrap_resource_request_handler! {
     struct WorkerResources {
-        // Origin of the worker.
+        // Origin of the worker or extension.
         initiator: String,
     }
 

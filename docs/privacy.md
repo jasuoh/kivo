@@ -70,7 +70,8 @@ where extension code comes from: `--load-extension`, `--disable-extensions-excep
 then sets `--load-extension` itself, with their folders, and `--noerrdialogs`: without it Chromium
 reports an extension it refuses in its own window and does not start until that is closed. An
 extension's requests are its own: the shield checks them like a page's, also those of its service
-worker. With React, Vue and Redux DevTools (built from source, 2026-12-28) seven idle minutes named only
+worker and its DevTools panels. One that asks for `privacy`, `proxy` or `contentSettings` is refused, because
+Chromium puts an extension's preferences above ours. With React, Vue and Redux DevTools (built from source, 2026-12-28) seven idle minutes named only
 loopback hosts (`scripts/check_network.py --idle 420 --extension …`).
 
 ## Disabled features

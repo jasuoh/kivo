@@ -11,9 +11,9 @@ service worker, a DevTools panel). It tells the local server what it could do:
 
     everyday     outside Developer mode it does not load, also not with --load-extension
     loaded       its content script runs, in a space with its own storage too
-    shield       the shield blocks its service worker's requests
-    window       a window it opens closes at once; its web address opens as a tab instead
-    page         it cannot show its own page in a tab
+    shield       the shield blocks requests of its service worker and of its DevTools page
+    window       a window it opens closes at once and loads nothing
+    page         it cannot show its own page in a tab, and sees none of the browser's tabs
     panel        its DevTools panel is there
     removed      after it was removed, the next start is without it
     broken       one that Chromium refuses does not keep the browser from starting
@@ -90,11 +90,12 @@ def developer(args, tmp: Path, extension: Path) -> None:
         check("shield: a request of the extension to a tracker is blocked",
               not site.count("/tracker.js"))
         browser.wait("window: never asked for", lambda: site.count("/ext/windows-asked"))
-        browser.wait("window: its address did not open as a tab",
-                     lambda: any(t["url"].endswith("/window") for t in browser.space()["tabs"]))
         time.sleep(1.5)
         check(f"window: only the browser's own is on the screen {windows()}", windows() == ["Suvo"])
-        check("window: the extension's own page opened no tab", len(browser.space()["tabs"]) == 2)
+        check("window: it loaded nothing and opened no tab",
+              not site.count("/window") and len(browser.space()["tabs"]) == 1)
+        check("page: the extension sees no tab and no window",
+              site.count("/ext/windows-asked/0") == 1)
         check("page: the tab still shows its page",
               browser.space()["tabs"][0]["url"].endswith("/plain"))
 
@@ -106,6 +107,8 @@ def developer(args, tmp: Path, extension: Path) -> None:
         xdotool("key", "F12")
         browser.wait("panel: never created", lambda: site.count("/ext/panel"))
         check("panel: DevTools has the extension's panel", True)
+        check("shield: a request of its DevTools page to a tracker is blocked",
+              not site.count("/tracker.js"))
 
         restart(browser, args, tmp, lambda state: state.pop("extensions"))
         browser.wait("removed: no page opened", lambda: site.count("/beat"), 60)

@@ -283,10 +283,12 @@ start. Checked first, because everything depends on one switch:
   React, Vue and Redux DevTools, each built from source, show their panels with data.
 - **Windows (#93).** `GetDefaultClient` gets every window an extension asks for: `windows.create` of any
   type, `openOptionsPage`, `identity.launchWebAuthFlow`. Each is closed before it loads anything, but it
-  is on the screen for 10 to 30 ms. Not contained: dialogs of Chromium's own, which are no browser windows. An
+  is on the screen for 10 to 30 ms. #93 also wanted its address to open as a tab. That was built and taken
+  out: the same client gets every window Chromium opens, so a site could use it to open a tab in another
+  space, and no DevTools extension needs it. Not contained: dialogs of Chromium's own, which are no browser windows. An
   extension with the `desktopCapture` permission can show the screen picker; one with optional
   permissions can ask for them after a click.
-- **Service workers.** The shield sees and blocks an extension's requests, also from its service worker
-  (measured; the table above left it open).
+- **Shield.** It blocks an extension's requests, from its service worker (measured; the table above left it
+  open) and from its DevTools page and panels, which needed a handler of their own.
 
 If Chromium drops the switch, the check fails after the CEF update and extensions need A+ (#97).

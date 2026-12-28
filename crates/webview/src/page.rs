@@ -2343,19 +2343,11 @@ wrap_request_handler! {
         fn on_before_browse(
             &self,
             _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
             _user_gesture: i32,
             _is_redirect: i32,
         ) -> i32 {
-            // A page an extension wanted to show (`windows.create`, #93) opens as a tab of ours.
-            if let (Some(frame), Some(request)) = (frame, request)
-                && frame.is_main() == 1
-                && let Some(url) = policy::page_url(&CefString::from(&request.url()).to_string())
-            {
-                eprintln!("webview: {} goes to a tab instead", address(url.clone()));
-                crate::runtime::open_as_tab(url);
-            }
             1
         }
     }
@@ -2407,6 +2399,19 @@ wrap_request_handler! {
     struct NoNewTabs;
 
     impl RequestHandler {
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: i32,
+            _is_download: i32,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            shield::dev_tools_requests(request_initiator)
+        }
+
         fn on_open_urlfrom_tab(
             &self,
             _browser: Option<&mut Browser>,

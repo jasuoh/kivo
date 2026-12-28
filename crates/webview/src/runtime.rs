@@ -68,17 +68,6 @@ pub fn relaunches() -> Relaunches {
     Relaunches(rx)
 }
 
-/// Hands a page to the app like a later launch does: it opens as a tab.
-pub(crate) fn open_as_tab(url: String) {
-    if let Some(tx) = RELAUNCHES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-    {
-        let _ = tx.unbounded_send(vec![url]);
-    }
-}
-
 /// Receives [`relaunches`].
 pub struct Relaunches(UnboundedReceiver<Vec<String>>);
 

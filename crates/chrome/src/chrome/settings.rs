@@ -41,12 +41,22 @@ fn shows_extensions(state: &State) -> bool {
     state.developer_mode || state.extensions_need_restart()
 }
 
+/// At most this many hosts of an extension are named.
+const MAX_HOSTS: usize = 10;
+
 /// What an extension can do to pages, in words.
 fn access_text(access: &PageAccess) -> String {
     match access {
         PageAccess::Every => "Can read and change every page".into(),
         PageAccess::Only(hosts) if hosts.is_empty() => "No access to pages".into(),
-        PageAccess::Only(hosts) => format!("Can read and change pages on {}", hosts.join(", ")),
+        PageAccess::Only(hosts) => {
+            let (named, rest) = hosts.split_at(hosts.len().min(MAX_HOSTS));
+            let more = match rest.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            format!("Can read and change pages on {}{more}", named.join(", "))
+        }
     }
 }
 
@@ -767,5 +777,21 @@ impl Chrome {
             .focus_visible(move |s| s.border_color(look.ring))
             .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
             .child(label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_hosts_is_cut() {
+        let hosts = |n: usize| PageAccess::Only((0..n).map(|i| format!("h{i}")).collect());
+        assert_eq!(access_text(&hosts(0)), "No access to pages");
+        assert_eq!(
+            access_text(&hosts(2)),
+            "Can read and change pages on h0, h1"
+        );
+        assert!(access_text(&hosts(12)).ends_with("h9 and 2 more"));
     }
 }

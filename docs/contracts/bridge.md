@@ -81,8 +81,10 @@ the browser.** Therefore:
   `chrome.tabs` and `chrome.windows` see none of our tabs. It can change every page its line names, and
   navigate a tab whose page it runs in, by the rules for page navigation: its own `chrome-extension:`
   pages never open in a tab. Chromium cannot be kept from creating a window an extension asks for
-  (`windows.create`); it is closed at once, before it loads anything, and its address opens as a tab in the
-  active space if it is a page URL (#93). `scripts/check_extensions.py` checks all of this.
+  (`windows.create`); it is closed at once, before it loads anything (#93). Its address is dropped: a page
+  could cause such a window too, and it would open in a space of the user's, not in the page's. An extension
+  that asks to change what Suvo sets for privacy (`privacy`, `proxy`, `contentSettings`) is refused.
+  `scripts/check_extensions.py` checks the loading, the windows, the tabs and the shield in the browser.
 - **Page-supplied URLs are never searched.** URLs that come from a page (popups, drops,
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.

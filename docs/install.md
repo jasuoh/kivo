@@ -44,7 +44,7 @@ Suvo loads unpacked DevTools extensions in Developer mode. Their panels appear i
 2. In Suvo, open Settings (Ctrl+,), choose "Developer", then "Add extension…" and the folder.
 3. Restart Suvo.
 
-Settings show which pages an extension can read and change. DevTools extensions need every page, in every
+Comments in `manifest.json` are not supported. Settings show which pages an extension can read and change. DevTools extensions need every page, in every
 space, so add only ones you trust. They are not updated on their own, and their toolbar buttons and
 popups do not exist in Suvo. Removing one takes effect at the next start too.
 

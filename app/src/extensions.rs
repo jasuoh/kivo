@@ -13,6 +13,12 @@ const MANIFEST_MAX: u64 = 1024 * 1024;
 /// Longest name, version or host shown, in characters.
 const TEXT_MAX: usize = 100;
 
+/// Permissions to change what Suvo sets for privacy (`crates/hardening`): Chromium puts an
+/// extension's value above ours. No DevTools extension needs them.
+const OVERRIDES: [&str; 3] = ["privacy", "proxy", "contentSettings"];
+/// Permissions that show any page without naming one.
+const SEES_PAGES: [&str; 4] = ["debugger", "desktopCapture", "pageCapture", "tabCapture"];
+
 /// What the extension in `folder` says about itself, or why it cannot be added.
 pub fn read(folder: &Path) -> Result<ExtensionInfo, String> {
     let mut text = String::new();
@@ -35,6 +41,12 @@ pub fn read(folder: &Path) -> Result<ExtensionInfo, String> {
         let file = plain_text(file, TEXT_MAX);
         return Err(format!(
             "The extension is not complete: {file} is missing. Choose its built folder."
+        ));
+    }
+    let asked = permissions(&manifest);
+    if let Some(name) = asked.iter().find(|p| OVERRIDES.contains(&p.as_str())) {
+        return Err(format!(
+            "The extension wants to change Suvo's own privacy settings (\"{name}\")."
         ));
     }
     let word = |key: &str| plain_text(manifest[key].as_str().unwrap_or(""), TEXT_MAX);
@@ -66,18 +78,23 @@ fn files(manifest: &Value) -> impl Iterator<Item = &str> {
         .map(|file| file.trim_start_matches('/'))
 }
 
+fn strings(list: &Value) -> Vec<String> {
+    let list = list.as_array().into_iter().flatten();
+    list.filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// What the extension may use, now or after asking.
+fn permissions(manifest: &Value) -> Vec<String> {
+    let mut list = strings(&manifest["permissions"]);
+    list.extend(strings(&manifest["optional_permissions"]));
+    list
+}
+
 /// The pages the extension may read and change, now or after asking.
 fn access(manifest: &Value) -> PageAccess {
-    let strings = |list: &Value| -> Vec<String> {
-        let list = list.as_array().into_iter().flatten();
-        list.filter_map(|v| v.as_str().map(str::to_owned)).collect()
-    };
-    let permissions = ["permissions", "optional_permissions"];
-    if permissions
-        .iter()
-        // It drives any page over the DevTools protocol, without naming one.
-        .any(|key| strings(&manifest[*key]).iter().any(|p| p == "debugger"))
-    {
+    // A panel in DevTools runs scripts in whatever page DevTools is open for.
+    let sees_pages = |p: &String| SEES_PAGES.contains(&p.as_str());
+    if manifest["devtools_page"].is_string() || permissions(manifest).iter().any(sees_pages) {
         return PageAccess::Every;
     }
     let mut patterns = strings(&manifest["host_permissions"]);
@@ -192,6 +209,19 @@ mod tests {
     }
 
     #[test]
+    fn an_extension_that_overrides_the_privacy_settings_is_refused() {
+        for (name, key) in [
+            ("privacy", "permissions"),
+            ("proxy", "optional_permissions"),
+            ("contentSettings", "permissions"),
+        ] {
+            let manifest = format!(r#"{{"manifest_version":3,"{key}":["storage","{name}"]}}"#);
+            let folder = Folder::new(name, &manifest);
+            assert!(read(&folder.0).unwrap_err().contains(name));
+        }
+    }
+
+    #[test]
     fn access_names_the_hosts_or_every_page() {
         for every in [
             r#"{"host_permissions":["<all_urls>"]}"#,
@@ -200,6 +230,8 @@ mod tests {
             r#"{"host_permissions":["http://*:8080/*"]}"#,
             r#"{"content_scripts":[{"js":["a.js"]},{"matches":["http://*/app/*"]}]}"#,
             r#"{"permissions":["storage","debugger"]}"#,
+            r#"{"optional_permissions":["tabCapture"]}"#,
+            r#"{"devtools_page":"devtools.html"}"#,
         ] {
             assert_eq!(access_of(every), PageAccess::Every, "{every}");
         }

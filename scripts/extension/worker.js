@@ -7,5 +7,6 @@ chrome.runtime.onMessage.addListener(async (origin, sender) => {
     .catch(() => {});
   for (const url of [origin + '/window', 'panel.html'])
     await chrome.windows.create({url}).catch(() => {});
-  fetch(origin + '/ext/windows-asked');
+  const seen = (await chrome.tabs.query({})).length + (await chrome.windows.getAll()).length;
+  fetch(origin + '/ext/windows-asked/' + seen);
 });
