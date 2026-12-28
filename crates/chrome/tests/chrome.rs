@@ -149,6 +149,17 @@ async fn ctrl_t_opens_a_new_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn enter_in_the_empty_bar_does_nothing(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-t enter");
+    assert!(h.bar_open());
+    assert_eq!(h.user_commands(), []);
+    // An arrow key chooses the first row, and only then Enter runs it.
+    h.cx.simulate_keystrokes("down enter");
+    assert_eq!(h.user_commands(), [activate(&tab_ids(&h)[0])]);
+}
+
+#[gpui::test]
 async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
     let h = open(State::default(), cx).await;
     let first = h.state.borrow().spaces[0].id.clone();

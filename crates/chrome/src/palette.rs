@@ -78,6 +78,21 @@ pub fn new_space_command(state: &State, palette: &[String], isolated: bool) -> C
     }
 }
 
+/// Open tabs listed before the search row.
+const NAMED_TAB_ROWS: usize = 3;
+
+/// Whether `needle` (lower case) starts a word of a tab's title, or its host. One letter is no name.
+fn names_tab(needle: &str, title: &str, address: &str) -> bool {
+    let title = title.to_lowercase();
+    let host = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    needle.chars().nth(1).is_some()
+        && (host.starts_with(needle)
+            || title
+                .match_indices(needle)
+                .any(|(at, _)| !title[..at].ends_with(char::is_alphanumeric)))
+}
+
 /// The suggestions for `query`, best first, at most `limit`.
 ///
 /// Order: what was typed (open it as a URL or search for it), matching open tabs of every
@@ -171,6 +186,24 @@ pub fn suggestions(
                 },
             });
         }
+    }
+
+    // Someone who types the start of a tab's name wants that tab, not a search for it. An address
+    // stays first: it is what was asked for.
+    if out
+        .first()
+        .is_some_and(|s| s.kind == SuggestionKind::Search)
+    {
+        let current = active.and_then(|s| s.active_tab_id.as_deref());
+        let (mut named, mut rest): (Vec<_>, Vec<_>) = out.into_iter().partition(|s| {
+            matches!(&s.command, Command::ActivateTab { tab_id } if Some(tab_id.as_str()) != current)
+                && names_tab(&needle, &s.label, &s.detail)
+        });
+        let more = named.split_off(named.len().min(NAMED_TAB_ROWS));
+        // Below the search row, as the other tabs.
+        rest.splice(1..1, more);
+        named.append(&mut rest);
+        out = named;
     }
 
     if !needle.is_empty() {
@@ -658,7 +691,7 @@ mod tests {
         let state = state_with_tabs();
         let s = suggestions("rust", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         assert_eq!(
-            commands(&s)[1],
+            commands(&s)[0],
             Command::ActivateTab {
                 tab_id: "https://rust-lang.org/".into()
             }
@@ -667,6 +700,27 @@ mod tests {
 
         let s = suggestions("space", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         assert!(s.iter().any(|s| s.label == "New space"), "{s:?}");
+    }
+
+    #[test]
+    fn a_tab_named_by_the_input_comes_before_the_search() {
+        // example.com is the active tab.
+        let state = state_with_tabs();
+        let first =
+            |query: &str, mode| suggestions(query, mode, &state, &[], &palette(), 200, 8)[0].kind;
+        for mode in [BarMode::Navigate, BarMode::NewTab] {
+            for query in ["ru", "Rust", "programming lang", "rust-lang"] {
+                assert_eq!(first(query, mode), SuggestionKind::Tab, "{query}");
+            }
+            // Inside a word, one letter, more than the title says, and the tab one is on.
+            for query in ["ust", "r", "rust async", "exam", "https"] {
+                assert_eq!(first(query, mode), SuggestionKind::Search, "{query}");
+            }
+            // An address is what was asked for.
+            assert_eq!(first("rust-lang.org", mode), SuggestionKind::Open);
+        }
+        let s = suggestions("rust", BarMode::Navigate, &state, &[], &palette(), 200, 8);
+        assert_eq!(s[1].kind, SuggestionKind::Search, "one key further");
     }
 
     #[test]
@@ -962,9 +1016,10 @@ mod tests {
         );
         let rows: Vec<_> = s.iter().map(|s| (s.kind, s.detail.as_str())).collect();
         assert_eq!(
-            rows[1..4],
+            rows[..4],
             [
                 (SuggestionKind::Tab, "https://rust-lang.org/"),
+                (SuggestionKind::Search, "Enter"),
                 (SuggestionKind::Bookmark, "https://docs.rs/"),
                 (SuggestionKind::History, "https://crates.io/"),
             ],

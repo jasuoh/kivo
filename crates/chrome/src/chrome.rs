@@ -254,7 +254,8 @@ impl Render for NoPreview {
 
 struct Bar {
     mode: BarMode,
-    selected: usize,
+    /// The row Enter runs; none while nothing is typed and no row is chosen.
+    selected: Option<usize>,
     suggestions: Vec<Suggestion>,
     return_focus: Option<FocusHandle>,
 }
@@ -433,10 +434,10 @@ impl Chrome {
     pub fn set_filter_lists(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
         self.filter_lists = status.into();
         // The rows stay the same, only the detail changes: so does the selection.
-        let selected = self.bar.as_ref().map_or(0, |bar| bar.selected);
+        let selected = self.bar.as_ref().and_then(|bar| bar.selected);
         self.refresh_suggestions(cx);
         if let Some(bar) = &mut self.bar {
-            bar.selected = selected.min(bar.suggestions.len().saturating_sub(1));
+            bar.selected = selected.filter(|row| *row < bar.suggestions.len());
         }
     }
 
@@ -934,7 +935,7 @@ impl Chrome {
         };
         self.bar = Some(Bar {
             mode,
-            selected: 0,
+            selected: None,
             suggestions: Vec::new(),
             return_focus,
         });
@@ -1010,7 +1011,7 @@ impl Chrome {
             self.theme.size.title_max_chars,
             self.theme.size.command_bar_rows,
         );
-        bar.selected = 0;
+        bar.selected = (!query.trim().is_empty()).then_some(0);
         cx.notify();
     }
 
@@ -1264,23 +1265,24 @@ impl Chrome {
             return false;
         };
         let count = bar.suggestions.len();
+        let next = bar.selected.map_or(0, |row| (row + 1) % count.max(1));
+        let previous = bar
+            .selected
+            .filter(|row| *row > 0)
+            .unwrap_or(count)
+            .saturating_sub(1);
         match key {
             "escape" => self.close_command_bar(window, cx),
             "enter" => {
-                let selected = bar.selected;
-                self.execute(selected, window, cx);
-            }
-            "down" if count > 0 => bar.selected = (bar.selected + 1) % count,
-            "up" if count > 0 => bar.selected = (bar.selected + count - 1) % count,
-            // Tab never leaves the bar, even without rows: focus must not move behind it.
-            "tab" if count == 0 => {}
-            "tab" => {
-                bar.selected = if shift {
-                    (bar.selected + count - 1) % count
-                } else {
-                    (bar.selected + 1) % count
+                if let Some(selected) = bar.selected {
+                    self.execute(selected, window, cx);
                 }
             }
+            "down" if count > 0 => bar.selected = Some(next),
+            "up" if count > 0 => bar.selected = Some(previous),
+            // Tab never leaves the bar, even without rows: focus must not move behind it.
+            "tab" if count == 0 => {}
+            "tab" => bar.selected = Some(if shift { previous } else { next }),
             _ => return false,
         }
         cx.notify();
@@ -2931,7 +2933,7 @@ impl Chrome {
             .gap(px(2.))
             .p(px(6.));
         for (i, s) in bar.suggestions.iter().enumerate() {
-            let selected = i == bar.selected;
+            let selected = bar.selected == Some(i);
             let icon = match s.kind {
                 SuggestionKind::Open => "icons/globe.svg",
                 SuggestionKind::Search => "icons/search.svg",
@@ -3670,7 +3672,7 @@ mod tests {
         chrome.read_with(cx, |chrome, _| {
             let bar = chrome.bar.as_ref().expect("bar open");
             assert_eq!(bar.suggestions[1].detail, "Last updated 2026-12-23");
-            assert_eq!(bar.selected, 1);
+            assert_eq!(bar.selected, Some(1));
         });
     }
 
