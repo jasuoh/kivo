@@ -88,7 +88,9 @@ pub enum InitError {
     NoProfileDir,
     /// The profile directory could not be created, made private or moved from its old name.
     Profile(std::io::Error),
-    /// `cef::initialize` failed (another instance on the same profile, missing resources, ...).
+    /// Another instance runs on the same profile and has taken over this launch's arguments.
+    AlreadyRunning,
+    /// `cef::initialize` failed (missing resources, ...).
     Cef,
 }
 
@@ -97,6 +99,7 @@ impl fmt::Display for InitError {
         match self {
             Self::NoProfileDir => write!(f, "no profile directory: set XDG_DATA_HOME or HOME"),
             Self::Profile(e) => write!(f, "cannot open the profile directory: {e}"),
+            Self::AlreadyRunning => write!(f, "opened in the browser that is already running"),
             Self::Cef => write!(f, "CEF failed to initialize"),
         }
     }
@@ -177,7 +180,14 @@ pub fn initialize_with_profile(root: &Path) -> Result<(), InitError> {
         Some(&mut app),
         std::ptr::null_mut(),
     );
-    if ok == 1 { Ok(()) } else { Err(InitError::Cef) }
+    if ok == 1 {
+        Ok(())
+    } else if cef::get_exit_code() == cef::Resultcode::NORMAL_EXIT_PROCESS_NOTIFIED.get_raw() as i32
+    {
+        Err(InitError::AlreadyRunning)
+    } else {
+        Err(InitError::Cef)
+    }
 }
 
 /// Closes every browser still open, waits (at most five seconds) until CEF destroyed them, and

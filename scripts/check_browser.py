@@ -11,6 +11,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     environment  no child process has GOOGLE_API_KEY in its environment
     session      the session is saved while a page changes its title ten times a second
     keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
+    link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -33,7 +34,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
                  dialog with what is to be printed, a frame or a new window too, and no file with it
                  stays behind; a page alone opens no dialog
 
-`certificate` needs `openssl`. `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
+`certificate` needs `openssl`, `link` needs `xdg-open` (xdg-utils). `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
 (xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
 skipped with a message, or fail with --need-portal (CI).
 
@@ -48,6 +49,7 @@ import http.server
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import ssl
@@ -307,7 +309,7 @@ class Browser:
 
     def start(self, args, tmp: Path) -> None:
         """Starts the browser; again on the same profile after `stop`."""
-        env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
+        env = self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
                    GOOGLE_API_KEY="check-browser")
         with self.log.open("wb") as log:
@@ -489,6 +491,36 @@ def keys(browser: Browser, site: Site) -> None:
     time.sleep(1)
     check("a page may use these keys itself",
           not site.count("/loaded") and not site.count("/beat/keys?1.1"))
+
+
+def link(browser: Browser, site: Site) -> None:
+    browser.wait("the page is on screen", lambda: site.count("/beat/plain?visible"))
+    # A package as `package.sh` lays it out, whose `suvo` also gets the arguments of this check.
+    package = browser.log.parent / "package"
+    package.mkdir()
+    root = Path(__file__).resolve().parent.parent
+    shutil.copy(root / "scripts" / "menu-entry.sh", package)
+    shutil.copy(root / "app" / "suvo.svg", package)
+    command = shlex.join([os.path.abspath(browser.process.args[0]), *browser.process.args[1:]])
+    (package / "suvo").write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    (package / "suvo").chmod(0o755)
+    # Without a desktop `xdg-open` reads the entry itself, and fails when the browser does.
+    env = {name: value for name, value in browser.env.items()
+           if name not in ("XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "BROWSER")}
+    entry = browser.home.parent / "data" / "applications" / "suvo.desktop"
+
+    def run_tool(*command) -> None:
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+        if done.returncode:
+            print(done.stderr[-500:])
+        check(f"{Path(command[0]).name} succeeds", done.returncode == 0)
+
+    run_tool(package / "menu-entry.sh")
+    run_tool("xdg-mime", "default", entry.name, "x-scheme-handler/http")
+    run_tool("xdg-open", f"http://127.0.0.1:{site.server_address[1]}/color?123456&b=1")
+    browser.wait("the link opens in the running window", lambda: site.count("/color?123456&b=1"))
+    run_tool(package / "menu-entry.sh", "--remove")
+    check("the entry is gone", not entry.exists())
 
 
 def complete_files(browser: Browser) -> int:
@@ -867,6 +899,7 @@ def portal_missing() -> str | None:
 CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
+    link: ["/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
     keys: ["/keys?first", "/keys?use"],
     download: ["/link"],
@@ -919,7 +952,8 @@ def main() -> int:
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
     chosen = args.only or names
-    for tool in ["xdotool"] + ["openssl"] * ("certificate" in chosen):
+    needs = {"certificate": "openssl", "link": "xdg-open"}
+    for tool in ["xdotool", *(needs[name] for name in chosen if name in needs)]:
         if not shutil.which(tool):
             print(f"FAIL  {tool} is not installed")
             return 1
