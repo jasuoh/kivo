@@ -329,10 +329,6 @@ wrap_download_handler! {
             else {
                 return 0;
             };
-            // Nobody would delete its `.part` file.
-            if crate::runtime::SHUTTING_DOWN.load(Ordering::SeqCst) {
-                return 0;
-            }
             let suggested = suggested_name.map(|s| s.to_string()).unwrap_or_default();
             if let Err(e) = std::fs::create_dir_all(&enabled.dir) {
                 eprintln!("webview: no download folder {}: {e}", enabled.dir.display());
@@ -341,6 +337,11 @@ wrap_download_handler! {
             let id = new_id(&self.ids, item.id());
             let path = {
                 let mut targets = lock(&TARGETS);
+                // Asked under the lock: `cancel_all_downloads` empties the list after the flag is
+                // set, and nobody would delete the `.part` file of a download added later.
+                if crate::runtime::SHUTTING_DOWN.load(Ordering::SeqCst) {
+                    return 0;
+                }
                 let Some(path) = free_path(&enabled.dir, &safe_file_name(&suggested), &targets)
                 else {
                     return 0;

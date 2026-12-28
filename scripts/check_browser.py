@@ -634,13 +634,14 @@ def main() -> int:
                         help="fail instead of skipping `framed` and `upload` without a portal")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
-    for tool in ["xdotool", "openssl"]:
+    chosen = args.only or names
+    for tool in ["xdotool"] + ["openssl"] * ("certificate" in chosen):
         if not shutil.which(tool):
             print(f"FAIL  {tool} is not installed")
             return 1
 
     failed, skipped = [], []
-    for name in args.only or names:
+    for name in chosen:
         print(f"== {name}", flush=True)
         if name in ("framed", "upload") and (missing := portal_missing()):
             print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
