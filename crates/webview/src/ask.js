@@ -233,8 +233,14 @@
     read(el);
     return shown;
   };
+  // Kept for this one question: a whole page may be one row.
+  const rowTexts = new Map();
+  const rowText = (row) => {
+    if (!rowTexts.has(row)) rowTexts.set(row, drawn(row).join(" ").slice(0, 200));
+    return rowTexts.get(row);
+  };
   const identity = (el) => {
-    const rows = [closest(el, ROW), rowOf(el)].map((row) => row && drawn(row).join(" ").slice(0, 200));
+    const rows = [closest(el, ROW), rowOf(el)].map((row) => row && rowText(row));
     return JSON.stringify([nameOf(el), says(el), drawn(el, true), rows]);
   };
   const kept = Symbol.for("suvo");
