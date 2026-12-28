@@ -1934,6 +1934,23 @@ async fn settings_change_at_once_and_give_way_to_a_page(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+async fn a_page_asked_for_outside_the_chrome_is_uncovered(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    // Above each other: both have to go, and neither takes the focus back from the page.
+    h.cx.simulate_keystrokes("ctrl-, ctrl-l");
+    assert!(shown(&mut h, "settings") && h.bar_open());
+    h.cx.update(|window, cx| {
+        h.chrome
+            .update(cx, |chrome, cx| chrome.uncover_page(window, cx));
+        window.focus(&page, cx);
+    });
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h, "settings") && !h.bar_open());
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+#[gpui::test]
 async fn clear_data_asks_first_and_comes_back_to_the_settings(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     h.cx.simulate_keystrokes("ctrl-, shift-tab shift-tab enter");

@@ -10,7 +10,7 @@ with its GTK backend, and python3-dbus and python3-gi for `notification_daemon.p
 The script answers the prompt like a user and checks: a site an older version refused can ask again;
 Escape refuses until the page is reloaded, however often; Block counts for good, until the site is removed in the
 settings; Allow hands the page's notifications to the desktop, also from a tab in the background,
-which is not discarded; "Settings" in a notification leaves no window of Chromium open; and a page has
+which is not discarded; a click on one shows its tab, unless the page prevents that or made the click up; "Settings" in a notification leaves no window of Chromium open; and a page has
 no push messages, which would come through Google.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
@@ -36,7 +36,21 @@ from check_network import CheckError, stop
 
 check_devices.PAGE = """<!doctype html><title>notifications</title><body bgcolor=#ccddee><script>
 const say = (what, value = '') => fetch('/say/' + what + '/' + encodeURIComponent(value));
+document.onvisibilitychange = () => say('visibility', document.visibilityState);
+// In two seconds, when the tab is in the background.
+const later = (title, listen) => setTimeout(() => {
+  const shown = new Notification(title);
+  listen(shown);
+  shown.addEventListener('click', e => say('clicked', title + ' ' + e.isTrusted));
+}, 2000);
 const act = {
+  c: () => later('Click', () => {}),
+  d: () => later('Click prevented', shown => shown.onclick = e => e.preventDefault()),
+  o: () => later('Click opens', shown => shown.onclick = () => window.open('/opened')),
+  f: () => later('Fake', shown => setTimeout(() => {
+    shown.dispatchEvent(new Event('click'));
+    shown.onclick?.(new Event('click'));
+  }, 500)),
   h: () => say('push', 'PushManager' in window || 'pushManager' in ServiceWorkerRegistration.prototype),
   n: () => { say('asking'); Notification.requestPermission().then(p => say('asked', p)) },
   p: () => say('permission', Notification.permission),
@@ -139,6 +153,39 @@ def run(session: Path, bus: Path, log: Path, shots: Path | None) -> None:
          lambda: "Tick true" in bus.read_text()[bus_size:])
     key("ctrl+Tab", 1)
     check("also from a tab in the background, which is not discarded", len(said("ready")) == ready)
+
+    for name, title in [("d", "Click prevented true"), ("f", "Fake false")]:
+        key(name)
+        key("ctrl+Tab")
+        wait("the notification was not clicked", lambda: title in said("clicked"))
+        time.sleep(1.5)
+        check(f"the tab stays in the background: {title}", said("visibility")[-1] == "hidden")
+        key("ctrl+Tab", 1)
+    key("c")
+    key("ctrl+Tab")
+    wait("the page was not told of the click", lambda: "Click true" in said("clicked"))
+    wait("a click on a notification does not show its tab",
+         lambda: said("visibility")[-1] == "visible")
+    check("a click on a notification shows its tab", True)
+    key("p", 1)
+    check("and the page has the keyboard", said("permission")[-1] == "granted")
+    key("o")
+    key("ctrl+Tab")
+    wait("the page opened no tab", lambda: len(said("ready")) > ready)
+    time.sleep(2)
+    active = json.loads(session.read_text())["spaces"][0]["activeTabId"]
+    check("a tab that the page opens for the click stays in front", active not in ("page", "empty"))
+    key("ctrl+w", 1.5)
+    if json.loads(session.read_text())["spaces"][0]["activeTabId"] != "page":
+        key("ctrl+Tab", 1)
+    for keys, name in [("ctrl+comma", "the settings"), ("ctrl+l", "the command bar")]:
+        clicks, answers = len(said("clicked")), len(said("permission"))
+        key("c")
+        key(keys)
+        wait("the notification was not clicked", lambda: len(said("clicked")) > clicks)
+        time.sleep(1)
+        key("p", 1)
+        check(f"a click on a notification closes {name}", len(said("permission")) > answers)
 
     key("s")
     wait("the button was not pressed", lambda: "pressed settings" in bus.read_text())
