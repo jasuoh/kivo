@@ -82,12 +82,13 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             context: Option<&mut V8Context>,
         ) {
+            let Some(context) = context else { return };
+            crate::device_names::install(context);
             // Iframes never prompt (EME's permissions policy defaults to 'self'; the browser
             // drops their messages anyway), so they keep the untouched method.
             if frame.is_none_or(|f| f.is_main() != 1) || protected_content_allowed() {
                 return;
             }
-            let Some(context) = context else { return };
             install(context);
         }
     }
@@ -107,18 +108,23 @@ fn install(context: &mut V8Context) {
     else {
         return;
     };
-    let mut wrapper = None;
-    let mut exception = None;
-    let ok = context.eval(
-        Some(&CefString::from(WRAPPER)),
-        Some(&CefString::from("")),
-        1,
-        Some(&mut wrapper),
-        Some(&mut exception),
-    );
-    if let (1, Some(wrapper)) = (ok, wrapper) {
+    if let Some(wrapper) = evaluate(context, WRAPPER) {
         wrapper.execute_function_with_context(Some(context), None, Some(&[Some(notify)]));
     }
+}
+
+/// The value of `script` in `context`, or `None` if it throws.
+pub(crate) fn evaluate(context: &mut V8Context, script: &str) -> Option<V8Value> {
+    let mut value = None;
+    let mut exception = None;
+    let ok = context.eval(
+        Some(&CefString::from(script)),
+        Some(&CefString::from("")),
+        1,
+        Some(&mut value),
+        Some(&mut exception),
+    );
+    value.filter(|_| ok == 1)
 }
 
 wrap_v8_handler! {

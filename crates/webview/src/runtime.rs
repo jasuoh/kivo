@@ -175,7 +175,7 @@ pub fn initialize_with_profile(root: &Path) -> Result<(), InitError> {
 pub fn shutdown() {
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
     // No download may outlive the browser as a partial file.
-    crate::download::cancel_all_downloads();
+    let parts = crate::download::cancel_all_downloads();
     crate::fetch::cancel_all_fetches();
     let open: Vec<cef::Browser> = OPEN_BROWSERS
         .lock()
@@ -200,6 +200,7 @@ pub fn shutdown() {
     }
     let root = storage::close();
     cef::shutdown();
+    crate::download::delete_files(&parts);
     // Chromium has let go of the folders now.
     if let Some(root) = root {
         storage::remove_marked(&root);

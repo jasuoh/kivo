@@ -278,7 +278,9 @@ stay closed (#146). The local-state preference is only checked for the shared st
    `scripts/check_notifications.py` and `scripts/check_drop.py`, and repeat the measurement in
    `docs/privacy.md`, "Component updates".
 5. From CEF 160 on: remove the wheel event in `crates/webview/src/find.rs`; CEF scrolls to a match itself.
-6. Build the package, check the size budget and measure again ([`size.md`](size.md)).
+6. Open a page with an untrusted certificate: "Turn on enhanced protection" must not show. The check
+   `certificate` knows only today's color of that box (`HIDE_ENHANCED` in `crates/webview/src/page.rs`).
+7. Build the package, check the size budget and measure again ([`size.md`](size.md)).
 
 ## Data
 

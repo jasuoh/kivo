@@ -259,6 +259,9 @@ pub(crate) struct Shared {
     opened_by_page: AtomicBool,
     /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
     hidden: AtomicBool,
+    download_ids: crate::download::DownloadIds,
+    /// A certificate was refused since the last load ended.
+    certificate_error: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
     pub(crate) typed: AtomicBool,
     /// A search is active in the current document.
@@ -333,6 +336,8 @@ impl Page {
             asking: Mutex::default(),
             menu: Mutex::default(),
             played_audio: AtomicBool::new(false),
+            download_ids: Default::default(),
+            certificate_error: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
             eme_reported: AtomicU64::new(0),
@@ -918,7 +923,10 @@ wrap_client! {
             Some(PageFileChooser::new(self.shared.clone()))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(PageDownloads::new(self.shared.gesture.clone()))
+            Some(PageDownloads::new(
+                self.shared.gesture.clone(),
+                self.shared.download_ids.clone(),
+            ))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(PageContextMenu::new(self.shared.clone()))
@@ -1311,6 +1319,12 @@ wrap_download_image_callback! {
 
 // ---------------------------------------------------------------- loading and navigation
 
+/// Hides "Turn on enhanced protection" on Chromium's warning page for a certificate: that is Google
+/// Safe Browsing, which Suvo has off, and the link does nothing. No preference hides it. A website
+/// (the error was one of an image, say) is left alone: it cannot change its `location`.
+const HIDE_ENHANCED: &str = "if (location.protocol === 'chrome-error:') \
+    document.getElementById('enhanced-protection-message')?.style.setProperty('display', 'none')";
+
 wrap_load_handler! {
     struct PageLoadHandler {
         shared: Arc<Shared>,
@@ -1360,12 +1374,18 @@ wrap_load_handler! {
 
         fn on_loading_state_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             is_loading: i32,
             can_go_back: i32,
             can_go_forward: i32,
         ) {
             if is_loading == 0 {
+                // Chromium reports no load of its warning page.
+                if self.shared.certificate_error.swap(false, Ordering::SeqCst)
+                    && let Some(frame) = browser.and_then(|b| b.main_frame())
+                {
+                    frame.execute_java_script(Some(&CefString::from(HIDE_ENHANCED)), None, 0);
+                }
                 lock(&self.shared.blocked).load_ended();
                 lock(&self.shared.navigating_to).clear();
             }
@@ -1473,6 +1493,7 @@ wrap_request_handler! {
             // Suvo never goes past it: the request fails and Chromium shows its warning page, where
             // only the user can.
             eprintln!("webview: certificate error for {}", address(text(request_url)));
+            self.shared.certificate_error.store(true, Ordering::SeqCst);
             0
         }
 
@@ -1798,7 +1819,9 @@ pub struct FileChooser {
     pub multiple: bool,
     pub accept: AcceptedTypes,
     shared: Arc<Shared>,
-    /// The page load that asked: a later document gets nothing.
+    /// The page load that asked: a later document gets nothing. A second line behind Chromium, which
+    /// ties the answer to the document that asked, also in a frame. Only Chromium covers a frame that
+    /// navigated: this is the main frame's load.
     load: u64,
     reply: Arc<ChooserReply>,
 }

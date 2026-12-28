@@ -834,8 +834,9 @@ impl Browser {
                     Some(new_id) => match popup.adopt() {
                         Some(page) => {
                             if url == "about:blank" {
-                                // Its opener can write it: it shows a page although CEF reports
-                                // no commit, under the opener's origin (Spoofing).
+                                // Its opener can write it: it shows a page, under the opener's
+                                // origin (Spoofing). CEF reports the commit too, but a download
+                                // comes through another channel and can overtake it.
                                 self.committed.insert(new_id.clone(), url.clone());
                                 self.chrome.update(cx, |chrome, cx| {
                                     chrome.set_opener(&new_id, tab_id, opener_url, cx)

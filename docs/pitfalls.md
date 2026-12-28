@@ -151,3 +151,21 @@ Format:
 - **Cause:** in the `cef` crate, `clone()` of a list that CEF owns gives one that reads as empty.
 - **Fix:** #179: `std::mem::take` in `on_file_dialog` (`crates/webview/src/page.rs`).
 - **Prevent:** check what leaves the browser (here the call on D-Bus), not only the function before it.
+
+## 2026-12-28 – A complete `.part` file stayed after its tab closed
+
+- **Symptom:** the last point of the entry on lost downloads (#157): 6 of 534 small downloads left a
+  complete `.part` file when their page closed the moment they started. The list said "Cancelled".
+- **Cause:** Chromium gives a download its `.part` name on another thread. If the browser closes just
+  before that, Suvo deletes a file that is not there yet, and CEF reports nothing about it any more.
+- **Fix:** `delete_late_part` (`crates/webview/src/download.rs`) looks again for three seconds and keeps the
+  name taken meanwhile, so it never deletes the file of another download.
+- **Prevent:** when CEF stops reporting on something, Chromium may still be working on it.
+
+## 2026-12-28 – Of two downloads in two spaces one got lost
+
+- **Symptom:** with a download running in each of two spaces with their own logins, one vanished from the
+  list and its complete file kept the name `.part`. Found by reading, then seen in the running browser.
+- **Cause:** CEF counts download ids per storage, so both had the id 1. Suvo kept one entry for each id.
+- **Fix:** Suvo gives each download its own id (`new_id` in `crates/webview/src/download.rs`).
+- **Prevent:** an id from CEF is only unique within its request context, unless its header says otherwise.

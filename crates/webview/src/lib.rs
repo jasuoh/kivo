@@ -7,6 +7,7 @@
 
 mod ask;
 mod components;
+mod device_names;
 mod download;
 mod eme;
 mod fetch;

@@ -209,7 +209,7 @@ impl DownloadState {
 /// One download as the chrome shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Download {
-    /// CEF's download id (unique while the browser runs).
+    /// Suvo's own id for it, not CEF's (unique while the browser runs).
     pub id: u32,
     /// The safe file name it is saved under.
     pub file_name: String,
