@@ -1,4 +1,4 @@
-//! Persisting the state as the session file (JSON).
+//! Persisting the state: the session file and, next to it, the bookmarks (both JSON).
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -7,44 +7,91 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::apply::{DEFAULT_COLOR, check_color, new_id};
+use crate::bookmarks;
 use crate::input::{is_web_url, loadable_url, origin};
-use crate::types::State;
+use crate::salvage;
+use crate::types::{Bookmark, State};
+
+/// What [`State::load`] read.
+#[derive(Debug)]
+pub struct Loaded {
+    pub state: State,
+    /// Something in the files could not be read and was left out. They are kept as `<file>.bak`.
+    pub damaged: bool,
+}
 
 impl State {
-    /// Writes the state as JSON to `path` atomically: a temp file next to it, then a rename.
-    /// On Unix the file is readable only by the user (0600): it lists every open tab.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    /// Writes the state to `path` (JSON) and its bookmarks to `bookmarks.json` next to it, each
+    /// atomically: a temp file next to it, then a rename. `written` is the state those files hold;
+    /// bookmarks that did not change since are not written again.
+    /// On Unix the files are readable only by the user (0600): they list every open tab.
+    pub fn save(&self, path: &Path, written: Option<&State>) -> io::Result<()> {
+        // The bookmarks first: the session of an older version still holds them until they are safe.
+        if written.is_none_or(|w| !same_bookmarks(self, w)) {
+            bookmarks::save(self, path)?;
+        }
+        if written.is_some_and(|w| w.spaces.iter().any(|s| !self.has_space(&s.id))) {
+            bookmarks::forget_copies(path)?;
+        }
         // The parent directory is not fsynced after the rename, so a crash right after a save
         // may bring back the previous session file. That is acceptable: it is complete, only
         // one change older.
         write_atomic(path, &serde_json::to_vec_pretty(self)?)
     }
 
-    /// Reads the state from `path`. A missing file gives the default state
-    /// with the onboarding open. A corrupt file
-    /// (not valid JSON, no spaces, or an unknown active space) gives the same and
-    /// is moved to `<path>.bak`. Other I/O errors are returned.
+    /// Reads the state from `path` and the bookmarks next to it. A missing file gives the default
+    /// state with the onboarding open. What does not fit the types (a value of a newer version, a
+    /// damaged entry) is left out and the rest kept; a file that is no JSON or has no space gives
+    /// the default state too. In both cases the old file is kept as `<path>.bak`. Other I/O errors
+    /// are returned: then nothing may be written.
     ///
-    /// The file is not trusted: stale references, duplicate ids, invalid colours and tab URLs
+    /// The files are not trusted: stale references, duplicate ids, invalid colours and tab URLs
     /// that are not `http(s)` or `about:blank` are repaired (see `sanitize`).
-    pub fn load(path: &Path) -> io::Result<State> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(first_run()),
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => String::new(),
+    pub fn load(path: &Path) -> io::Result<Loaded> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        match serde_json::from_str::<State>(&text) {
-            Ok(mut state) if state.spaces.iter().any(|s| s.id == state.active_space_id) => {
-                state.sanitize();
-                Ok(state)
-            }
-            _ => {
-                fs::rename(path, with_suffix(path, ".bak"))?;
-                Ok(first_run())
-            }
+        let text = String::from_utf8_lossy(bytes.as_deref().unwrap_or_default());
+        let whole = serde_json::from_str::<State>(&text)
+            .ok()
+            .filter(|state| !state.spaces.is_empty());
+        let damaged = bytes.is_some() && whole.is_none();
+        let read = whole.or_else(|| salvage::state(&text));
+        let reset = read.is_none();
+        let mut state = read.unwrap_or_else(first_run);
+        let marks = bookmarks::load(&mut state, path)?;
+        state.sanitize();
+        if let Some(bytes) = bytes.as_deref().filter(|_| damaged) {
+            bookmarks::keep_copy(path, ".bak", bytes)?;
         }
+        if marks.changed {
+            bookmarks::save(&state, path)?;
+        }
+        if damaged && reset {
+            fs::remove_file(path)?;
+        } else if damaged || (marks.changed && !reset) {
+            state.save(path, Some(&state))?;
+        }
+        Ok(Loaded {
+            damaged: damaged || marks.damaged,
+            state,
+        })
     }
+
+    fn has_space(&self, id: &str) -> bool {
+        self.spaces.iter().any(|s| s.id == id)
+    }
+}
+
+/// Whether both states have the same bookmarks in the same spaces.
+fn same_bookmarks(a: &State, b: &State) -> bool {
+    fn marks(state: &State) -> impl Iterator<Item = (&String, &[Bookmark])> {
+        let spaces = state.spaces.iter().filter(|s| !s.bookmarks.is_empty());
+        spaces.map(|s| (&s.id, &s.bookmarks[..]))
+    }
+    marks(a).eq(marks(b))
 }
 
 fn first_run() -> State {
@@ -63,6 +110,7 @@ impl State {
     ///   host, is dropped;
     /// - an invalid space colour becomes the default colour;
     /// - a favicon that is not a `data:image/` URL (ASCII case-insensitive) is dropped;
+    /// - an active space that does not exist is replaced by the first one;
     /// - an active tab that is not in its space is replaced by the first tab of
     ///   `pinned ++ tabs` (or none if the space is empty);
     /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
@@ -133,6 +181,11 @@ impl State {
                 space.split = None;
             }
         }
+        if !self.has_space(&self.active_space_id)
+            && let Some(first) = self.spaces.first()
+        {
+            self.active_space_id = first.id.clone();
+        }
         self.drop_unused_site_devices();
         let mut sites = HashSet::new();
         self.site_devices.retain(|s| {
@@ -162,7 +215,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.as_os_str());
     name.push(suffix);
     name.into()

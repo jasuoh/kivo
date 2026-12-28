@@ -1,23 +1,60 @@
 //! The session file: which state the app starts with and when it is written.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use suvo_model::State;
+use suvo_model::{Loaded, State};
 
 use crate::tabs::restored;
 
-/// The profile's `session.json` and what was last written to it.
+/// The profile's `session.json` (with the bookmarks next to it) and what was last written to it.
 pub struct Session {
-    path: PathBuf,
-    /// The state as last read or written, without volatile fields. `None`: the file could not
-    /// be read, so it is never overwritten in this run.
+    files: Arc<Mutex<Files>>,
+    /// What [`Session::save_later`] wrote last, or will write; without volatile fields. `None`: the
+    /// files could not be read, so they are never overwritten in this run.
     saved: Option<State>,
+    /// The state the next write takes. A write that comes too late finds none.
+    next: Arc<Mutex<Option<State>>>,
+    /// What the user must know about reading the files; shown once.
+    notice: Option<&'static str>,
+}
+
+/// Held while the files are written: one write at a time.
+struct Files {
+    path: PathBuf,
+    /// The state the files hold.
+    written: Option<State>,
+}
+
+impl Files {
+    /// Writes `state` if the files hold another one. Returns whether they hold it now.
+    fn write(&mut self, state: State) -> bool {
+        let Some(written) = &self.written else {
+            return false;
+        };
+        if *written == state {
+            return true;
+        }
+        match state.save(&self.path, Some(written)) {
+            Ok(()) => self.written = Some(state),
+            Err(error) => {
+                eprintln!("app: cannot save the session: {error}");
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Session {
-    /// Reads the session at `path`. A missing or corrupt file starts the default state (see
-    /// `State::load`). Any other read error (permissions, I/O) starts the default state too
-    /// but keeps the file as it is: nothing is written to it in this run.
+    /// Reads the session at `path`. A missing or corrupt file starts the default state, and what
+    /// cannot be read of one is left out (see `State::load`). Any other read error (permissions,
+    /// I/O) starts the default state too but keeps the files as they are: nothing is written to
+    /// them in this run.
     pub fn open(path: PathBuf) -> (Session, State) {
         // A file that is unreadable or corrupt may hold an Allow for protected content (#89):
         // read raw first, so dropping it is never silent.
@@ -33,11 +70,14 @@ impl Session {
     }
 
     fn read(path: PathBuf) -> (Session, State) {
-        match State::load(&path) {
-            Ok(state) => {
+        let (state, saved, notice) = match State::load(&path) {
+            Ok(Loaded { state, damaged }) => {
                 let state = restored(state);
-                let saved = Some(state.clone());
-                (Session { path, saved }, state)
+                let notice = damaged.then_some(
+                    "Some saved tabs, bookmarks or settings could not be read. \
+                     The old file is kept in the profile folder.",
+                );
+                (state.clone(), Some(state), notice)
             }
             Err(error) => {
                 eprintln!(
@@ -45,10 +85,26 @@ impl Session {
                      run is not saved",
                     path.display()
                 );
-                let saved = None;
-                (Session { path, saved }, State::default())
+                let notice = "Your tabs and bookmarks could not be read. Nothing is saved until \
+                              Suvo can read them again.";
+                (State::default(), None, Some(notice))
             }
-        }
+        };
+        let session = Session {
+            files: Arc::new(Mutex::new(Files {
+                path,
+                written: saved.clone(),
+            })),
+            saved,
+            next: Arc::default(),
+            notice,
+        };
+        (session, state)
+    }
+
+    /// What the user must know about reading the files, the first time it is asked.
+    pub fn take_notice(&mut self) -> Option<&'static str> {
+        self.notice.take()
     }
 
     /// Whether `state` differs from the file in anything that is saved (not the loading
@@ -59,15 +115,31 @@ impl Session {
             .is_some_and(|saved| *saved != restored(state.clone()))
     }
 
-    /// Writes `state` if it changed.
-    pub fn save(&mut self, state: &State) {
-        if !self.changed(state) {
-            return;
+    /// The write of `state`, to run on another thread: it waits for the disk. It returns what to
+    /// give to [`Session::saved`], `None` if nothing was written.
+    pub fn save_later(&self, state: &State) -> impl FnOnce() -> Option<State> + Send + use<> {
+        *lock(&self.next) = Some(restored(state.clone()));
+        let (files, next) = (self.files.clone(), self.next.clone());
+        move || {
+            let mut files = lock(&files);
+            let state = lock(&next).take()?;
+            files.write(state.clone()).then_some(state)
         }
+    }
+
+    /// The write [`Session::save_later`] prepared is done.
+    pub fn saved(&mut self, state: State) {
+        self.saved = Some(state);
+    }
+
+    /// Writes `state` now if it changed, after a write that still runs and instead of one that has
+    /// not begun.
+    pub fn save(&mut self, state: &State) {
         let state = restored(state.clone());
-        match state.save(&self.path) {
-            Ok(()) => self.saved = Some(state),
-            Err(error) => eprintln!("app: cannot save the session: {error}"),
+        let mut files = lock(&self.files);
+        *lock(&self.next) = None;
+        if files.write(state.clone()) {
+            self.saved = Some(state);
         }
     }
 }
@@ -126,6 +198,66 @@ mod tests {
         assert!(!session.changed(&state));
         let (_, read) = Session::open(path);
         assert_eq!(read, state);
+    }
+
+    #[test]
+    fn a_late_write_never_replaces_a_newer_one() {
+        let dir = temp("late");
+        let path = dir.0.join("session.json");
+        let (mut session, mut state) = Session::open(path.clone());
+        new_tab(&mut state, "a.example");
+        let first = session.save_later(&state);
+        let written = first().expect("written");
+        session.saved(written);
+        assert!(!session.changed(&state));
+
+        new_tab(&mut state, "b.example");
+        let late = session.save_later(&state);
+        new_tab(&mut state, "c.example");
+        // The browser quits before the other thread gets to it.
+        session.save(&state);
+        assert_eq!(late(), None);
+        let (_, read) = Session::open(path);
+        assert_eq!(read.spaces[0].tabs.len(), 3);
+    }
+
+    #[test]
+    fn a_write_that_ran_is_undone_by_going_back() {
+        let dir = temp("back");
+        let path = dir.0.join("session.json");
+        let (mut session, state) = Session::open(path.clone());
+        session.save(&state);
+        let mut other = state.clone();
+        new_tab(&mut other, "a.example");
+        // Written, but the browser did not hear of it yet.
+        session.save_later(&other)().expect("written");
+        session.save(&state);
+        let (_, read) = Session::open(path);
+        assert!(read.spaces[0].tabs.is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_is_tried_again() {
+        let dir = temp("failed");
+        let path = dir.0.join("session.json");
+        let (session, mut state) = Session::open(path);
+        new_tab(&mut state, "a.example");
+        fs::remove_dir_all(&dir.0).unwrap();
+        assert_eq!(session.save_later(&state)(), None);
+        assert!(session.changed(&state));
+        fs::create_dir_all(&dir.0).unwrap();
+        assert!(session.save_later(&state)().is_some());
+    }
+
+    #[test]
+    fn the_user_hears_once_that_something_was_unreadable() {
+        let dir = temp("notice");
+        let path = dir.0.join("session.json");
+        assert_eq!(Session::open(path.clone()).0.take_notice(), None);
+        fs::write(&path, "{ broken").unwrap();
+        let (mut session, _) = Session::open(path);
+        assert!(session.take_notice().is_some());
+        assert_eq!(session.take_notice(), None);
     }
 
     #[test]

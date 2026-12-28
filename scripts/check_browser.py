@@ -10,6 +10,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
 
     environment  no child process has GOOGLE_API_KEY in its environment
     session      the session is saved while a page changes its title ten times a second
+    recovered    a session with a value this version does not know keeps its tabs and bookmarks,
+                 and the notice says that something was left out
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -265,6 +267,10 @@ class Browser:
                                activeTabId=pages[1]))
         elif storage:
             space["storage"] = storage
+        if pages == CHECKS[recovered]:
+            # Of a newer version; the bookmark is where older versions kept it.
+            space |= {"icon": "rocket", "bookmarks": [
+                {"id": "mark", "url": "https://mark.example/", "title": "Mark"}]}
         self.session_file.write_text(json.dumps(
             {"activeSpaceId": "space", "compact": False, "spaces": spaces,
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
@@ -569,6 +575,17 @@ def certificate(browser: Browser, site: Site) -> None:
     check("the page behind it did not load", not site.hits)
 
 
+def recovered(browser: Browser, site: Site) -> None:
+    browser.wait("no notice about the session", notice_shown, 60)
+    check("the notice says that something could not be read", True)
+    browser.wait("the tab did not come back", lambda: site.count("/beat/plain"), 60)
+    check("the tab is back, and its page opens", browser.only_tab("/plain?kept"))
+    profile = browser.session_file.parent
+    marks = json.loads((profile / "bookmarks.json").read_text())
+    check("the bookmark is in its own file", [m["id"] for m in marks["space"]] == ["mark"])
+    check("the old file is kept", "rocket" in (profile / "session.json.bak").read_text())
+
+
 def crash(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
     check("no notice before the crash", not notice_shown())
@@ -726,6 +743,7 @@ def portal_missing() -> str | None:
 CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
+    recovered: ["/plain?kept"],
     images: [f"/color?{color:06x}" for color in COLORS],
     download: ["/link"],
     spaces: ["/here?first", "/here?second"],

@@ -1621,6 +1621,12 @@ impl Browser {
             }
         });
         self.schedule_save(cx);
+        // The first-run screen would cover it.
+        if !self.state.onboarding
+            && let Some(notice) = self.session.take_notice()
+        {
+            self.notify_user(notice, cx);
+        }
     }
 
     /// The active space's active tab.
@@ -1654,9 +1660,21 @@ impl Browser {
         self.save_scheduled = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            this.update(cx, |this, _| {
+            let Ok(write) = this.update(cx, |this, _| {
+                this.session
+                    .save_later(&session_state(&this.state, &this.committed))
+            }) else {
+                return;
+            };
+            // Not on the UI thread: it waits for the disk.
+            let written = cx.background_executor().spawn(async move { write() }).await;
+            this.update(cx, |this, cx| {
                 this.save_scheduled = false;
-                this.save_now();
+                if let Some(state) = written {
+                    this.session.saved(state);
+                    // What changed meanwhile.
+                    this.schedule_save(cx);
+                }
             })
             .ok();
         })

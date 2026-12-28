@@ -77,8 +77,9 @@ pub struct Space {
     pub tabs: Vec<Tab>,
     pub active_tab_id: Option<String>,
     pub split: Option<Split>,
-    /// The space's bookmarks, separate from its pinned tabs (an older session has none).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The space's bookmarks, separate from its pinned tabs. They have their own file
+    /// (`bookmarks.rs`); only the session of an older version holds them.
+    #[serde(default, skip_serializing)]
     pub bookmarks: Vec<Bookmark>,
     /// Whether the app records the space's history (default on).
     #[serde(default = "on", skip_serializing_if = "is_on")]
