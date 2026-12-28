@@ -154,7 +154,8 @@ the browser.** Therefore:
     data. Removing it does not stop a page that is using a device.
   - The names of the devices (#173): before a document got a camera or a microphone,
     `enumerateDevices()` gives it one nameless device of each kind. The renderer does this by itself
-    (`crates/webview/src/device_names.rs`); it sends the browser process nothing.
+    (`crates/webview/src/device_names.rs`); it sends the browser process nothing. Where it cannot wrap
+    the method (a frame that may not run scripts), it removes it, and if that fails too, it ends itself.
   - While a page uses the camera or the microphone (CEF says so), the chrome shows it with the page's
     origin, for tabs of every space: in the sidebar, or over the page in compact mode. Such a page is
     never discarded.

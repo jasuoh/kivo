@@ -17,8 +17,8 @@
 
 use cef::*;
 
-/// Returns `true` once the list is safe. It takes every built-in it needs before the page can replace it, and nothing the
-/// page replaced later gets hold of a real device.
+/// Returns `true` once the list is safe. It takes every built-in it needs before the page can replace
+/// it. Apart from the getter named above, nothing the page replaces later gets hold of a real device.
 const WRAPPER: &str = r#"(function () {
   'use strict';
   // Only secure pages have it. The names `MediaDevices` and `MediaDeviceInfo` do not exist this early.
@@ -91,8 +91,7 @@ const WRAPPER: &str = r#"(function () {
 /// Wraps the two methods in `context`, a page's new script context. A page can make that fail: in a
 /// frame that may not run scripts (`sandbox`), whose methods the page around it can still call, and
 /// with a stack that is almost full. Then the context gets no `enumerateDevices` at all, and if even
-/// that fails, the renderer ends, which
-/// the user sees as a crashed page.
+/// that fails, the renderer ends, which the user sees as a crashed page.
 pub(crate) fn install(context: &mut V8Context) {
     let wrapped = crate::eme::evaluate(context, WRAPPER)
         .and_then(|wrapper| wrapper.execute_function_with_context(Some(context), None, None))

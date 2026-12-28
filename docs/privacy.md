@@ -311,9 +311,10 @@ through Google's servers, so pages do not have them.
 
 A page does not learn which cameras, microphones and speakers you have before it may use them (#173):
 `enumerateDevices()` answers with one of each kind, without a name or an id, whether you have one or
-not. In a frame that may not run scripts the method is missing. Once the page got a camera or a microphone, it sees the names of that kind, until it is reloaded
-or left; the microphone opens the speakers too. A remembered site also sees them only after it asked
-for the device, which then needs no prompt.
+not. In a frame that may not run scripts the method is missing. Once the page got a camera or a
+microphone, it sees the names of that kind, until it is reloaded or left; the microphone opens the
+speakers too. A remembered site also sees them only after it asked for the device, which then needs
+no prompt.
 
 Chromium has this built in, but CEF tells it that every page may see the names and has no setting for
 that, so Kivo wraps `enumerateDevices` and `getUserMedia` in every frame

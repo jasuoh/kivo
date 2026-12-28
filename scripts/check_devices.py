@@ -254,7 +254,7 @@ def in_use(compact: bool = False) -> bool:
     return screen_has(NOTICE_COLOR, *area)
 
 
-def run(url: str, session: Path, shots: Path | None) -> None:
+def run(url: str, session: Path, log: Path, shots: Path | None) -> None:
     def shot(name: str) -> None:
         if shots:
             shoot(shots / f"devices-{name}.png")
@@ -337,11 +337,11 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     wait("the session file does not have it", lambda: json.loads(session.read_text()).get(
         "siteDevices") == [{"origin": url, "allowed": {"camera": True, "microphone": True},
                             "blocked": {}}])
-    key("k", 3)
-    key("x", 1)
-    gone = said("key")[-1] != "x"
-    check("no names of devices with a full stack: the page is ended",
-          gone and not said("deep") or said("deep") == ["[]"])
+    key("k")
+    # The page answers, or it was ended before it could.
+    wait("a full stack: no answer, and the page was not ended", lambda: said("deep")
+         or "cannot hide the names of devices" in log.read_text(errors="replace"))
+    check("no names of devices with a full stack", said("deep") in ([], ["[]"]))
     if shots:
         key("ctrl+comma", 1)
         shot("settings")
@@ -379,7 +379,7 @@ def main() -> int:
             browser = subprocess.Popen(
                 [args.binary, "--use-fake-device-for-media-stream", *args.extra], env=env,
                 stdout=stderr, stderr=stderr, start_new_session=True)
-        run(url, session, args.screenshots)
+        run(url, session, log, args.screenshots)
         if browser.poll() is not None:
             raise CheckError(f"the browser exited with {browser.returncode}")
     except (CheckError, OSError, subprocess.SubprocessError) as error:
