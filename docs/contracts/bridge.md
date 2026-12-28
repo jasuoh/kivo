@@ -300,7 +300,8 @@ the browser.** Therefore:
   origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
   the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`
   frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
-  popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info.
+  popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info;
+  opened on such a popup it is empty, because Enter on that origin would leave the popup.
 - **Service workers.** The shield also checks the requests a service worker makes. They belong to
   no page, so no tab counts them.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
@@ -402,7 +403,8 @@ shown) and deletes the storages no space uses any more.
 ## Events (webview → app)
 
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
-title change, favicon (converted to a `data:` URL by the app), loading start/stop, blocked
+title change, favicon (`FaviconChanged`: the PNG, which the app makes a `data:` URL, and `page_url`, the
+main frame's URL read before the icon's download starts), loading start/stop, blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DeviceRequest` (`origin`, `devices`; dropping it refuses), `DevicesInUse` and `DevicesReset` (a new document: open requests and answers are void), `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses

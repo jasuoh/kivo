@@ -3408,6 +3408,13 @@ mod tests {
             let tab = find_tab(&chrome.state, &popup).unwrap();
             assert_eq!(favicon::tile_letter(&chrome.shown_url(tab)), "L");
         });
+        // The command bar would open the origin on Enter and leave the popup: it stays empty.
+        cx.simulate_keystrokes("ctrl-l");
+        chrome.read_with(cx, |chrome, cx| {
+            assert!(chrome.bar.is_some());
+            assert_eq!(chrome.input.read(cx).text(), "");
+        });
+        cx.simulate_keystrokes("escape");
         // A popup this popup opens shows the same origin, not "about:blank".
         let nested = state.open_page_tab(&popup, "about:blank", true).unwrap();
         chrome.update(cx, |chrome, cx| {
