@@ -10,6 +10,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
 
     environment  no child process has GOOGLE_API_KEY in its environment
     session      the session is saved while a page changes its title ten times a second
+    keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -78,6 +79,13 @@ PAGES = {
         setInterval(() => document.title = 'ticker ' + ++i, 100)</script>""" + BEAT,
     "/color": """<body><script>const act = () => {};
         document.body.style.background = '#' + location.search.slice(1)</script>""" + BEAT,
+    # Reports each load, and its zoom. With `use` in the address it takes every key for itself.
+    "/keys": """<title>keys</title><script>const act = () => {};
+        fetch('/loaded' + location.search);
+        addEventListener('keydown', e => {
+          if (location.search != '?use') return;
+          e.preventDefault(); fetch('/pressed') });
+        </script>""" + BEAT.replace("document.visibilityState", "devicePixelRatio.toFixed(2)"),
     "/link": f"""<title>link</title><a href=/file.bin target=_blank {FILL}>download</a>
         <script>const act = command => {{ if (command) document.title = command }}
         </script>""" + BEAT,
@@ -418,6 +426,46 @@ def images(browser: Browser, site: Site) -> None:
     check("hidden pages are on the screen again when their tab is shown", True)
 
 
+def keys(browser: Browser, site: Site) -> None:
+    def pressed(key: str, page: str, start: str) -> None:
+        site.hits.clear()
+        browser.key(key)
+        browser.wait(f"{key}: no {start}{page}", lambda: site.count(start + page), 10)
+
+    browser.wait("the page never opened", lambda: site.count("/loaded?first"), 60)
+    browser.wait("the page is not on the screen", lambda: site.count("/beat/keys?1.00"))
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    for key in ("F5", "ctrl+r", "ctrl+shift+r", "ctrl+F5"):
+        pressed(key, "?first", "/loaded")
+    check("F5 and Ctrl+R load the page again", True)
+    for key, zoom in (("ctrl+plus", "1.10"), ("ctrl+KP_Add", "1.25"), ("ctrl+minus", "1.10"),
+                      ("ctrl+0", "1.00")):
+        pressed(key, zoom, "/beat/keys?")
+    check("Ctrl with plus, minus and 0 zooms the page", True)
+    browser.key("ctrl+l")
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/keys?second")
+    pressed("Return", "?second", "/loaded")
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    for key, target in (("alt+Left", "/keys?first"), ("alt+Right", "/keys?second")):
+        browser.key(key)
+        browser.wait(f"{key}: not at {target}",
+                     lambda: browser.space()["tabs"][0]["url"].endswith(target), 10)
+    check("Alt+Left and Alt+Right go back and forward", True)
+    browser.key("ctrl+Tab")
+    browser.wait("the second page never opened", lambda: site.count("/loaded?use"))
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    site.hits.clear()
+    for key in ("F5", "ctrl+r", "ctrl+plus"):
+        browser.key(key)
+    browser.wait("the page did not get the keys", lambda: site.count("/pressed") >= 3, 10)
+    time.sleep(1)
+    check("a page may use these keys itself",
+          not site.count("/loaded") and not site.count("/beat/keys?1.1"))
+
+
 def complete_files(browser: Browser) -> int:
     return sum(f.stat().st_size == FILE_SIZE for f in browser.home.glob("Downloads/*.bin"))
 
@@ -590,6 +638,15 @@ def crash(browser: Browser, site: Site) -> None:
     xdotool("mousemove", "85", "22", "click", "1")  # the reload button
     browser.wait("a reload did not bring the page back", lambda: site.count("/beat/plain"))
     check("a reload brings the page back", True)
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    for pid in browser.renderers():
+        os.kill(pid, signal.SIGKILL)
+    time.sleep(1)
+    site.hits.clear()
+    browser.key("F5")
+    browser.wait("F5 did not bring the page back", lambda: site.count("/beat/plain"), 10)
+    check("F5 in the crashed page brings it back too", True)
 
 
 def worker(browser: Browser, site: Site) -> None:
@@ -733,6 +790,7 @@ CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
     images: [f"/color?{color:06x}" for color in COLORS],
+    keys: ["/keys?first", "/keys?use"],
     download: ["/link"],
     spaces: ["/here?first", "/here?second"],
     navigated: ["/opener", "/plain"],

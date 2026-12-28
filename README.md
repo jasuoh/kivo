@@ -56,6 +56,9 @@ no telemetry.
 | Ctrl+1 to Ctrl+9 | Switch space |
 | Ctrl+S | Hide or show the sidebar; hidden, it slides in from the left edge |
 | Ctrl+D | Bookmark the page |
+| Ctrl+R or F5 | Reload; with Shift, without the cache |
+| Alt+Left, Alt+Right | Back, forward |
+| Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, out and back to 100 % |
 | Ctrl+F | Find in page; Enter and Shift+Enter go to the next and previous match |
 | Ctrl+, | Settings |
 | F12 or Ctrl+Shift+I | DevTools |

@@ -19,7 +19,7 @@ use crate::download::PageDownloads;
 use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::hints::Hint;
-use crate::keys;
+use crate::keys::{self, PageShortcut};
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
@@ -99,8 +99,8 @@ pub enum Event {
     ContextMenu(ContextMenu),
     /// What an open context menu was opened on is gone: close it.
     ContextMenuReset,
-    /// The user pressed Ctrl+F and the page did not use it.
-    FindRequested,
+    /// The user pressed a shortcut and the page did not use it.
+    Shortcut(PageShortcut),
     /// The user pressed a key of Vim mode that the browser has to carry out.
     Vim(VimAction),
     /// The link hints to show over the page; empty hides them.
@@ -469,6 +469,31 @@ impl Page {
     pub fn reload(&self) {
         if let Some(b) = self.browser() {
             b.reload();
+        }
+    }
+
+    pub fn reload_uncached(&self) {
+        if let Some(b) = self.browser() {
+            b.reload_ignore_cache();
+        }
+    }
+
+    /// Zooms by one of Chromium's steps; it keeps the zoom per site.
+    pub fn zoom_in(&self) {
+        self.zoom(ZoomCommand::IN);
+    }
+
+    pub fn zoom_out(&self) {
+        self.zoom(ZoomCommand::OUT);
+    }
+
+    pub fn zoom_reset(&self) {
+        self.zoom(ZoomCommand::RESET);
+    }
+
+    fn zoom(&self, command: ZoomCommand) {
+        if let Some(host) = self.host() {
+            host.zoom(command);
         }
     }
 

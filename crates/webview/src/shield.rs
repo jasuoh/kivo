@@ -48,12 +48,11 @@ pub(crate) fn worker_requests(
 }
 
 /// The handler for a request in a DevTools window: the panels and DevTools pages of extensions are
-/// frames in it (#94). What DevTools loads itself, such as source maps, is left alone.
+/// frames in it (#94), and so is what these embed. What DevTools loads itself is left alone.
 pub(crate) fn dev_tools_requests(initiator: Option<&CefString>) -> Option<ResourceRequestHandler> {
     let initiator = initiator.map(|i| i.to_string()).unwrap_or_default();
-    initiator
-        .starts_with("chrome-extension://")
-        .then(|| WorkerResources::new(initiator))
+    let own = initiator.is_empty() || initiator.starts_with("devtools://");
+    (!own).then(|| WorkerResources::new(initiator))
 }
 
 wrap_resource_request_handler! {

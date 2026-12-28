@@ -148,6 +148,7 @@ pub(super) fn shows_a_page(command: &Command) -> bool {
             | Command::GoBack
             | Command::GoForward
             | Command::Reload
+            | Command::ReloadUncached
     )
 }
 
@@ -681,7 +682,7 @@ impl Chrome {
                 }
                 None => (
                     plain(&extension.folder, 300),
-                    "Off: its folder is missing or not complete.".into(),
+                    "Off: it cannot be loaded. Remove it and add it again to see why.".into(),
                 ),
             };
             self.row(("extension", index), name, detail)
