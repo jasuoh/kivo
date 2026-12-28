@@ -19,6 +19,7 @@ mod menu;
 mod page;
 mod permission;
 pub mod policy;
+mod print;
 mod profile;
 mod runtime;
 mod shield;

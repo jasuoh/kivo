@@ -12,7 +12,7 @@ use crate::types::{
 /// What the app has to do after [`State::apply`] succeeded.
 ///
 /// Every effect except the engine-only ones (`GoBack`, `GoForward`, `Reload`, `ReloadUncached`,
-/// `Zoom`, `OpenDevTools`, `ContentBounds`) means: the state changed, re-render the chrome.
+/// `Zoom`, `Print`, `OpenDevTools`, `ContentBounds`) means: the state changed, re-render the chrome.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// Re-render the chrome from the current state.
@@ -41,6 +41,9 @@ pub enum Effect {
     Zoom {
         tab_id: String,
         zoom: Zoom,
+    },
+    Print {
+        tab_id: String,
     },
     OpenDevTools {
         tab_id: String,
@@ -458,6 +461,9 @@ impl State {
             Command::Zoom { zoom } => Ok(Effect::Zoom {
                 tab_id: self.active_tab_id()?,
                 zoom,
+            }),
+            Command::Print => Ok(Effect::Print {
+                tab_id: self.active_tab_id()?,
             }),
             Command::OpenDevTools => Ok(Effect::OpenDevTools {
                 tab_id: self.active_tab_id()?,

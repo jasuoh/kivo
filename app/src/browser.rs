@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -124,6 +125,8 @@ pub struct Browser {
     /// The open system file dialog, one at a time: the tab whose page asked, and where the choice
     /// goes (`None` once that page is gone).
     choosing: Option<(String, Option<FileChooser>)>,
+    /// The tab whose page is being printed, until the print dialog is closed.
+    printing: Option<String>,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
     /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
@@ -303,6 +306,7 @@ impl Browser {
             history,
             save_scheduled: false,
             choosing: None,
+            printing: None,
             downloads: Downloads::default(),
             download_pages: HashMap::new(),
             filter_lists,
@@ -538,6 +542,7 @@ impl Browser {
                     fullscreen: self.fullscreen.contains(*id),
                     dialog: self.dialogs.contains_key(*id)
                         || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id)
+                        || self.printing.as_ref() == Some(*id)
                         || self.device_requests.contains_key(*id)
                         || self.notification_requests.contains_key(*id),
                     capturing: self.devices_in_use.contains_key(*id),
@@ -668,6 +673,7 @@ impl Browser {
             Effect::ReloadUncached { tab_id } => {
                 self.with_page(&tab_id, cx, |p| p.reload_uncached())
             }
+            Effect::Print { tab_id } => self.print(&tab_id, cx),
             Effect::Zoom { tab_id, zoom } => self.with_page(&tab_id, cx, |p| match zoom {
                 Zoom::In => p.zoom_in(),
                 Zoom::Out => p.zoom_out(),
@@ -1065,6 +1071,17 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
                 return;
             }
+            Event::PrintRequested => {
+                // Only a page the user sees.
+                if visible_tabs(&self.state).iter().any(|id| id == tab_id) {
+                    self.print(tab_id, cx);
+                }
+                return;
+            }
+            Event::PrintReady(file) => {
+                self.show_print_dialog(tab_id, file.clone(), window, cx);
+                return;
+            }
             Event::Shortcut(shortcut) => {
                 self.on_shortcut(tab_id, *shortcut, window, cx);
                 return;
@@ -1324,6 +1341,53 @@ impl Browser {
         .detach();
     }
 
+    /// Prints the page of `tab_id`: `Event::PrintReady` follows. One at a time.
+    fn print(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if self.printing.is_some() {
+            self.notify_user("Close the open print dialog first.", cx);
+            return;
+        }
+        if !self.pages.contains_key(tab_id) {
+            return;
+        }
+        self.printing = Some(tab_id.to_owned());
+        self.with_page(tab_id, cx, |p| p.print());
+    }
+
+    fn show_print_dialog(
+        &mut self,
+        tab_id: &str,
+        file: Option<Arc<std::fs::File>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = file else {
+            self.printing = None;
+            self.notify_user("The page could not be printed.", cx);
+            return;
+        };
+        let parent = suvo_chrome::x11_window(window);
+        let title = self
+            .state
+            .tab_mut(tab_id)
+            .map(|tab| tab.title.clone())
+            .unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let printed = crate::print::print(parent, &title, &file).await;
+            this.update(cx, |this, cx| {
+                this.printing = None;
+                if let Err(error) = printed {
+                    eprintln!("app: no print dialog: {error}");
+                    let notice = "The print dialog could not be opened. \
+                                  Suvo needs xdg-desktop-portal for it.";
+                    this.notify_user(notice, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Every frame (GPUI draws one after a focus change, before the next key): a page never keeps the
     /// focus while its tab waits on a dialog, however it got it (Tab reaches it from the sidebar).
     /// Behind a sign-in the page still runs and would read the password.
@@ -1415,6 +1479,10 @@ impl Browser {
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
             *chooser = None;
         }
+        // Its PDF may never come. An open dialog only loses its guard against a second one.
+        if self.printing.as_deref() == Some(tab_id) {
+            self.printing = None;
+        }
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_vim_label(tab_id, VimLabel::Normal, cx);
             chrome.set_hints(tab_id, Vec::new(), cx);
@@ -1471,6 +1539,7 @@ impl Browser {
             PageShortcut::Forward => Command::GoForward,
             PageShortcut::Reload => Command::Reload,
             PageShortcut::ReloadUncached => Command::ReloadUncached,
+            PageShortcut::Print => Command::Print,
             PageShortcut::ZoomIn => Command::Zoom { zoom: Zoom::In },
             PageShortcut::ZoomOut => Command::Zoom { zoom: Zoom::Out },
             PageShortcut::ZoomReset => Command::Zoom { zoom: Zoom::Reset },

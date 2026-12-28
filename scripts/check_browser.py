@@ -29,8 +29,10 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
+    printing     Ctrl+P and a click on a page's print button open the system's print dialog, a page
+                 alone does not, and no PDF of the page stays behind
 
-`certificate` needs `openssl`. `framed` and `upload` need xdg-desktop-portal with a GTK file dialog
+`certificate` needs `openssl`. `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
 (xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
 skipped with a message, or fail with --need-portal (CI).
 
@@ -150,6 +152,10 @@ PAGES = {
         const w = window.open('about:blank');
         w.eval('setInterval(() => fetch(`' + parent.location.origin +
           '/beat/blank?${{document.visibilityState}}`), 200)')&quot;>open</div>"></iframe>""",
+    "/print": f"""<title>print</title><div {FILL} onclick="window.print()">print</div><script>
+        const act = command => {{
+          if (command == 'print') {{ window.print(); fetch('/asked') }}
+        }}</script>""" + BEAT,
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
@@ -767,6 +773,29 @@ def framed(browser: Browser, site: Site) -> None:
     check("choose after a frame navigated: nothing arrives", site.count("/got") == 1)
 
 
+def printing(browser: Browser, site: Site) -> None:
+    def close() -> None:
+        answer_dialog(browser, None)
+        site.hits.clear()
+        browser.wait("the page did not go on", lambda: site.count("/beat/print"))
+
+    browser.wait("the page never opened", lambda: site.count("/beat/print?visible"), 60)
+    site.command = "print"
+    browser.wait("the page never tried", lambda: site.count("/asked"))
+    site.command = ""
+    time.sleep(3)
+    check("a page does not open the print dialog on its own", not dialogs())
+    browser.click_until("a click on the page's button opened no print dialog", dialogs)
+    close()
+    check("a page prints after a click", True)
+    browser.key("ctrl+p")
+    browser.wait("Ctrl+P opened no print dialog", dialogs, 10)
+    close()
+    check("Ctrl+P prints", True)
+    left = list(Path(tempfile.gettempdir()).glob(f"suvo-print-{browser.process.pid}-*"))
+    check("no PDF of the page stays behind", not left)
+
+
 def portal_missing() -> str | None:
     """Why there is no file dialog, if so. Asking starts the portal."""
     if not shutil.which("dbus-send"):
@@ -798,6 +827,7 @@ CHECKS = {
     worker: ["/worker"],
     framed: ["/frame"],
     upload: ["/upload?first", "/upload?second"],
+    printing: ["/print"],
 }
 
 
@@ -830,7 +860,7 @@ def main() -> int:
     parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--only", choices=names, action="append", help="run only this check")
     parser.add_argument("--need-portal", action="store_true",
-                        help="fail instead of skipping `framed` and `upload` without a portal")
+                        help="fail instead of skipping the checks of dialogs without a portal")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
     chosen = args.only or names
@@ -842,7 +872,7 @@ def main() -> int:
     failed, skipped = [], []
     for name in chosen:
         print(f"== {name}", flush=True)
-        if name in ("framed", "upload") and (missing := portal_missing()):
+        if name in ("framed", "upload", "printing") and (missing := portal_missing()):
             print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
             (failed if args.need_portal else skipped).append(name)
         elif not run(names[name], args):

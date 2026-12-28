@@ -7,9 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The file dialog with file types, which GPUI's has not (#145). Already in the tree through GPUI, which
+# The file dialog with file types, which GPUI's has not (#145), and the print dialog (#189). Already in the tree through GPUI, which
 # also picks its features.
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "print"] }
 # Favicons become `data:` URLs; already in the tree (same version as gpui's dependencies).
 base64 = "0.22.1"
 suvo-chrome = { version = "0.1.0", path = "../crates/chrome" }

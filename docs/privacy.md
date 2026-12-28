@@ -343,6 +343,7 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
 | CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions, the zoom of sites you zoomed (by host name) and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
+| (outside the profile) `suvo-print-…/page.pdf` in the folder for temporary files (0700) | the page you print (#189) | while Chromium writes it; deleted before the print dialog opens | a crash in between leaves it |
 | `chrome_debug.log` | Chromium's own warnings and errors of this run, for bug reports | by CEF, started anew at each start | — |
 
 Suvo also prints warnings to its terminal. Started from a desktop menu, the system may keep that

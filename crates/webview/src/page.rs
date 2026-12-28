@@ -27,6 +27,7 @@ use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
     TITLE_MAX_CHARS,
 };
+use crate::print::PagePrintHandler;
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield::{self, COLLAPSE_LISTENS};
 use crate::vim::{VimAction, VimMode};
@@ -101,6 +102,11 @@ pub enum Event {
     ContextMenuReset,
     /// The user pressed a shortcut and the page did not use it.
     Shortcut(PageShortcut),
+    /// The page called `window.print()` after a click or key press.
+    PrintRequested,
+    /// The answer to [`Page::print`]: the page as a PDF, already deleted from the disk; `None` if
+    /// Chromium could not write it.
+    PrintReady(Option<Arc<std::fs::File>>),
     /// The user pressed a key of Vim mode that the browser has to carry out.
     Vim(VimAction),
     /// The link hints to show over the page; empty hides them.
@@ -321,7 +327,7 @@ pub(crate) struct Shared {
     sign_in_asked: AtomicBool,
     /// The last user gesture (click, key press, typed navigation, sign-in): allows one download
     /// or file chooser.
-    gesture: Arc<Mutex<GestureGate>>,
+    pub(crate) gesture: Arc<Mutex<GestureGate>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -998,6 +1004,9 @@ wrap_client! {
         }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(PageKeyboardHandler::new(self.shared.clone()))
+        }
+        fn print_handler(&self) -> Option<PrintHandler> {
+            Some(PagePrintHandler::new(self.shared.clone()))
         }
         fn audio_handler(&self) -> Option<AudioHandler> {
             Some(AudibleWatcher::new(self.shared.clone()))
