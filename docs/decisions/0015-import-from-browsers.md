@@ -25,5 +25,6 @@ anything: visits fill the history up to its limit of 20,000, bookmarks a space u
 One more C library in the binary (public domain), built from source with the C compiler that the
 build needs anyway. The folders of the bookmarks are lost, because Suvo has none. The file formats
 belong to the other browsers and can change: Chrome moved the bookmarks of signed-in users to
-`AccountBookmarks` in 2025. A file that cannot be read is reported and does not stop the other one.
+`AccountBookmarks` in 2025. If the bookmarks cannot be read, that is reported and the history is imported anyway, and the other
+way round.
 Edge, Vivaldi and Firefox profiles outside the usual folders are not found.

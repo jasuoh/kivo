@@ -66,15 +66,28 @@ pub fn with_copy<T>(
 }
 
 fn copy_database(from: &Path, to: &Path) -> io::Result<()> {
-    for attempt in 0..ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(RETRY_DELAY);
-        }
-        let before = stamps(from)?;
+    let copy = || {
         for suffix in std::iter::once("").chain(SIDE_FILES) {
             copy_file(&with_suffix(from, suffix), &with_suffix(to, suffix))?;
         }
-        if stamps(from)? == before {
+        Ok(())
+    };
+    until_unchanged(|| stamps(from), copy, RETRY_DELAY)
+}
+
+/// Copies again until the source had the same `stamp` before and after.
+fn until_unchanged<T: PartialEq>(
+    mut stamp: impl FnMut() -> io::Result<T>,
+    mut copy: impl FnMut() -> io::Result<()>,
+    delay: Duration,
+) -> io::Result<()> {
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(delay);
+        }
+        let before = stamp()?;
+        copy()?;
+        if stamp()? == before {
             return Ok(());
         }
     }
@@ -119,4 +132,29 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     name.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many copies it takes if the source changes during the first `changes`.
+    fn copies(changes: u32) -> io::Result<u32> {
+        let written = std::cell::Cell::new(0);
+        let mut copies = 0;
+        let copy = || {
+            copies += 1;
+            written.set(written.get().max(copies.min(changes)));
+            Ok(())
+        };
+        until_unchanged(|| Ok(written.get()), copy, Duration::ZERO)?;
+        Ok(copies)
+    }
+
+    #[test]
+    fn a_copy_the_browser_wrote_into_is_made_again() {
+        assert_eq!(copies(0).unwrap(), 1);
+        assert_eq!(copies(2).unwrap(), 3);
+        assert!(copies(u32::MAX).is_err(), "it gives up");
+    }
 }

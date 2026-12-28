@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use suvo_import::{Profile, Source};
-use suvo_model::{Added, History, MAX_BOOKMARKS, MAX_HISTORY_VISITS, State};
+use suvo_model::{Added, Command, Effect, History, MAX_BOOKMARKS, MAX_HISTORY_VISITS, State};
 
 /// In the profile, for the time of an import: copies of the other browser's databases.
 const SCRATCH_DIR: &str = "import-copy";
@@ -27,13 +27,19 @@ impl Importer {
             (home, config)
         });
         let scratch = root.join(SCRATCH_DIR);
-        match std::fs::remove_dir_all(&scratch) {
+        let importer = Self { folders, scratch };
+        importer.delete_copies();
+        importer
+    }
+
+    /// Also when the browser quits: an import that still runs ends without its files.
+    pub fn delete_copies(&self) {
+        match std::fs::remove_dir_all(&self.scratch) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                eprintln!("app: cannot remove {}: {e}", scratch.display());
+                eprintln!("app: cannot remove {}: {e}", self.scratch.display());
             }
             _ => {}
         }
-        Self { folders, scratch }
     }
 
     /// Blocks on the disk, like [`Importer::read`]: not for the interface's thread.
@@ -49,20 +55,40 @@ impl Importer {
     }
 }
 
+/// An import that runs.
+pub struct Running {
+    pub browser: String,
+    pub space_id: String,
+    /// The space kept a history at the start; otherwise none is read.
+    pub history: bool,
+    /// The user cleared the history meanwhile: what was read before must not come after that.
+    pub cleared: bool,
+}
+
+impl Running {
+    /// Notes a command the user gave while the import runs.
+    pub fn on_effect(&mut self, command: &Command, effect: &Effect) {
+        self.cleared |= match effect {
+            Effect::ClearHistory { space_id, .. } => *space_id == self.space_id,
+            _ => *command == Command::ClearBrowsingData,
+        };
+    }
+}
+
 /// Adds what `profile` holds to the space, and says what came of it. The space, and whether it
 /// keeps a history, may have changed since the import began.
 pub fn merge(
     state: &mut State,
     history: &mut History,
-    browser: &str,
-    space_id: &str,
+    running: &Running,
     profile: Profile,
     now: u64,
 ) -> String {
+    let (browser, space_id) = (&running.browser, &*running.space_id);
     let Some(space) = state.spaces.iter().find(|s| s.id == space_id) else {
         return "Nothing was imported: the space is gone.".into();
     };
-    let (name, records) = (space.name.clone(), space.history);
+    let (name, records) = (space.name.clone(), space.history && running.history);
     let mut problems = Vec::new();
     let bookmarks = match profile.bookmarks {
         Ok(bookmarks) => state
@@ -75,8 +101,12 @@ pub fn merge(
         }
     };
     let visits = match profile.visits {
+        _ if running.cleared => {
+            problems.push("The history was cleared meanwhile, so none was added.");
+            Added::default()
+        }
         _ if !records => {
-            problems.push("History is off for this space, so none was added.");
+            problems.push("History was off for this space, so none was added.");
             Added::default()
         }
         Ok(visits) => history
@@ -143,7 +173,7 @@ fn grouped(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use suvo_model::{Command, ImportedBookmark, ImportedVisit};
+    use suvo_model::{HistoryRange, ImportedBookmark, ImportedVisit};
 
     const NOW: u64 = 1_800_000_000;
 
@@ -166,6 +196,15 @@ mod tests {
         }
     }
 
+    fn running(browser: &str, space_id: &str) -> Running {
+        Running {
+            browser: browser.into(),
+            space_id: space_id.into(),
+            history: true,
+            cleared: false,
+        }
+    }
+
     fn failed() -> suvo_import::Error {
         std::io::Error::other("damaged").into()
     }
@@ -174,7 +213,8 @@ mod tests {
     fn the_summary_says_what_was_imported() {
         let (mut state, mut history) = (State::default(), History::default());
         let space = state.active_space_id.clone();
-        let mut run = |profile| merge(&mut state, &mut history, "Firefox", &space, profile, NOW);
+        let firefox = running("Firefox", &space);
+        let mut run = |profile| merge(&mut state, &mut history, &firefox, profile, NOW);
         assert_eq!(
             run(profile(1, 1234)),
             "Imported 1 bookmark and 1,234 visits from Firefox into Personal."
@@ -202,7 +242,8 @@ mod tests {
     fn the_summary_names_what_failed() {
         let (mut state, mut history) = (State::default(), History::default());
         let space = state.active_space_id.clone();
-        let mut run = |profile| merge(&mut state, &mut history, "Brave", &space, profile, NOW);
+        let brave = running("Brave", &space);
+        let mut run = |profile| merge(&mut state, &mut history, &brave, profile, NOW);
         let half = Profile {
             visits: Err(failed()),
             ..profile(2, 0)
@@ -225,30 +266,61 @@ mod tests {
     fn a_space_without_history_or_a_deleted_one_gets_none() {
         let (mut state, mut history) = (State::default(), History::default());
         let space = state.active_space_id.clone();
-        state.apply(Command::SetHistory { enabled: false }).unwrap();
+        let set = |state: &mut State, enabled| {
+            state.apply(Command::SetHistory { enabled }).unwrap();
+        };
+        let off = " History was off for this space, so none was added.";
         // Turned off while the import ran: the visits were read already.
-        let text = merge(
-            &mut state,
-            &mut history,
-            "Brave",
-            &space,
-            profile(1, 1),
-            NOW,
-        );
+        set(&mut state, false);
+        let brave = running("Brave", &space);
+        let text = merge(&mut state, &mut history, &brave, profile(1, 1), NOW);
         assert_eq!(
             text,
-            "Imported 1 bookmark from Brave into Personal. History is off for this space, so \
+            format!("Imported 1 bookmark from Brave into Personal.{off}")
+        );
+        // Turned on while it ran: they were not read.
+        set(&mut state, true);
+        let brave = Running {
+            history: false,
+            ..brave
+        };
+        let text = merge(&mut state, &mut history, &brave, profile(2, 0), NOW);
+        assert!(text.ends_with(off), "{text}");
+        let gone = running("Brave", "gone");
+        let text = merge(&mut state, &mut history, &gone, profile(1, 1), NOW);
+        assert_eq!(text, "Nothing was imported: the space is gone.");
+        assert!(history.is_empty());
+    }
+
+    #[test]
+    fn a_history_cleared_during_the_import_stays_cleared() {
+        let (mut state, mut history) = (State::default(), History::default());
+        let space = state.active_space_id.clone();
+        let clear = Command::ClearHistory {
+            range: HistoryRange::LastHour,
+        };
+        for (command, space, cleared) in [
+            (clear.clone(), &*space, true),
+            (Command::ClearBrowsingData, &*space, true),
+            // The history of another space, or something else.
+            (clear, "other", false),
+            (Command::SetCompact { compact: true }, &*space, false),
+        ] {
+            let mut run = running("Brave", space);
+            let effect = state.apply(command.clone()).unwrap();
+            run.on_effect(&command, &effect);
+            assert_eq!(run.cleared, cleared, "{command:?}");
+        }
+        let run = Running {
+            cleared: true,
+            ..running("Brave", &space)
+        };
+        let text = merge(&mut state, &mut history, &run, profile(1, 1), NOW);
+        assert_eq!(
+            text,
+            "Imported 1 bookmark from Brave into Personal. The history was cleared meanwhile, so \
              none was added."
         );
-        let text = merge(
-            &mut state,
-            &mut history,
-            "Brave",
-            "gone",
-            profile(1, 1),
-            NOW,
-        );
-        assert_eq!(text, "Nothing was imported: the space is gone.");
         assert!(history.is_empty());
     }
 

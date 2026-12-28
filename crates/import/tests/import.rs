@@ -227,6 +227,30 @@ fn a_running_browser_keeps_its_lock_and_its_file() {
 }
 
 #[test]
+fn a_change_that_is_not_finished_is_undone_in_the_copy() {
+    let home = Home::new("journal");
+    let path = home.install("chromium", CHROME).join("Default");
+    let running = Connection::open(path.join("History")).unwrap();
+    // So little cache that the change reaches the file before it is committed.
+    running.pragma_update(None, "cache_size", 1).unwrap();
+    running
+        .execute_batch(
+            "BEGIN; UPDATE urls SET title = 'half done' || hex(zeroblob(1500));
+             DELETE FROM visits;",
+        )
+        .unwrap();
+    assert!(path.join("History-journal").exists());
+    let bytes = fs::read(path.join("History")).unwrap();
+    assert!(
+        bytes.windows(9).any(|w| w == b"half done"),
+        "the file holds a part of it"
+    );
+    let visits = home.read().visits.unwrap();
+    assert_eq!(visits.len(), 3);
+    assert_eq!(visits[0].title, "Garden club");
+}
+
+#[test]
 fn history_is_read_only_when_it_is_wanted() {
     let home = Home::new("unwanted");
     home.install("chromium", CHROME);

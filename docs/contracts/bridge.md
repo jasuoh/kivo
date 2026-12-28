@@ -86,7 +86,8 @@ the browser.** Therefore:
   protected content prompt does not show under the settings; its input delay starts again after.
 - **Other browsers' files are read only for the user's command (#101, decision 0015).** Nothing but
   `Import` from the settings or the first-run screen reads them, and never passwords or cookies. Their
-  databases are copied and only the copy is opened. The content is page text, untrusted: only `http(s)`
+  databases are copied and only the copy is opened. To list the profiles, Suvo looks for the folders and
+  reads the profile names in Chromium's `Local State`. The content is page text, untrusted: only `http(s)`
   URLs up to 8 KiB are kept, titles are cut at 1000 characters, and both show as plain text.
 - **Filter lists are downloaded only for the user's command (#82, decision 0003).** Nothing but
   `UpdateFilterLists` from the command bar starts it: no page, no timer, no start-up. The addresses
@@ -94,7 +95,7 @@ the browser.** Therefore:
   `.txt` file in the same folder. The requests are `https` only, follow no redirect, use no cache
   and neither send nor store cookies. The files are untrusted: at most 20 MB each, 40 MB and 40
   files together, 60 s per file, no new file after 5 minutes, and each must look like a filter
-  list. If one fails, the lists in use stay. A second update while one runs is refused.
+  list. If one fails, the lists in use stay. A second update while one runs is refused. If the user clears the history meanwhile, the import adds none.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.

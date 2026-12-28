@@ -9,8 +9,8 @@ Run under Xvfb with a built binary (needs `xdotool`):
 The browser gets a home folder with the sample profiles of `data/sample/import`, their visits moved
 to today. The script imports Chrome's on the first-run screen and Firefox's in the settings, by
 keyboard, while it holds a lock on Firefox's database like a running Firefox. It checks what lands
-in the session and the history, that a second import adds nothing, that the other browsers' files
-stay as they are and that no copy of them is left.
+in the session and the history, that a second import adds only what is new, that the other browsers'
+files stay as they are and that no copy of them is left.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
 `--no-sandbox`). Standard library only; contacts nothing.
@@ -60,7 +60,8 @@ def visits(profile: Path) -> list[str]:
     return sorted(json.loads(line)["url"] for line in lines)
 
 
-def run(profile: Path, databases: tuple[Path, Path], shots: Path | None) -> None:
+def run(profile: Path, databases: tuple[Path, Path], firefox: sqlite3.Connection,
+        shots: Path | None) -> None:
     before = [path.read_bytes() for path in databases]
     wait("the browser never opened", lambda: subprocess.run(
         ["xdotool", "search", "--name", "Suvo"], stdout=subprocess.DEVNULL).returncode == 0, 60)
@@ -92,9 +93,15 @@ def run(profile: Path, databases: tuple[Path, Path], shots: Path | None) -> None
     if shots:
         shoot(shots / "import-settings.png")
 
+    # One more visit shows that the second import ran.
+    firefox.execute("INSERT INTO moz_historyvisits(place_id, visit_date, visit_type) VALUES (2, ?, 1)",
+                    (int(time.time() - 5) * 1_000_000,))
+    firefox.commit()
     xdotool("key", "Return")
-    time.sleep(2)
-    check("a second import adds nothing", bookmarks(profile) == marks and visits(profile) == both)
+    wait("the second import did not run", lambda: len(visits(profile)) > len(both))
+    time.sleep(1)
+    check("a second import adds only what is new", bookmarks(profile) == marks
+          and visits(profile) == sorted([*both, "https://maps.example/"]))
     check("the other browsers' files are unchanged", before == [p.read_bytes() for p in databases])
     check("no copy of them is left", not (profile / "import-copy").exists())
 
@@ -121,7 +128,7 @@ def main() -> int:
         with log.open("wb") as stderr:
             browser = subprocess.Popen([args.binary, *args.extra], env=env, stdout=stderr,
                                        stderr=stderr, start_new_session=True)
-        run(home / "data/suvo", databases, args.screenshots)
+        run(home / "data/suvo", databases, lock, args.screenshots)
         if browser.poll() is not None:
             raise CheckError(f"the browser exited with {browser.returncode}")
     except (CheckError, OSError, subprocess.SubprocessError) as error:

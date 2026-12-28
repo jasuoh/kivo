@@ -28,7 +28,7 @@ use suvo_webview::{
 };
 
 use crate::filters::FilterLists;
-use crate::import::Importer;
+use crate::import::{Importer, Running};
 use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
@@ -137,8 +137,8 @@ pub struct Browser {
     importer: Importer,
     /// The profiles of other browsers the settings show (#101).
     import_sources: Vec<suvo_import::Source>,
-    /// An import is running: a second one is refused.
-    importing: bool,
+    /// The import that runs: a second one is refused.
+    importing: Option<Running>,
     _subscriptions: [Subscription; 11],
 }
 
@@ -318,7 +318,7 @@ impl Browser {
             updating_filters: false,
             importer,
             import_sources: Vec::new(),
-            importing: false,
+            importing: None,
             _subscriptions: [
                 commands,
                 exit_fullscreen,
@@ -630,6 +630,9 @@ impl Browser {
             eprintln!("app: cannot delete from the history file: {error}");
             self.notify_user("The history could not be deleted from the disk.", cx);
         }
+        if let Some(running) = &mut self.importing {
+            running.on_effect(&user_command, &effect);
+        }
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
@@ -784,7 +787,7 @@ impl Browser {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.importing {
+        if self.importing.is_some() {
             self.notify_user("An import is already running.", cx);
             return;
         }
@@ -796,14 +799,16 @@ impl Browser {
         else {
             return;
         };
-        self.importing = true;
-        let browser = source.info.browser.clone();
-        self.show_import_status(format!("Importing from {browser}\u{2026}"), true, cx);
-        let history = self
-            .state
-            .spaces
-            .iter()
-            .any(|s| s.id == space_id && s.history);
+        let status = format!("Importing from {}\u{2026}", source.info.browser);
+        self.show_import_status(status, true, cx);
+        let spaces = &self.state.spaces;
+        let history = spaces.iter().any(|s| s.id == space_id && s.history);
+        self.importing = Some(Running {
+            browser: source.info.browser.clone(),
+            space_id,
+            history,
+            cleared: false,
+        });
         let importer = self.importer.clone();
         let read = cx
             .background_executor()
@@ -811,12 +816,13 @@ impl Browser {
         cx.spawn_in(window, async move |this, cx| {
             let profile = read.await;
             this.update_in(cx, |this, window, cx| {
-                this.importing = false;
+                let Some(running) = this.importing.take() else {
+                    return;
+                };
                 let summary = crate::import::merge(
                     &mut this.state,
                     &mut this.history.borrow_mut(),
-                    &browser,
-                    &space_id,
+                    &running,
                     profile,
                     crate::history::now(),
                 );

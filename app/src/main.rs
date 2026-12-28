@@ -69,6 +69,7 @@ fn main() -> ExitCode {
         std::env::var_os("XDG_CONFIG_HOME"),
         &root,
     );
+    let copies = importer.clone();
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
         if let Err(error) = state.apply(Command::NewTab { input: Some(input) }) {
@@ -103,6 +104,7 @@ fn main() -> ExitCode {
         .detach();
         cx.activate(true);
     });
+    copies.delete_copies();
     suvo_webview::shutdown();
     ExitCode::SUCCESS
 }
