@@ -445,11 +445,11 @@ impl Browser {
     /// Closes a tab a page opened; its opener is shown again, not the neighbour (which may be
     /// discarded), and takes the keyboard focus if the tab had it.
     fn close_page_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let had_focus = self
-            .pages
-            .get(tab_id)
-            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window))
-            || self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
+        let had_focus = self.pages.get(tab_id).is_some_and(|p| {
+            let page = p.view.focus_handle(cx);
+            // Or it would get it from the command bar.
+            page.is_focused(window) || self.chrome.read(cx).gives_focus_to(&page)
+        }) || self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
         // Of this tab, or of one that stops being shown with it.
         let sign_in_had_focus = self.sign_in_focused(window, cx);
         let opener = self.opened_by_page.get(tab_id).cloned();
@@ -1538,11 +1538,13 @@ impl Browser {
     }
 
     /// Gives keyboard focus to the tab's webview (after it was opened or loaded), or to its
-    /// open dialog.
+    /// open dialog. While the command bar is open, it keeps the keys and the tab gets them when
+    /// it closes ([`Chrome::focus_page`]).
     fn focus_tab(&self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A page waiting on its dialog: the dialog takes the focus (keys must reach it).
         let id = tab_id.to_owned();
         if self.dialogs.contains_key(tab_id)
+            && !self.chrome.read(cx).overlay_has_keys()
             && self
                 .chrome
                 .update(cx, |chrome, cx| chrome.focus_dialog_of(&id, cx))
@@ -1550,7 +1552,9 @@ impl Browser {
             return;
         }
         if let Some(page) = self.pages.get(tab_id) {
-            window.focus(&page.view.focus_handle(cx), cx);
+            let page = page.view.focus_handle(cx);
+            self.chrome
+                .update(cx, |chrome, cx| chrome.focus_page(&page, window, cx));
         }
     }
 

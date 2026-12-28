@@ -26,6 +26,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     origin       an empty popup is listed under the origin of the frame that opened it: a frame
                  without an address of its own, in a frame of another site than the tab's
     written      a tab whose empty page its opener wrote into stays when it starts a download
+    popup        a popup opened while the user types in the command bar gets no key before it closes
     certificate  the warning page about a certificate does not offer "enhanced protection"
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
@@ -110,6 +111,12 @@ PAGES = {
     "/writer": f"""<title>writer</title><div {FILL} onclick="const w = window.open('about:blank');
         w.document.body.append('written'); w.location = '/file.bin'">write</div>
         <script>const act = () => {{}}</script>""" + BEAT,
+    # Opens the popup late enough for the command bar to be open by then.
+    "/late": f"""<title>late</title><div {FILL} onclick="fetch('/clicked');
+        setTimeout(() => window.open('/opened'), 2000)">open</div>
+        <script>const act = () => {{}}</script>""" + BEAT,
+    "/opened": """<title>opened</title><script>const act = command => { if (command) close() };
+        addEventListener('keydown', e => fetch('/key?' + e.key))</script>""" + BEAT,
     "/frame": f"""<title>frame</title><iframe src="/upload?frame" {FILL}></iframe><script>
         const act = command => {{
           if (command == 'navigate frame') document.querySelector('iframe').src = '/upload?later';
@@ -668,6 +675,37 @@ def written(browser: Browser, site: Site) -> None:
     check("the tab its opener wrote into stays", len(browser.space()["tabs"]) == 1 + site.files)
 
 
+def popup(browser: Browser, site: Site) -> None:
+    def open_behind_the_bar() -> None:
+        browser.click_until("the click never arrived", lambda: site.count("/clicked"))
+        browser.key("ctrl+l")
+        browser.wait("the popup never opened", lambda: site.count("/beat/opened?visible"))
+        time.sleep(1)
+
+    browser.wait("the page never opened", lambda: site.count("/beat/late?visible"), 60)
+    open_behind_the_bar()
+    xdotool("type", "ab")
+    time.sleep(1)
+    check("a popup takes no key from the command bar", not site.count("/key"))
+    browser.key("Escape")
+    xdotool("key", "c")
+    browser.wait("the popup has no focus after the command bar", lambda: site.count("/key?c"), 5)
+    check("the popup gets the focus when the command bar closes", site.count("/key") == 1)
+    # The same again, but the popup closes itself behind the command bar.
+    site.command = "close"
+    browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    site.command = ""
+    site.hits.clear()
+    open_behind_the_bar()
+    site.command = "close"
+    browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    site.hits.clear()
+    browser.key("Escape")
+    browser.key("F5")
+    browser.wait("no shortcut works after the popup closed", lambda: site.count("/late"), 5)
+    check("the shortcuts work after a popup closed behind the command bar", True)
+
+
 def certificate(browser: Browser, site: Site) -> None:
     area = (250, 10, 1020, 780)
     browser.wait("no warning about the certificate", lambda: screen_has(BACK_COLOR, *area), 60)
@@ -907,6 +945,7 @@ CHECKS = {
     leave: ["/leave"],
     origin: ["/origin"],
     written: ["/writer"],
+    popup: ["/late"],
     certificate: ["/plain"],
     crash: ["/plain"],
     worker: ["/worker"],

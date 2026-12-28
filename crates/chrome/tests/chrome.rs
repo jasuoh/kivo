@@ -1520,6 +1520,35 @@ async fn a_prompt_that_moved_with_its_half_waits_again(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+async fn in_split_view_the_page_keys_go_to_the_half_whose_bar_has_the_focus(
+    cx: &mut TestAppContext,
+) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[1])).unwrap();
+    let mut h = open(state, cx).await;
+    let zoom = Command::Zoom { zoom: Zoom::In };
+    for (key, command) in [
+        ("f5", Command::Reload),
+        ("ctrl-r", Command::Reload),
+        ("ctrl-+", zoom),
+        ("alt-left", Command::GoBack),
+        ("alt-right", Command::GoForward),
+    ] {
+        // The click leaves the focus on the button; Ctrl+Tab makes the other half the active one.
+        click(&mut h, "reload".into());
+        h.cx.simulate_keystrokes("ctrl-tab");
+        let other = h.state.borrow().spaces[0].active_tab_id.clone().unwrap();
+        let owner = ids.iter().find(|id| **id != other).unwrap();
+        h.sent.borrow_mut().clear();
+        h.cx.simulate_keystrokes(key);
+        assert_eq!(h.user_commands(), [activate(owner), command], "{key}");
+        h.sent.borrow_mut().clear();
+    }
+}
+
+#[gpui::test]
 async fn closing_the_bar_after_a_click_on_the_address_leaves_the_focus(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let focused = h.cx.update(|window, cx| window.focused(cx));
@@ -1948,6 +1977,42 @@ async fn a_page_asked_for_outside_the_chrome_is_uncovered(cx: &mut TestAppContex
     h.cx.run_until_parked();
     assert!(!shown(&mut h, "settings") && !h.bar_open());
     assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+#[gpui::test]
+async fn a_page_gets_the_focus_only_after_the_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    let show = |h: &mut Harness<'_>| {
+        h.chrome
+            .update_in(h.cx, |c, window, cx| c.focus_page(&page, window, cx))
+    };
+    let focused = |h: &mut Harness<'_>| h.cx.update(|window, _| page.is_focused(window));
+    h.cx.simulate_keystrokes("ctrl-l");
+    show(&mut h);
+    assert!(h.bar_open() && !focused(&mut h));
+    assert!(h.chrome.read_with(h.cx, |c, _| c.gives_focus_to(&page)));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open() && focused(&mut h));
+    assert!(!h.chrome.read_with(h.cx, |c, _| c.gives_focus_to(&page)));
+    // Without the bar at once.
+    h.cx.update(|window, cx| window.blur(cx));
+    show(&mut h);
+    assert!(focused(&mut h));
+}
+
+#[gpui::test]
+async fn a_page_does_not_end_the_rest_of_the_focus_behind_the_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.rest_focus(window, cx));
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.focus_page(&page, window, cx));
+    h.cx.simulate_keystrokes("escape");
+    let chrome = h.chrome.clone();
+    assert!(h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window)));
 }
 
 #[gpui::test]

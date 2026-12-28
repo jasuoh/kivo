@@ -164,10 +164,8 @@ const SPLIT_GAP: f32 = 8.0;
 /// The hairline edge of a card; the page lies inside it.
 const CARD_EDGE: f32 = 1.0;
 
-/// The controls each tab has: its row, and those in its page's bar.
-const TAB_KEYS: [&str; 7] = [
-    "tab", "back", "forward", "reload", "address", "bookmark", "shield",
-];
+/// The controls in the bar on top of a tab's page.
+const PAGE_BAR_KEYS: [&str; 6] = ["back", "forward", "reload", "address", "bookmark", "shield"];
 
 /// Ratio change per arrow key on the split view divider.
 const SPLIT_STEP: f64 = 0.05;
@@ -604,10 +602,10 @@ impl Chrome {
             .iter()
             .flat_map(|s| {
                 std::iter::once(format!("space:{}", s.id)).chain(
-                    s.pinned
-                        .iter()
-                        .chain(&s.tabs)
-                        .flat_map(|t| TAB_KEYS.map(|key| format!("{key}:{}", t.id))),
+                    s.pinned.iter().chain(&s.tabs).flat_map(|t| {
+                        let keys = PAGE_BAR_KEYS.iter().chain(&["tab"]);
+                        keys.map(|key| format!("{key}:{}", t.id))
+                    }),
                 )
             })
             .chain(
@@ -957,6 +955,32 @@ impl Chrome {
         }
     }
 
+    /// Whether an overlay of the chrome has the keyboard: no page may take it, also not a new one.
+    pub fn overlay_has_keys(&self) -> bool {
+        self.bar.is_some()
+    }
+
+    /// Gives a page's view the keyboard focus, or leaves it for when the open command bar closes.
+    pub fn focus_page(&mut self, page: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.overlay_has_keys() {
+            window.focus(page, cx);
+            return;
+        }
+        // Not after a page ended a sign-in: only the user ends that rest.
+        if let Some(bar) = &mut self.bar
+            && bar.return_focus.as_ref() != Some(&self.resting)
+        {
+            bar.return_focus = Some(page.clone());
+        }
+    }
+
+    /// Whether closing the command bar gives the focus to `page`.
+    pub fn gives_focus_to(&self, page: &FocusHandle) -> bool {
+        self.bar
+            .as_ref()
+            .is_some_and(|bar| bar.return_focus.as_ref() == Some(page))
+    }
+
     /// Focus is going to `tab_id`'s page (the app calls this when it focuses a page): if the
     /// tab has an open dialog, the dialog gets keyboard focus instead, at the next frame.
     /// Returns whether it did.
@@ -1222,9 +1246,11 @@ impl Chrome {
             && active_tab(&self.state).is_some()
             && let Some(command) = page_command(&event.keystroke, cx)
         {
-            // In split view the find bar or dialog with the focus can be the other tab's.
+            // In split view the find bar, dialog or page bar with the focus can be the other tab's.
             let owner = visible_tab_ids(&self.state).into_iter().find(|id| {
-                self.find_focused(window, cx) == Some(id) || self.is_dialog_focused(id, window, cx)
+                self.find_focused(window, cx) == Some(id)
+                    || self.is_dialog_focused(id, window, cx)
+                    || self.is_page_bar_focused(id, window)
             });
             if let Some(tab_id) = owner
                 && active_tab(&self.state).is_some_and(|active| active.id != tab_id)
@@ -2052,6 +2078,15 @@ impl Chrome {
         let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
         self.icon_button_on(self.look(), handle, key, icon, label)
             .debug_selector(move || format!("{key}{}", if active { "" } else { "-other" }))
+    }
+
+    /// Whether a button of the bar on top of `tab_id`'s page has the focus.
+    fn is_page_bar_focused(&self, tab_id: &str, window: &Window) -> bool {
+        PAGE_BAR_KEYS.iter().any(|key| {
+            self.handles
+                .get(&format!("{key}:{tab_id}"))
+                .is_some_and(|handle| handle.is_focused(window))
+        })
     }
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web

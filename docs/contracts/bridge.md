@@ -120,7 +120,8 @@ the browser.** Therefore:
   widgets that CEF draws outside the page (`<select>`, date and colour pickers) are drawn by
   the webview, clamped to the card.
 - **Focus belongs to the chrome.** Only the chrome gives a webview keyboard focus; a page's
-  `focus()` or autofocus never takes focus from an open chrome overlay.
+  `focus()` or autofocus never takes focus from an open chrome overlay. Nor does a popup it opens
+  take it from the command bar: the new tab gets the focus when the bar closes.
 - **Find in page is the chrome's.** The search text goes to CEF's own find, never into a script, and
   the page only sees that it is scrolled: until CEF 160 by one wheel event per search or step (it can
   tell the distance, and a map in the middle of the view may take it). The only answer is two numbers
