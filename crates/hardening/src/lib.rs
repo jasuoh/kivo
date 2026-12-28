@@ -117,6 +117,11 @@ pub fn disabled_features() -> Vec<Feature> {
              the omnibox; seen in a fresh-profile network log (#49). No AI, ever.",
         ),
         f(
+            "EnableOopPrintDrivers",
+            "Printing through a service of its own, which fails without a system printer and never \
+             calls our print handler (#189).",
+        ),
+        f(
             "ApiGlicPrivate",
             "Loads the `glic_extension` component extension (Gemini in Chrome, \
              admccjkmockfdflocgggjfgdacdodkdf) into every profile; without the feature the \
