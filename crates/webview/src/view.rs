@@ -62,6 +62,8 @@ pub struct WebView {
     /// Files dragged over the window from another program.
     file_drag: Option<FileDrag>,
     bounds: Bounds<Pixels>,
+    /// The radius of the bottom corners ([`WebView::set_bottom_radius`]).
+    bottom_radius: Pixels,
     /// Vim mode, while it is on.
     vim: Option<Vim>,
     /// Keys (as CEF knows them) that the page saw go down: it sees only these come up.
@@ -140,6 +142,7 @@ impl WebView {
             hovered: false,
             file_drag: None,
             bounds: Bounds::default(),
+            bottom_radius: px(0.),
             vim: None,
             keys_down: HashSet::new(),
             menu_open: false,
@@ -154,6 +157,11 @@ impl WebView {
 
     pub fn page(&self) -> &Page {
         &self.page
+    }
+
+    /// Rounds the page's bottom corners: it ends where the card around it does.
+    pub fn set_bottom_radius(&mut self, radius: Pixels) {
+        self.bottom_radius = radius;
     }
 
     fn on_msg(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
@@ -822,6 +830,11 @@ impl Element for PageElement {
         }
         let view = self.view.read(cx);
         let (image, cursor, focus) = (view.image.clone(), view.cursor, view.focus.clone());
+        let corners = Corners {
+            bottom_left: view.bottom_radius,
+            bottom_right: view.bottom_radius,
+            ..Default::default()
+        };
         if let Some(image) = image {
             let device = image.size(0);
             let scale = window.scale_factor();
@@ -833,7 +846,7 @@ impl Element for PageElement {
                 ),
             );
             // The frame never paints outside the view, even mid-resize.
-            let _ = window.paint_image(bounds, image_bounds, Corners::default(), image, 0, false);
+            let _ = window.paint_image(bounds, image_bounds, corners, image, 0, false);
         }
         window.set_cursor_style(cursor, hitbox);
         if focus.is_focused(window) {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, App, ClipboardItem, Context, DispatchPhase, Entity, Focusable as _, IntoElement,
-    MouseButton, MouseUpEvent, Render, Subscription, Task, Window, canvas, div, prelude::*,
+    MouseButton, MouseUpEvent, Render, Subscription, Task, Window, canvas, div, prelude::*, px,
 };
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -36,9 +36,10 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, devices_in_use,
     dialog_request, discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     images_to_release, navigation_pending, opened_only_to_download, opener_is_open, page_may_close,
-    record_page_event, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
-    show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open,
-    tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    page_urls, record_page_event, record_shown, reopen_url, retain_open_tabs, revived_tab,
+    session_state, should_discard, show_committed_url, sign_in_outdated, sign_in_request,
+    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
+    visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -100,6 +101,8 @@ pub struct Browser {
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
     /// Values: the tab whose page opened it, shown again when it closes itself.
     opened_by_page: HashMap<String, String>,
+    /// The URL of what each tab's page shows ([`page_urls`]).
+    shown_urls: HashMap<String, String>,
     /// The last URL each tab's page committed in this run: a discarded tab reopens there.
     committed: HashMap<String, String>,
     /// Tabs whose browser died without the app closing it: no new webview until a user action
@@ -302,6 +305,7 @@ impl Browser {
             discard_after: discard_threshold(std::env::var_os("SUVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
+            shown_urls: HashMap::new(),
             committed: HashMap::new(),
             dead: HashSet::new(),
             fullscreen: HashSet::new(),
@@ -859,6 +863,10 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Another page than the one before, if there was one.
+        self.shown_urls.remove(tab_id);
+        let radius = px(self.chrome.read(cx).inner_radius());
+        view.update(cx, |view, _| view.set_bottom_radius(radius));
         let id = tab_id.to_owned();
         let events = cx.subscribe_in(&view, window, move |this, _, event: &Event, window, cx| {
             this.on_page_event(&id, event, window, cx)
@@ -1153,8 +1161,10 @@ impl Browser {
                 return;
             }
             Event::Tooltip(_) | Event::StatusMessage(_) => return,
+            Event::Shown(url) => record_shown(&mut self.shown_urls, tab_id, url),
             event => {
                 if let Event::AddressChanged(url) = event {
+                    record_shown(&mut self.shown_urls, tab_id, url);
                     self.protected.navigated(tab_id, url);
                     // A page can ask while its successor loads.
                     let before = self.committed.get(tab_id).map(String::as_str);
@@ -1536,6 +1546,7 @@ impl Browser {
         self.devices_in_use.remove(tab_id);
         self.blocked.remove(tab_id);
         self.opened_by_page.remove(tab_id);
+        self.shown_urls.remove(tab_id);
         self.fullscreen.remove(tab_id);
         self.dead.remove(tab_id);
     }
@@ -1762,9 +1773,16 @@ impl Browser {
             .collect();
         let devices_in_use = devices_in_use(&self.state, &self.committed, &self.devices_in_use);
         let discarded = discarded_tabs(&self.state, |id| self.pages.contains_key(id), &self.dead);
+        let urls = page_urls(
+            self.pages.keys(),
+            &self.shown_urls,
+            &self.committed,
+            &self.opened_by_page,
+        );
         let state = self.state.clone();
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_views(views, cx);
+            chrome.set_page_urls(urls, cx);
             chrome.set_discarded(discarded, cx);
             chrome.set_protected_content_prompts(prompts, cx);
             chrome.set_device_prompts(device_prompts, cx);

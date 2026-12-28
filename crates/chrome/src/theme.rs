@@ -30,17 +30,20 @@ pub struct Colors {
     pub ink_3: Rgba,
     pub fill_hover: Rgba,
     pub fill_active: Rgba,
+    pub surface_hover: Rgba,
+    pub surface_active: Rgba,
     pub pinned_active: Rgba,
     pub pinned_edge: Rgba,
     pub line: Rgba,
     pub card: Rgba,
     pub overlay: Rgba,
-    pub focus_white: f32,
+    pub focus_ink: f32,
     pub danger: Rgba,
     pub glass_opacity: f32,
     pub glass_ink_2: Rgba,
     pub glass_ink_3: Rgba,
     pub shadow: Rgba,
+    pub scrim: Rgba,
     pub space_palette: Vec<String>,
 }
 
@@ -75,6 +78,8 @@ pub struct Sizes {
     pub command_bar_rows: usize,
     pub focus_ring: f32,
     pub compact_edge: f32,
+    pub page_bar_height: f32,
+    pub page_bar_narrow: f32,
     pub title_max_chars: usize,
 }
 
@@ -126,7 +131,7 @@ impl Theme {
         let c = &self.color;
         for (name, v) in [
             ("ground_tint", c.ground_tint),
-            ("focus_white", c.focus_white),
+            ("focus_ink", c.focus_ink),
             ("glass_opacity", c.glass_opacity),
         ] {
             if !(0.0..=1.0).contains(&v) {
@@ -157,6 +162,7 @@ impl Theme {
             ("size.pinned_icon", s.pinned_icon),
             ("size.command_bar_width", s.command_bar_width),
             ("size.compact_edge", s.compact_edge),
+            ("size.page_bar_height", s.page_bar_height),
         ];
         if let Some((name, _)) = positive.iter().find(|(_, v)| !v.is_finite() || *v <= 0.0) {
             return Err(ThemeError(format!(
@@ -165,6 +171,7 @@ impl Theme {
         }
         let r = &self.radius;
         let non_negative = [
+            ("size.page_bar_narrow", s.page_bar_narrow),
             ("size.sidebar_padding", s.sidebar_padding),
             ("size.row_gap", s.row_gap),
             ("size.card_margin", s.card_margin),
@@ -218,21 +225,11 @@ impl Theme {
         }
     }
 
-    /// The focus ring colour for a space colour.
+    /// The space colour as a line or an icon: the focus ring, the space icons, the cursor.
     pub fn focus(&self, space_color: &str) -> Hsla {
-        let space = parse_hex(space_color).unwrap_or(self.color.ink);
-        let white = Rgba {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 1.0,
-        };
-        mix(space, white, self.color.focus_white).into()
-    }
-
-    /// The space colour itself, for dots and icons.
-    pub fn space(&self, space_color: &str) -> Hsla {
-        parse_hex(space_color).unwrap_or(self.color.ink_2).into()
+        let ink = self.color.ink;
+        let space = parse_hex(space_color).unwrap_or(ink);
+        mix(space, ink, self.color.focus_ink).into()
     }
 }
 
@@ -264,11 +261,11 @@ mod tests {
     #[test]
     fn default_theme_loads() {
         let theme = Theme::default();
-        assert_eq!(theme.name, "Default dark");
+        assert_eq!(theme.name, "Default light");
         assert_eq!(theme.size.sidebar_width, 240.0);
         assert_eq!(theme.color.space_palette.len(), 8);
-        assert_eq!(theme.color.ink, gpui::rgb(0xededf0));
-        assert_eq!(theme.color.fill_hover, gpui::rgba(0xffffff0f));
+        assert_eq!(theme.color.ink, gpui::rgb(0x1d1b24));
+        assert_eq!(theme.color.fill_hover, gpui::rgba(0xffffff6b));
     }
 
     #[test]
@@ -279,7 +276,7 @@ mod tests {
 
     #[test]
     fn bad_colours_are_rejected() {
-        let text = DEFAULT_THEME.replace("ink = \"#ededf0\"", "ink = \"red\"");
+        let text = DEFAULT_THEME.replace("ink = \"#1d1b24\"", "ink = \"red\"");
         assert!(Theme::from_toml(&text).is_err());
         let text = DEFAULT_THEME.replace("\"#4f9d8a\"", "\"#4f9d8a80\"");
         let err = Theme::from_toml(&text).unwrap_err();
@@ -288,7 +285,7 @@ mod tests {
 
     #[test]
     fn out_of_range_values_are_rejected() {
-        let text = DEFAULT_THEME.replace("ground_tint = 0.14", "ground_tint = 1.5");
+        let text = DEFAULT_THEME.replace("ground_tint = 0.25", "ground_tint = 1.5");
         assert!(Theme::from_toml(&text).is_err());
         let text = DEFAULT_THEME.replace("sidebar_width = 240.0", "sidebar_width = 0.0");
         assert!(Theme::from_toml(&text).is_err());
@@ -299,11 +296,12 @@ mod tests {
         for (from, to) in [
             ("row = 13.0", "row = inf"),
             ("sidebar_width = 240.0", "sidebar_width = nan"),
-            ("card = 10.0", "card = -1.0"),
+            ("card = 12.0", "card = -1.0"),
             ("card_margin = 8.0", "card_margin = inf"),
             ("spinner_ms = 700", "spinner_ms = 0"),
             ("sidebar_slide_ms = 180", "sidebar_slide_ms = 0"),
             ("compact_edge = 8.0", "compact_edge = 0.0"),
+            ("page_bar_height = 42.0", "page_bar_height = 0.0"),
             ("family = \".SystemUIFont\"", "family = \" \""),
         ] {
             assert!(DEFAULT_THEME.contains(from), "{from}");
@@ -319,8 +317,8 @@ mod tests {
         let theme = Theme::default();
         let base: Hsla = theme.color.base.into();
         assert_eq!(theme.ground("not a colour"), base);
-        let tinted = Rgba::from(theme.ground("#ffffff"));
-        let expected = 0x0e as f32 / 255.0 * 0.86 + 0.14;
+        let tinted = Rgba::from(theme.ground("#000000"));
+        let expected = 0xf7 as f32 / 255.0 * 0.75;
         assert!((tinted.r - expected).abs() < 1e-3, "{tinted:?}");
     }
 
@@ -341,23 +339,43 @@ mod tests {
     }
 
     #[test]
-    fn glass_text_stays_readable_over_a_white_desktop() {
+    fn text_and_icons_stay_readable_on_every_ground() {
         let theme = Theme::default();
         let c = &theme.color;
+        let over = |fill: Rgba, below: Rgba| mix(below, Rgba { a: 1.0, ..fill }, fill.a);
         for space in &c.space_palette {
             let ground = Rgba::from(theme.ground(space));
-            let seen = mix(gpui::rgb(0xffffff), ground, c.glass_opacity);
-            for ink in [c.ink, c.glass_ink_2, c.glass_ink_3] {
-                let ratio = contrast(ink, seen);
-                assert!(ratio >= 4.5, "{ink:?} on {space}: {ratio:.2}");
+            let glass = |desktop| mix(gpui::rgb(desktop), ground, c.glass_opacity);
+            for (seen, inks) in [
+                (ground, [c.ink, c.ink_2, c.ink_3]),
+                (glass(0xffffff), [c.ink, c.glass_ink_2, c.glass_ink_3]),
+                (glass(0x000000), [c.ink, c.glass_ink_2, c.glass_ink_3]),
+            ] {
+                for ink in inks {
+                    let ratio = contrast(ink, seen);
+                    assert!(ratio >= 4.5, "{ink:?} on {space}: {ratio:.2}");
+                }
+                // The space icon beside its name and on the active switcher button (icons need
+                // 3:1).
+                for below in [seen, over(c.fill_active, seen)] {
+                    let ratio = contrast(theme.focus(space).into(), below);
+                    assert!(ratio >= 3.0, "space icon {space}: {ratio:.2}");
+                }
+                // The letter tile on the active pinned tile.
+                let tile = over(c.surface_active, over(c.pinned_active, seen));
+                let letter = contrast(c.ink, tile);
+                assert!(letter >= 4.5, "letter {space}: {letter:.2}");
             }
-            let over = |fill: Rgba, below: Rgba| mix(below, Rgba { a: 1.0, ..fill }, fill.a);
-            // The space icon on the active switcher button (icons need 3:1).
-            let icon = contrast(theme.focus(space).into(), over(c.fill_active, seen));
-            assert!(icon >= 3.0, "space icon {space}: {icon:.2}");
-            // The letter tile on the active pinned tile.
-            let letter = contrast(c.ink, over(c.fill_active, over(c.pinned_active, seen)));
-            assert!(letter >= 4.5, "letter {space}: {letter:.2}");
+            // The ring around the active half of a split view, on the ground.
+            let ring = contrast(theme.focus(space).into(), ground);
+            assert!(ring >= 3.0, "ring {space}: {ring:.2}");
+        }
+        for surface in [c.card, c.overlay] {
+            for ink in [c.ink, c.ink_2, c.ink_3] {
+                let ratio = contrast(ink, over(c.surface_active, surface));
+                assert!(ratio >= 4.5, "{ink:?} on {surface:?}: {ratio:.2}");
+            }
+            assert!(contrast(c.danger, surface) >= 3.0);
         }
     }
 

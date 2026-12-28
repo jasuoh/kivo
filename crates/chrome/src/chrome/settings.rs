@@ -420,6 +420,7 @@ impl Chrome {
                 .occlude()
                 .overflow_y_scroll()
                 .bg(ground)
+                .when(!first_run, |d| d.rounded(px(t.radius.card)))
                 .flex()
                 .flex_col()
                 .items_center()

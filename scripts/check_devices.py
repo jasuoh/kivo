@@ -36,7 +36,7 @@ from check_filter_update import check, shoot, wait, xdotool
 from check_network import CheckError, stop
 
 # The prompt's ground: `overlay` in crates/chrome/themes/default.toml.
-PROMPT_COLOR = 0x1D1E22
+PROMPT_COLOR = 0xFFFFFF
 
 SCRIPT = """
 const say = (what, value = '') => fetch('/say/' + what + '/' + encodeURIComponent(value));
@@ -46,8 +46,8 @@ const fields = list => JSON.stringify(list.map(d => [d.kind, d.label, d.deviceId
 const names = async (what, media = navigator.mediaDevices) => say(what, fields(await media.enumerateDevices()));
 """
 FRAME = f"<!doctype html><script>{SCRIPT} names('frame-names'); ask('frame', navigator.mediaDevices.getUserMedia(both))</script>"
-# Keys tell the page what to do: the script needs no places in it.
-PAGE = f"""<!doctype html><title>devices</title><body><script>{SCRIPT}
+# Keys tell the page what to do: the script needs no places in it. It is not white like the prompt.
+PAGE = f"""<!doctype html><title>devices</title><body bgcolor=#ccddee><script>{SCRIPT}
 let stream;
 const call = async () => {{
   const settings = {{iceServers: [{{urls: STUN}}]}};
@@ -203,10 +203,10 @@ def named(listed: str) -> set[str]:
 
 def prompt_bottom() -> int:
     """Where the prompt ends on the screen, 0 without one. Its left edge has no text."""
-    y = 60
+    top = y = 80
     while screen_has(PROMPT_COLOR, 556, y, 2, 1):
         y += 1
-    return y if y > 60 else 0
+    return y if y > top else 0
 
 
 def prompt(shown: bool) -> int:
