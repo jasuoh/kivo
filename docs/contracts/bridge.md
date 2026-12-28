@@ -306,9 +306,11 @@ the browser.** Therefore:
   no page, so no tab counts them.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a
-  blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does. Like the
-  cosmetic CSS script it runs in the page's main world and reports nothing back; the only
-  page-derived data in it is the blocked URL, escaped as a JavaScript string literal.
+  blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does, and stops
+  listening for them after four seconds. After a redirect it is the URL first asked for, which the
+  element has, not the blocked one. Like the cosmetic CSS script it runs in the page's main world
+  and reports nothing back; the only page-derived data in it is that URL, escaped as a JavaScript
+  string literal and kept where the page cannot read it.
 
 ## State (model → chrome)
 

@@ -1225,8 +1225,8 @@ wrap_display_handler! {
                 return;
             };
             let Some(browser) = browser else { return };
-            // The page the icon belongs to, read before the download starts: a download that finishes after the tab moved on to
-            // another site must not label it.
+            // The page the icon belongs to, read before the download starts: one that finishes
+            // after the tab moved on to another site must not label it.
             let page_url = browser
                 .main_frame()
                 .map(|f| CefString::from(&f.url()).to_string())

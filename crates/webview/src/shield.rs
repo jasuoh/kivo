@@ -125,7 +125,8 @@ pub(crate) fn collapsible(kind: ResourceType) -> bool {
 pub(crate) const COLLAPSE_LISTENS: Duration = Duration::from_secs(4);
 
 /// JavaScript that collapses the elements of a frame that load `url`, which the shield just
-/// blocked, as uBlock Origin does: no broken-image icon and no empty frame where an ad was.
+/// blocked or which led to a blocked URL, as uBlock Origin does: no broken-image icon and no
+/// empty frame where an ad was.
 /// It hides the matching elements now, every later one whose load fails with that URL (the
 /// blocked request may fail before or after the script runs), and at the end those that were not
 /// in the page when their load failed. Run in the frame that holds the element: the requesting
@@ -134,13 +135,14 @@ pub(crate) const COLLAPSE_LISTENS: Duration = Duration::from_secs(4);
 /// origin (a blocked frame that navigated itself), so it must never sit where the page can read
 /// it, such as a set shared through the document. The listener goes after [`COLLAPSE_LISTENS`],
 /// or every failed load of a long page would run all of them.
-/// An image that did load is left alone: `url` can be one that only sometimes leads to an ad.
+/// Images and media that did load are left alone: `url` can be one that only sometimes leads to
+/// an ad. Whether a frame loaded cannot be told, so all frames with that URL are hidden.
 /// App-to-page only, in the page's main world like [`cosmetic_script`]; the page learns
 /// nothing it could not see from the failed load.
 pub(crate) fn collapse_script(url: &str) -> String {
     format!(
         "(()=>{{'use strict';const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
-         const f=e=>{{if(!(e instanceof Element)||!e.matches(q)||e.naturalWidth)return;\
+         const f=e=>{{if(!(e instanceof Element)||!e.matches(q)||e.naturalWidth||e.readyState)return;\
          for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&v.split('#')[0]===u)\
          return e.style.setProperty('display','none','important');}};\
          const all=()=>document.querySelectorAll(q).forEach(f),l=x=>f(x.target);\
@@ -293,6 +295,7 @@ mod tests {
             script.contains("removeEventListener('error',l,true);all();},4000)"),
             "{script}"
         );
+        assert!(script.contains("||e.naturalWidth||e.readyState)return"));
         // A URL cannot break out of the string literal.
         // The URL can be another origin's secret (a blocked frame that navigated itself): it
         // stays in the closure, where the page cannot read it. Nothing is kept on the document,

@@ -463,15 +463,21 @@ def collapsed(browser: Browser, site: Site) -> None:
         return next((h.split("&")[1:] for h in reversed(list(site.hits)) if h.startswith(start)), [])
 
     browser.wait("the page never opened", lambda: report("/shown?soon"), 60)
-    time.sleep(5)
-    left = set(report("/shown?")[1].split(","))
-    check(f"only elements that are not blocked are visible: {sorted(left)}",
-          left == {"missing", "good", "holder"})
+    clean = {"missing", "good", "holder"}
+
+    def only_clean() -> bool:
+        return set(report("/shown?")[1].split(",")) == clean
+
+    try:
+        browser.wait("blocked elements stay", only_clean)
+    except CheckError as error:
+        raise CheckError(f"{error}: {report('/shown?')[1]}") from None
+    check("only elements that are not blocked are visible", True)
     browser.wait("the later image was never added", lambda: report("/shown?late"))
-    time.sleep(1)
-    check("a blocked address is hidden again later", "again" not in report("/shown?")[1])
-    time.sleep(4)
-    check(f"no listener stays: {report('/shown?')[0]}", report("/shown?")[0] == "0")
+    browser.wait("a blocked address is not hidden again later", only_clean)
+    check("a blocked address is hidden again later", True)
+    browser.wait("listeners stay", lambda: report("/shown?")[0] == "0")
+    check("no listener stays", True)
     check("the shield blocked them", not site.count("/tracker.js"))
 
 
