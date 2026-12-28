@@ -20,6 +20,7 @@ mod notification_click;
 mod page;
 mod permission;
 pub mod policy;
+mod print;
 mod profile;
 mod runtime;
 mod shield;
@@ -31,10 +32,12 @@ pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use fetch::fetch;
 pub use hints::Hint;
+pub use keys::PageShortcut;
 pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use permission::{DeviceRequest, NotificationRequest};
 pub use policy::AcceptedTypes;
+pub use print::{PrintRequest, Printed};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_protected_content, shutdown,

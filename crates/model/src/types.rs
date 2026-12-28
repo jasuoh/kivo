@@ -171,6 +171,15 @@ pub enum Icon {
     Globe,
 }
 
+/// One step of the page zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zoom {
+    In,
+    Out,
+    /// Back to 100 %.
+    Reset,
+}
+
 /// Commands from the chrome to the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -223,6 +232,14 @@ pub enum Command {
     GoBack,
     GoForward,
     Reload,
+    /// Reload without the cache.
+    ReloadUncached,
+    /// Zoom the active page. Chromium keeps the zoom per site.
+    Zoom {
+        zoom: Zoom,
+    },
+    /// Print the active page.
+    Print,
     OpenDevTools,
     SetShield {
         enabled: bool,

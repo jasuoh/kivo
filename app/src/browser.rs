@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -20,11 +21,12 @@ use suvo_chrome::{
 use suvo_model::downloads::Downloads;
 use suvo_model::{
     Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
+    Zoom,
 };
 use suvo_webview::policy::DropRefused;
 use suvo_webview::{
     ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
-    NotificationRequest, SignIn, VimAction, VimMode, WebView,
+    NotificationRequest, PageShortcut, PrintRequest, Printed, SignIn, VimAction, VimMode, WebView,
 };
 
 use crate::filters::FilterLists;
@@ -70,6 +72,12 @@ struct DownloadPage {
     /// Dropping it closes the browser, which cancels the download.
     _view: Entity<WebView>,
     _events: Subscription,
+}
+
+/// A page being printed: Chromium writes it, then the system's dialog is open.
+struct Printing {
+    tab_id: String,
+    dialog: bool,
 }
 
 pub struct Browser {
@@ -126,6 +134,8 @@ pub struct Browser {
     /// The open system file dialog, one at a time: the tab whose page asked, and where the choice
     /// goes (`None` once that page is gone).
     choosing: Option<(String, Option<FileChooser>)>,
+    /// What is being printed, until the print dialog is closed.
+    printing: Option<Printing>,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
     /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
@@ -306,6 +316,7 @@ impl Browser {
             history,
             save_scheduled: false,
             choosing: None,
+            printing: None,
             downloads: Downloads::default(),
             download_pages: HashMap::new(),
             filter_lists,
@@ -541,6 +552,7 @@ impl Browser {
                     fullscreen: self.fullscreen.contains(*id),
                     dialog: self.dialogs.contains_key(*id)
                         || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id)
+                        || self.printing.as_ref().is_some_and(|p| p.tab_id == **id)
                         || self.device_requests.contains_key(*id)
                         || self.notification_requests.contains_key(*id),
                     capturing: self.devices_in_use.contains_key(*id),
@@ -627,7 +639,8 @@ impl Browser {
         if let Effect::Load { tab_id, .. }
         | Effect::GoBack { tab_id }
         | Effect::GoForward { tab_id }
-        | Effect::Reload { tab_id } = &effect
+        | Effect::Reload { tab_id }
+        | Effect::ReloadUncached { tab_id } = &effect
         {
             let focused = self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
             self.dismiss_dialog(tab_id, cx);
@@ -667,6 +680,15 @@ impl Browser {
             Effect::GoBack { tab_id } => self.with_page(&tab_id, cx, |p| p.go_back()),
             Effect::GoForward { tab_id } => self.with_page(&tab_id, cx, |p| p.go_forward()),
             Effect::Reload { tab_id } => self.with_page(&tab_id, cx, |p| p.reload()),
+            Effect::ReloadUncached { tab_id } => {
+                self.with_page(&tab_id, cx, |p| p.reload_uncached())
+            }
+            Effect::Print { tab_id } => self.with_page(&tab_id, cx, |p| p.print()),
+            Effect::Zoom { tab_id, zoom } => self.with_page(&tab_id, cx, |p| match zoom {
+                Zoom::In => p.zoom_in(),
+                Zoom::Out => p.zoom_out(),
+                Zoom::Reset => p.zoom_reset(),
+            }),
             Effect::OpenDevTools { tab_id } => self.with_page(&tab_id, cx, |p| p.open_dev_tools()),
         }
         let reopened = before.map(|before| self.storage_changed(&before, cx));
@@ -1084,16 +1106,12 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
                 return;
             }
-            Event::FindRequested => {
-                // Late answers count for nothing: the page must still have the keyboard focus.
-                let focused = self
-                    .pages
-                    .get(tab_id)
-                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
-                if focused {
-                    self.chrome
-                        .update(cx, |chrome, cx| chrome.open_find_in(tab_id, window, cx));
-                }
+            Event::PrintRequested(request) => {
+                self.print(tab_id, request.clone(), window, cx);
+                return;
+            }
+            Event::Shortcut(shortcut) => {
+                self.on_shortcut(tab_id, *shortcut, window, cx);
                 return;
             }
             Event::VimMode(mode) => {
@@ -1351,6 +1369,60 @@ impl Browser {
         .detach();
     }
 
+    /// Has Chromium write what a page wants to print and opens the system's dialog for it. Only for a
+    /// page the user sees, and one at a time; else dropping the request cancels it.
+    fn print(
+        &mut self,
+        tab_id: &str,
+        request: Arc<PrintRequest>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !visible_tabs(&self.state).iter().any(|id| id == tab_id) {
+            return;
+        }
+        if let Some(printing) = &self.printing {
+            let notice = if printing.dialog {
+                "Close the open print dialog first."
+            } else {
+                "Another page is still being printed."
+            };
+            self.notify_user(notice, cx);
+            return;
+        }
+        self.printing = Some(Printing {
+            tab_id: tab_id.to_owned(),
+            dialog: false,
+        });
+        let parent = suvo_chrome::x11_window(window);
+        cx.spawn(async move |this, cx| {
+            let printed = request.write().await;
+            let writing_ended = this.update(cx, |this, cx| {
+                if printed.is_none() {
+                    this.printing = None;
+                    this.notify_user("The page could not be printed.", cx);
+                } else if let Some(printing) = &mut this.printing {
+                    printing.dialog = true;
+                }
+            });
+            let (Ok(()), Some(Printed { file, title })) = (writing_ended, printed) else {
+                return;
+            };
+            let printed = crate::print::print(parent, &title, &file).await;
+            this.update(cx, |this, cx| {
+                this.printing = None;
+                if let Err(error) = printed {
+                    eprintln!("app: no print dialog: {error}");
+                    let notice = "The print dialog could not be opened. \
+                                  Suvo needs xdg-desktop-portal for it.";
+                    this.notify_user(notice, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Every frame (GPUI draws one after a focus change, before the next key): a page never keeps the
     /// focus while its tab waits on a dialog, however it got it (Tab reaches it from the sidebar).
     /// Behind a sign-in the page still runs and would read the password.
@@ -1470,6 +1542,45 @@ impl Browser {
         if let Some(page) = self.pages.get(tab_id) {
             window.focus(&page.view.focus_handle(cx), cx);
         }
+    }
+
+    /// A shortcut the page of `tab_id` did not use. Late answers count for nothing: the page must
+    /// still have the keyboard focus.
+    fn on_shortcut(
+        &mut self,
+        tab_id: &str,
+        shortcut: PageShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self
+            .pages
+            .get(tab_id)
+            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+        if !focused {
+            return;
+        }
+        let command = match shortcut {
+            PageShortcut::Find => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.open_find_in(tab_id, window, cx));
+                return;
+            }
+            PageShortcut::Back => Command::GoBack,
+            PageShortcut::Forward => Command::GoForward,
+            PageShortcut::Reload => Command::Reload,
+            PageShortcut::ReloadUncached => Command::ReloadUncached,
+            PageShortcut::Print => Command::Print,
+            PageShortcut::ZoomIn => Command::Zoom { zoom: Zoom::In },
+            PageShortcut::ZoomOut => Command::Zoom { zoom: Zoom::Out },
+            PageShortcut::ZoomReset => Command::Zoom { zoom: Zoom::Reset },
+        };
+        // The commands work on the active tab.
+        if !self.state_active(tab_id) {
+            let tab_id = tab_id.to_owned();
+            self.on_command(Command::ActivateTab { tab_id }, window, cx);
+        }
+        self.on_command(command, window, cx);
     }
 
     /// A key of Vim mode in the page of `tab_id`. Only the page with the keyboard focus counts:

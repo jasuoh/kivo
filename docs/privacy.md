@@ -80,6 +80,7 @@ where extension code comes from: `--load-extension`, `--disable-extensions-excep
 | `NetworkTimeServiceQuerying` | Queries Google's time service (`clients2.google.com/time/1/current`) at startup; seen in a fresh-profile network log (#49). | `components/network_time/network_time_tracker.cc` |
 | `AimServerRequestOnStartupEnabled` | Asks `www.google.com/async/folae` at startup whether the profile may use AI Mode in the omnibox; seen in a fresh-profile network log (#49). No AI, ever. | `components/omnibox/browser/aim_eligibility_service_features.cc` (likely: the name was read from `libcef.so`, the source file was not checked) |
 | `ApiGlicPrivate` | Loads the `glic_extension` component extension (Gemini in Chrome, `admccjkmockfdflocgggjfgdacdodkdf`) into every profile; without the feature the component loader does not add it (#95). No AI, ever. | `extensions/common/extension_features.cc` (enabled by default), used by `ComponentLoader::AddGlicExtension` in `chrome/browser/extensions/component_loader.cc` via `chrome/browser/extensions/glic_util.cc` (checked on Chromium `main` of 2026-12-18, not at the 158 tag) |
+| `EnableOopPrintDrivers` | Printing through a service process of its own, which runs without a sandbox, fails without a system printer and never calls our print handler (#189). Without it Chromium writes the PDF itself. | `chrome/browser/printing/print_backend_service_manager.cc`; tried on CEF 158.0.7 |
 | `TranslateRankerEnforcement` | Downloads the translate ranker model from `www.gstatic.com` in a space's own request context, although `translate.enabled` is off; seen in a network log (#10). | the name was read from `libcef.so` and checked with a network log; the source file was not checked |
 | `TranslateRankerQuery` | As `TranslateRankerEnforcement`: either of the two downloads the model (#10). | as above |
 
@@ -343,8 +344,9 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
-| CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
+| CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions, the zoom of sites you zoomed (by host name) and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
+| (outside the profile) `.org.chromium.Chromium.…` in the folder for temporary files (0600) | what you print (#189) | by Chromium; deleted before the print dialog opens | a crash or quitting in between can leave it |
 | `chrome_debug.log` | Chromium's own warnings and errors of this run, for bug reports | by CEF, started anew at each start | — |
 
 Suvo also prints warnings to its terminal. Started from a desktop menu, the system may keep that

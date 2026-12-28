@@ -68,6 +68,8 @@ pub struct WebView {
     keys_down: HashSet<i32>,
     /// The page's context menu is open: no text reaches the page.
     menu_open: bool,
+    /// The page's renderer died: no page answers to a key until the next document.
+    crashed: bool,
     vim_quiet: Task<()>,
     /// Link hints, from `f` to the click.
     hinting: Option<Hinting>,
@@ -141,6 +143,7 @@ impl WebView {
             vim: None,
             keys_down: HashSet::new(),
             menu_open: false,
+            crashed: false,
             vim_quiet: Task::ready(()),
             hinting: None,
             hint_question: 0,
@@ -166,12 +169,14 @@ impl WebView {
             }
             Msg::Event(event) => {
                 let loaded = matches!(event, Event::LoadingChanged { loading: false, .. });
+                self.crashed |= matches!(event, Event::Crashed);
                 cx.emit(event);
                 if loaded {
                     self.vim(cx, Vim::loaded);
                 }
             }
             Msg::NewDocument => {
+                self.crashed = false;
                 self.lose_hints(cx);
                 self.vim(cx, |vim| vim.new_document(Instant::now()))
             }
@@ -547,6 +552,15 @@ impl WebView {
             return;
         }
         if self.hint_key(k, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        // CEF hands a key back only after a page had it.
+        if self.crashed
+            && let Some(shortcut) = keys::windows_key_code(&k.key)
+                .and_then(|code| keys::page_shortcut(code, keys::cef_modifiers(&k.modifiers)))
+        {
+            cx.emit(Event::Shortcut(shortcut));
             cx.stop_propagation();
             return;
         }

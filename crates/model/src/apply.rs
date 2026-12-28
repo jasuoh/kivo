@@ -6,13 +6,13 @@ use std::fmt;
 use crate::devices::{Devices, SiteDevices};
 use crate::input::{SearchEngine, loadable_url, origin, resolve_input};
 use crate::types::{
-    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
+    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab, Zoom,
 };
 
 /// What the app has to do after [`State::apply`] succeeded.
 ///
-/// Every effect except the engine-only ones (`GoBack`, `GoForward`, `Reload`, `OpenDevTools`,
-/// `ContentBounds`) means: the state changed, re-render the chrome.
+/// Every effect except the engine-only ones (`GoBack`, `GoForward`, `Reload`, `ReloadUncached`,
+/// `Zoom`, `Print`, `OpenDevTools`, `ContentBounds`) means: the state changed, re-render the chrome.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// Re-render the chrome from the current state.
@@ -33,6 +33,16 @@ pub enum Effect {
         tab_id: String,
     },
     Reload {
+        tab_id: String,
+    },
+    ReloadUncached {
+        tab_id: String,
+    },
+    Zoom {
+        tab_id: String,
+        zoom: Zoom,
+    },
+    Print {
         tab_id: String,
     },
     OpenDevTools {
@@ -443,6 +453,16 @@ impl State {
                 tab_id: self.active_tab_id()?,
             }),
             Command::Reload => Ok(Effect::Reload {
+                tab_id: self.active_tab_id()?,
+            }),
+            Command::ReloadUncached => Ok(Effect::ReloadUncached {
+                tab_id: self.active_tab_id()?,
+            }),
+            Command::Zoom { zoom } => Ok(Effect::Zoom {
+                tab_id: self.active_tab_id()?,
+                zoom,
+            }),
+            Command::Print => Ok(Effect::Print {
                 tab_id: self.active_tab_id()?,
             }),
             Command::OpenDevTools => Ok(Effect::OpenDevTools {

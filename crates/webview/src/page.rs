@@ -19,7 +19,7 @@ use crate::download::PageDownloads;
 use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::hints::Hint;
-use crate::keys;
+use crate::keys::{self, PageShortcut};
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::notification_click;
@@ -28,6 +28,7 @@ use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
     TITLE_MAX_CHARS,
 };
+use crate::print::{PagePrintHandler, PrintRequest};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield::{self, COLLAPSE_LISTENS};
 use crate::vim::{VimAction, VimMode};
@@ -100,8 +101,11 @@ pub enum Event {
     ContextMenu(ContextMenu),
     /// What an open context menu was opened on is gone: close it.
     ContextMenuReset,
-    /// The user pressed Ctrl+F and the page did not use it.
-    FindRequested,
+    /// The user pressed a shortcut and the page did not use it.
+    Shortcut(PageShortcut),
+    /// Something to print: after [`Page::print`], or the page called `window.print()` after the
+    /// user did something in it.
+    PrintRequested(Arc<PrintRequest>),
     /// The user pressed a key of Vim mode that the browser has to carry out.
     Vim(VimAction),
     /// The link hints to show over the page; empty hides them.
@@ -324,7 +328,9 @@ pub(crate) struct Shared {
     sign_in_asked: AtomicBool,
     /// The last user gesture (click, key press, typed navigation, sign-in): allows one download
     /// or file chooser.
-    gesture: Arc<Mutex<GestureGate>>,
+    pub(crate) gesture: Arc<Mutex<GestureGate>>,
+    /// The user asked the browser to print the page, and Chromium has not begun yet.
+    pub(crate) print_asked: AtomicBool,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -378,6 +384,7 @@ impl Page {
             navigating_to: Mutex::default(),
             sign_in_asked: AtomicBool::new(false),
             gesture: Arc::default(),
+            print_asked: AtomicBool::new(false),
         })
     }
 
@@ -472,6 +479,31 @@ impl Page {
     pub fn reload(&self) {
         if let Some(b) = self.browser() {
             b.reload();
+        }
+    }
+
+    pub fn reload_uncached(&self) {
+        if let Some(b) = self.browser() {
+            b.reload_ignore_cache();
+        }
+    }
+
+    /// Zooms by one of Chromium's steps; it keeps the zoom per site.
+    pub fn zoom_in(&self) {
+        self.zoom(ZoomCommand::IN);
+    }
+
+    pub fn zoom_out(&self) {
+        self.zoom(ZoomCommand::OUT);
+    }
+
+    pub fn zoom_reset(&self) {
+        self.zoom(ZoomCommand::RESET);
+    }
+
+    fn zoom(&self, command: ZoomCommand) {
+        if let Some(host) = self.host() {
+            host.zoom(command);
         }
     }
 
@@ -977,6 +1009,9 @@ wrap_client! {
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(PageKeyboardHandler::new(self.shared.clone()))
         }
+        fn print_handler(&self) -> Option<PrintHandler> {
+            Some(PagePrintHandler::new(self.shared.clone(), Arc::default()))
+        }
         fn audio_handler(&self) -> Option<AudioHandler> {
             Some(AudibleWatcher::new(self.shared.clone()))
         }
@@ -1389,6 +1424,7 @@ wrap_load_handler! {
             if main {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
+                self.shared.print_asked.store(false, Ordering::SeqCst);
                 self.shared.send_msg(Msg::NewDocument);
                 self.shared.send(Event::DevicesReset);
                 self.shared.typed.store(false, Ordering::SeqCst);

@@ -309,6 +309,7 @@ pub fn revived_tab(command: &Command, effect: &Effect) -> Option<String> {
     match effect {
         Effect::Load { tab_id, .. }
         | Effect::Reload { tab_id }
+        | Effect::ReloadUncached { tab_id }
         | Effect::GoBack { tab_id }
         | Effect::GoForward { tab_id } => Some(tab_id.clone()),
         _ => None,
@@ -971,6 +972,13 @@ mod tests {
         );
         assert_eq!(
             revived(Command::Reload, Effect::Reload { tab_id: id() }),
+            Some(id())
+        );
+        assert_eq!(
+            revived(
+                Command::ReloadUncached,
+                Effect::ReloadUncached { tab_id: id() }
+            ),
             Some(id())
         );
         assert_eq!(

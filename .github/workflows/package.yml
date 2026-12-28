@@ -14,6 +14,8 @@ on:
       - app/build.rs
       - crates/*/build.rs
       - scripts/package.sh
+      - scripts/menu-entry.sh
+      - app/suvo.svg
       - scripts/crate_licenses.py
       - LICENSE
       - docs/install.md

@@ -56,11 +56,54 @@ pub fn is_reserved(keystroke: &Keystroke) -> bool {
     RESERVED.contains(&name.as_str())
 }
 
-/// Ctrl+F (or Command+F) as a CEF key event: find in page, unless the page uses it. It is not
-/// reserved, so web editors keep their own search.
-pub fn is_find(windows_key_code: i32, modifiers: u32) -> bool {
+/// What a shortcut does that the page gets first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageShortcut {
+    Find,
+    Back,
+    Forward,
+    Reload,
+    /// Reload without the cache.
+    ReloadUncached,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Print,
+}
+
+/// The shortcut of a CEF key event, unless the page uses it. These are not reserved, so web
+/// editors keep their own search, reload and zoom.
+pub fn page_shortcut(windows_key_code: i32, modifiers: u32) -> Option<PageShortcut> {
+    use PageShortcut::*;
+    const LEFT: i32 = 0x25;
+    const RIGHT: i32 = 0x27;
+    const ZERO: i32 = 0x30;
     const F: i32 = 0x46;
-    windows_key_code == F && modifiers & (CONTROL | COMMAND) != 0 && modifiers & (SHIFT | ALT) == 0
+    const P: i32 = 0x50;
+    const R: i32 = 0x52;
+    const F5: i32 = 0x74;
+    const PAD_PLUS: i32 = 0x6B;
+    const PAD_MINUS: i32 = 0x6D;
+    const PLUS: i32 = 0xBB;
+    const MINUS: i32 = 0xBD;
+    let ctrl = modifiers & (CONTROL | COMMAND) != 0;
+    let shift = modifiers & SHIFT != 0;
+    let alt = modifiers & ALT != 0;
+    match (windows_key_code, ctrl, shift, alt) {
+        (F, true, false, false) => Some(Find),
+        (LEFT, false, false, true) => Some(Back),
+        (RIGHT, false, false, true) => Some(Forward),
+        (R, true, false, false) | (F5, false, false, false) => Some(Reload),
+        (R, true, true, false) | (F5, true, false, false) | (F5, false, true, false) => {
+            Some(ReloadUncached)
+        }
+        // On many layouts plus needs Shift.
+        (PLUS | PAD_PLUS, true, _, false) => Some(ZoomIn),
+        (MINUS | PAD_MINUS, true, _, false) => Some(ZoomOut),
+        (ZERO, true, false, false) => Some(ZoomReset),
+        (P, true, false, false) => Some(Print),
+        _ => None,
+    }
 }
 
 /// The menu key, `VK_APPS`.
@@ -112,6 +155,9 @@ pub fn windows_key_code(key: &str) -> Option<i32> {
         "menu" => MENU,
         "insert" => 0x2D,
         "delete" => 0x2E,
+        // On the number pad.
+        "add" => 0x6B,
+        "subtract" => 0x6D,
         ";" | ":" => 0xBA,
         "=" | "+" => 0xBB,
         "," | "<" => 0xBC,
@@ -291,14 +337,57 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_ctrl_f_finds() {
-        let f = windows_key_code("f").unwrap();
-        assert!(is_find(f, CONTROL));
-        assert!(is_find(f, COMMAND));
-        for modifiers in [0, SHIFT, ALT, CONTROL | SHIFT, CONTROL | ALT] {
-            assert!(!is_find(f, modifiers), "{modifiers}");
+    fn shortcuts_the_page_gets_first() {
+        let shortcut = |name| {
+            let k = ks(name);
+            assert!(!is_reserved(&k), "{name}");
+            page_shortcut(
+                windows_key_code(&k.key).unwrap(),
+                cef_modifiers(&k.modifiers),
+            )
+        };
+        for (name, expected) in [
+            ("ctrl-f", PageShortcut::Find),
+            ("cmd-f", PageShortcut::Find),
+            ("alt-left", PageShortcut::Back),
+            ("alt-right", PageShortcut::Forward),
+            ("ctrl-r", PageShortcut::Reload),
+            ("f5", PageShortcut::Reload),
+            ("ctrl-shift-r", PageShortcut::ReloadUncached),
+            ("ctrl-f5", PageShortcut::ReloadUncached),
+            ("shift-f5", PageShortcut::ReloadUncached),
+            ("ctrl-=", PageShortcut::ZoomIn),
+            ("ctrl-+", PageShortcut::ZoomIn),
+            ("ctrl-shift-=", PageShortcut::ZoomIn),
+            ("ctrl-add", PageShortcut::ZoomIn),
+            ("ctrl--", PageShortcut::ZoomOut),
+            ("ctrl-subtract", PageShortcut::ZoomOut),
+            ("ctrl-0", PageShortcut::ZoomReset),
+            ("ctrl-p", PageShortcut::Print),
+        ] {
+            assert_eq!(shortcut(name), Some(expected), "{name}");
         }
-        assert!(!is_find(windows_key_code("g").unwrap(), CONTROL));
+        for name in [
+            "f",
+            "r",
+            "0",
+            "-",
+            "left",
+            "shift-f",
+            "alt-f",
+            "ctrl-shift-f",
+            "ctrl-alt-f",
+            "ctrl-g",
+            "ctrl-alt-r",
+            "p",
+            "ctrl-shift-p",
+            "ctrl-left",
+            "shift-alt-left",
+            "alt-f5",
+            "ctrl-alt-0",
+        ] {
+            assert_eq!(shortcut(name), None, "{name}");
+        }
     }
 
     #[test]

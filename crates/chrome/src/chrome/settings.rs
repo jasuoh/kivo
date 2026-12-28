@@ -121,6 +121,7 @@ pub(super) fn shows_a_page(command: &Command) -> bool {
             | Command::GoBack
             | Command::GoForward
             | Command::Reload
+            | Command::ReloadUncached
     )
 }
 

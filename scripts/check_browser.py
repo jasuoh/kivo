@@ -10,6 +10,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
 
     environment  no child process has GOOGLE_API_KEY in its environment
     session      the session is saved while a page changes its title ten times a second
+    keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
+    link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -28,8 +30,11 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
+    printing     Ctrl+P (in a PDF too) and a click on a page's print button open the system's print
+                 dialog with what is to be printed, a frame or a new window too, and no file with it
+                 stays behind; a page alone opens no dialog
 
-`certificate` needs `openssl`. `framed` and `upload` need xdg-desktop-portal with a GTK file dialog
+`certificate` needs `openssl`, `link` needs `xdg-open` (xdg-utils). `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
 (xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
 skipped with a message, or fail with --need-portal (CI).
 
@@ -43,6 +48,8 @@ import ctypes
 import http.server
 import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import ssl
@@ -78,6 +85,13 @@ PAGES = {
         setInterval(() => document.title = 'ticker ' + ++i, 100)</script>""" + BEAT,
     "/color": """<body><script>const act = () => {};
         document.body.style.background = '#' + location.search.slice(1)</script>""" + BEAT,
+    # Reports each load, and its zoom. With `use` in the address it takes every key for itself.
+    "/keys": """<title>keys</title><script>const act = () => {};
+        fetch('/loaded' + location.search);
+        addEventListener('keydown', e => {
+          if (location.search != '?use') return;
+          e.preventDefault(); fetch('/pressed') });
+        </script>""" + BEAT.replace("document.visibilityState", "devicePixelRatio.toFixed(2)"),
     "/link": f"""<title>link</title><a href=/file.bin target=_blank {FILL}>download</a>
         <script>const act = command => {{ if (command) document.title = command }}
         </script>""" + BEAT,
@@ -142,6 +156,22 @@ PAGES = {
         const w = window.open('about:blank');
         w.eval('setInterval(() => fetch(`' + parent.location.origin +
           '/beat/blank?${{document.visibilityState}}`), 200)')&quot;>open</div>"></iframe>""",
+    # A click does what the check's command says; `/three` has three pages to print, this one one.
+    "/print": f"""<title>print</title><iframe src=/three></iframe><div {FILL}>print</div><script>
+        const text = '<title>window</title>one<p style="break-before:page">two';
+        let command = '';
+        document.querySelector('div').onclick = () => {{
+          if (command == 'frame') return frames[0].print();
+          if (command != 'window') return window.print();
+          const w = window.open();
+          w.document.write(text); w.document.close(); w.print(); w.close();
+        }};
+        const act = now => {{
+          command = now;
+          if (now == 'print') {{ window.print(); fetch('/asked') }}
+        }}</script>""" + BEAT,
+    "/three": """<title>three</title>one<p style="break-before:page">two
+        <p style="break-before:page">three""",
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
@@ -177,6 +207,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/good.svg":
             self.answer("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
                         "image/svg+xml")
+        elif path == "/file.pdf":
+            self.answer("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                        "2 0 obj<</Type/Pages/Kids[3 0 R 3 0 R]/Count 2>>endobj\n"
+                        "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\n"
+                        "trailer<</Root 1 0 R>>\n%%EOF", "application/pdf")
         elif path == "/worker.js":
             self.answer(WORKER, "text/javascript")
         else:
@@ -268,7 +303,7 @@ class Browser:
         self.session_file.write_text(json.dumps(
             {"activeSpaceId": "space", "compact": False, "spaces": spaces,
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
-        env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
+        env = self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
                    GOOGLE_API_KEY="check-browser")
         with self.log.open("wb") as log:
@@ -410,6 +445,76 @@ def images(browser: Browser, site: Site) -> None:
             browser.wait(f"page {color:06x} {round_}: not on the screen",
                          lambda: screen_has(color, 700, 400, 1, 1), 10)
     check("hidden pages are on the screen again when their tab is shown", True)
+
+
+def keys(browser: Browser, site: Site) -> None:
+    def pressed(key: str, page: str, start: str) -> None:
+        site.hits.clear()
+        browser.key(key)
+        browser.wait(f"{key}: no {start}{page}", lambda: site.count(start + page), 10)
+
+    browser.wait("the page never opened", lambda: site.count("/loaded?first"), 60)
+    browser.wait("the page is not on the screen", lambda: site.count("/beat/keys?1.00"))
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    for key in ("F5", "ctrl+r", "ctrl+shift+r", "ctrl+F5"):
+        pressed(key, "?first", "/loaded")
+    check("F5 and Ctrl+R load the page again", True)
+    for key, zoom in (("ctrl+plus", "1.10"), ("ctrl+KP_Add", "1.25"), ("ctrl+minus", "1.10"),
+                      ("ctrl+0", "1.00")):
+        pressed(key, zoom, "/beat/keys?")
+    check("Ctrl with plus, minus and 0 zooms the page", True)
+    browser.key("ctrl+l")
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/keys?second")
+    pressed("Return", "?second", "/loaded")
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    for key, target in (("alt+Left", "/keys?first"), ("alt+Right", "/keys?second")):
+        browser.key(key)
+        browser.wait(f"{key}: not at {target}",
+                     lambda: browser.space()["tabs"][0]["url"].endswith(target), 10)
+    check("Alt+Left and Alt+Right go back and forward", True)
+    browser.key("ctrl+Tab")
+    browser.wait("the second page never opened", lambda: site.count("/loaded?use"))
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    site.hits.clear()
+    for key in ("F5", "ctrl+r", "ctrl+plus"):
+        browser.key(key)
+    browser.wait("the page did not get the keys", lambda: site.count("/pressed") >= 3, 10)
+    time.sleep(1)
+    check("a page may use these keys itself",
+          not site.count("/loaded") and not site.count("/beat/keys?1.1"))
+
+
+def link(browser: Browser, site: Site) -> None:
+    browser.wait("the page is on screen", lambda: site.count("/beat/plain?visible"))
+    # A package as `package.sh` lays it out, whose `suvo` also gets the arguments of this check.
+    package = browser.log.parent / "package"
+    package.mkdir()
+    root = Path(__file__).resolve().parent.parent
+    shutil.copy(root / "scripts" / "menu-entry.sh", package)
+    shutil.copy(root / "app" / "suvo.svg", package)
+    command = shlex.join([os.path.abspath(browser.process.args[0]), *browser.process.args[1:]])
+    (package / "suvo").write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    (package / "suvo").chmod(0o755)
+    # Without a desktop `xdg-open` reads the entry itself, and fails when the browser does.
+    env = {name: value for name, value in browser.env.items()
+           if name not in ("XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "BROWSER")}
+    entry = browser.home.parent / "data" / "applications" / "suvo.desktop"
+
+    def run_tool(*command) -> None:
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+        if done.returncode:
+            print(done.stderr[-500:])
+        check(f"{Path(command[0]).name} succeeds", done.returncode == 0)
+
+    run_tool(package / "menu-entry.sh")
+    run_tool("xdg-mime", "default", entry.name, "x-scheme-handler/http")
+    run_tool("xdg-open", f"http://127.0.0.1:{site.server_address[1]}/color?123456&b=1")
+    browser.wait("the link opens in the running window", lambda: site.count("/color?123456&b=1"))
+    run_tool(package / "menu-entry.sh", "--remove")
+    check("the entry is gone", not entry.exists())
 
 
 def complete_files(browser: Browser) -> int:
@@ -584,6 +689,15 @@ def crash(browser: Browser, site: Site) -> None:
     xdotool("mousemove", "85", "22", "click", "1")  # the reload button
     browser.wait("a reload did not bring the page back", lambda: site.count("/beat/plain"))
     check("a reload brings the page back", True)
+    time.sleep(1)
+    xdotool("mousemove", "760", "400", "click", "1")
+    for pid in browser.renderers():
+        os.kill(pid, signal.SIGKILL)
+    time.sleep(1)
+    site.hits.clear()
+    browser.key("F5")
+    browser.wait("F5 did not bring the page back", lambda: site.count("/beat/plain"), 10)
+    check("F5 in the crashed page brings it back too", True)
 
 
 def worker(browser: Browser, site: Site) -> None:
@@ -710,6 +824,59 @@ def framed(browser: Browser, site: Site) -> None:
     check("choose after a frame navigated: nothing arrives", site.count("/got") == 1)
 
 
+def printed_pages(browser: Browser) -> int:
+    """How many pages the PDF has that the print dialog got. No name leads to it any more."""
+    for file in Path(f"/proc/{browser.process.pid}/fd").iterdir():
+        try:
+            if not str(file.readlink()).endswith(" (deleted)") or not file.is_file():
+                continue
+            with file.open("rb") as pdf:
+                data = pdf.read()
+        except OSError:
+            continue  # closed meanwhile
+        if data.startswith(b"%PDF"):
+            return len(re.findall(rb"/Type\s*/Page\b", data))
+    raise CheckError("the browser holds no deleted PDF")
+
+
+def printing(browser: Browser, site: Site) -> None:
+    def close() -> None:
+        answer_dialog(browser, None)
+        site.hits.clear()
+        browser.wait("the page did not go on", lambda: site.count("/beat/print"))
+
+    browser.wait("the page never opened", lambda: site.count("/beat/print?visible"), 60)
+    site.command = "print"
+    browser.wait("the page never tried", lambda: site.count("/asked"))
+    site.command = ""
+    time.sleep(3)
+    check("a page does not open the print dialog on its own", not dialogs())
+    browser.click_until("a click on the page's button opened no print dialog", dialogs)
+    close()
+    check("a page prints after a click", True)
+    for site.command, pages in [("frame", 3), ("window", 2)]:
+        time.sleep(1)
+        browser.click_until(f"no print dialog for a {site.command}", dialogs)
+        check(f"a page prints a {site.command} of its own", printed_pages(browser) == pages)
+        close()
+    browser.key("ctrl+p")
+    browser.wait("Ctrl+P opened no print dialog", dialogs, 10)
+    check("Ctrl+P prints the page", printed_pages(browser) == 1)
+    browser.key("ctrl+p")
+    time.sleep(2)
+    check("a second Ctrl+P opens no second dialog", len(dialogs()) == 1)
+    close()
+    browser.key("ctrl+l")
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/file.pdf")
+    browser.key("Return")
+    browser.wait("the PDF never loaded", lambda: site.count("/file.pdf"))
+    time.sleep(3)
+    browser.key("ctrl+p")
+    browser.wait("no print dialog for a PDF", dialogs, 10)
+    check("Ctrl+P prints a PDF, not the viewer around it", printed_pages(browser) == 2)
+    answer_dialog(browser, None)
+
+
 def portal_missing() -> str | None:
     """Why there is no file dialog, if so. Asking starts the portal."""
     if not shutil.which("dbus-send"):
@@ -726,7 +893,9 @@ def portal_missing() -> str | None:
 CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
+    link: ["/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
+    keys: ["/keys?first", "/keys?use"],
     download: ["/link"],
     spaces: ["/here?first", "/here?second"],
     navigated: ["/opener", "/plain"],
@@ -740,6 +909,7 @@ CHECKS = {
     worker: ["/worker"],
     framed: ["/frame"],
     upload: ["/upload?first", "/upload?second"],
+    printing: ["/print"],
 }
 
 
@@ -772,11 +942,12 @@ def main() -> int:
     parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--only", choices=names, action="append", help="run only this check")
     parser.add_argument("--need-portal", action="store_true",
-                        help="fail instead of skipping `framed` and `upload` without a portal")
+                        help="fail instead of skipping the checks of dialogs without a portal")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
     chosen = args.only or names
-    for tool in ["xdotool"] + ["openssl"] * ("certificate" in chosen):
+    needs = {"certificate": "openssl", "link": "xdg-open"}
+    for tool in ["xdotool", *(needs[name] for name in chosen if name in needs)]:
         if not shutil.which(tool):
             print(f"FAIL  {tool} is not installed")
             return 1
@@ -784,7 +955,7 @@ def main() -> int:
     failed, skipped = [], []
     for name in chosen:
         print(f"== {name}", flush=True)
-        if name in ("framed", "upload") and (missing := portal_missing()):
+        if name in ("framed", "upload", "printing") and (missing := portal_missing()):
             print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
             (failed if args.need_portal else skipped).append(name)
         elif not run(names[name], args):

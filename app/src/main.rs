@@ -13,6 +13,7 @@ mod filter_update;
 mod filters;
 mod history;
 mod menu;
+mod print;
 mod session;
 mod tabs;
 mod upload;
@@ -24,7 +25,7 @@ use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
 use suvo_chrome::Assets;
 use suvo_model::{Command, State};
-use suvo_webview::ComponentOptIns;
+use suvo_webview::{ComponentOptIns, InitError};
 
 use crate::browser::Browser;
 use crate::filters::FilterLists;
@@ -49,9 +50,14 @@ fn main() -> ExitCode {
     if !state.protected_content {
         remove_widevine_cdm(&root);
     }
-    if let Err(error) = suvo_webview::initialize_with_profile(&root) {
-        eprintln!("{error}");
-        return ExitCode::FAILURE;
+    match suvo_webview::initialize_with_profile(&root) {
+        Ok(()) => {}
+        // Not a failure: a program that opened a link here would report one, or try another browser.
+        Err(InitError::AlreadyRunning) => return ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
     }
     let filter_lists = FilterLists::new(
         std::env::current_exe().ok(),
@@ -74,6 +80,8 @@ fn main() -> ExitCode {
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // The name of the app menu entry (`scripts/menu-entry.sh`): the desktop finds its icon.
+            app_id: Some("suvo".into()),
             ..Default::default()
         };
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -123,13 +131,21 @@ fn remove_widevine_cdm(root: &std::path::Path) {
     }
 }
 
-/// Arguments that open as tabs: not switches (`--...`) and valid UTF-8. Anything else is
-/// skipped, never a panic (`std::env::args` panics on a non-UTF-8 argument).
+/// Arguments that open as tabs: not switches (`--...`), not local files and valid UTF-8. The
+/// desktop hands files to its default browser, and as typed input their path would go to the
+/// search engine. Anything else is skipped, never a panic (`std::env::args` panics on a non-UTF-8 argument).
 fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
     args.into_iter()
         .filter_map(|a| a.into_string().ok())
         .filter(|a| !a.starts_with("--"))
+        .filter(|a| !is_local_file(a))
         .collect()
+}
+
+/// An absolute path or a `file:` address.
+fn is_local_file(arg: &str) -> bool {
+    let scheme = arg.trim_start().get(..5);
+    arg.trim_start().starts_with('/') || scheme.is_some_and(|s| s.eq_ignore_ascii_case("file:"))
 }
 
 /// The pages a later launch on the same profile hands to the running instance (#107): its
@@ -170,6 +186,22 @@ mod tests {
         remove_widevine_cdm(&root);
         assert!(root.join("session.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_local_file_is_never_searched_for() {
+        let args = [
+            "/home/a/private.html",
+            "file:///home/a/private.html",
+            "FILE:/home/a/private.html",
+            " /home/a/private.html",
+            "https://example.org/a",
+            "rust lang",
+        ];
+        assert_eq!(
+            typed_args(args.map(OsString::from)),
+            ["https://example.org/a", "rust lang"]
+        );
     }
 
     #[test]
