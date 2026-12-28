@@ -21,6 +21,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     collapsed    elements the shield blocked are hidden: images, frames, those a redirect led to a
                  blocked address, those added later; and no listener stays behind for each of them
     leave        "Leave site?" counts for the page that is left, not for the address typed
+    origin       an empty popup is listed under the origin of the frame that opened it: a frame
+                 without an address of its own, in a frame of another site than the tab's
     written      a tab whose empty page its opener wrote into stays when it starts a download
     certificate  the warning page about a certificate does not offer "enhanced protection"
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
@@ -133,6 +135,13 @@ PAGES = {
     "/leave": f"""<title>leave</title><div {FILL} onclick="fetch('/asked').then(() => {{
           alert(1); alert(2); fetch('/answered') }})">ask</div><script>addEventListener('beforeunload', e => e.preventDefault());
         const act = () => {{}}</script>""" + BEAT,
+    "/origin": f"""<title>origin</title><iframe {FILL}></iframe><script>
+        document.querySelector('iframe').src = `http://localhost:${{location.port}}/holder`;
+        const act = () => {{}}</script>""" + BEAT,
+    "/holder": f"""<iframe {FILL} srcdoc="<div {FILL.replace("'", "&#39;")} onclick=&quot;
+        const w = window.open('about:blank');
+        w.eval('setInterval(() => fetch(`' + parent.location.origin +
+          '/beat/blank?${{document.visibilityState}}`), 200)')&quot;>open</div>"></iframe>""",
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
@@ -523,6 +532,25 @@ def leave(browser: Browser, site: Site) -> None:
     check("a page that may ask no more is left without asking", True)
 
 
+def origin(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/origin?visible"), 60)
+    browser.click_until("the popup never opened", lambda: site.count("/beat/blank?visible"))
+    browser.key("ctrl+Tab")
+    site.hits.clear()
+    browser.wait("the opener is not on screen", lambda: site.count("/beat/origin?visible"))
+    time.sleep(1)  # the popup's last requests
+    site.hits.clear()
+    # Only the popup can match: the tab's own address is 127.0.0.1. The first row is the address.
+    browser.key("ctrl+l")
+    xdotool("type", "localhost")
+    time.sleep(0.5)
+    browser.key("Down")
+    browser.key("Return")
+    browser.wait("the popup is not listed under its opener's origin",
+                 lambda: site.count("/beat/blank?visible"))
+    check("a popup is listed under the origin of the frame that opened it", True)
+
+
 def written(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/writer?visible"), 60)
     browser.click_until("the click never started the download", lambda: site.files)
@@ -705,6 +733,7 @@ CHECKS = {
     closed: ["/opener", "/plain"],
     collapsed: ["/collapsed"],
     leave: ["/leave"],
+    origin: ["/origin"],
     written: ["/writer"],
     certificate: ["/plain"],
     crash: ["/plain"],
