@@ -4,7 +4,7 @@
 Run under Xvfb with a built binary (needs `xdotool` and `xclip`):
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_context_menu.py \\
-        target/debug/kivo -- --no-sandbox
+        target/debug/suvo -- --no-sandbox
 
 A server on 127.0.0.1 has pages that report what happens to them. The script right-clicks like a
 user and checks: links and images open in a new tab and give their address, also from a frame; a
@@ -290,19 +290,19 @@ def run(url: str, shots: Path | None) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-context-menu-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-context-menu-"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
     log = tmp / "stderr.txt"
     browser = None
     try:
-        profile = tmp / "data" / "kivo"
+        profile = tmp / "data" / "suvo"
         profile.mkdir(parents=True)
 
         def space(name: str, paths: list[str], split: dict | None) -> dict:

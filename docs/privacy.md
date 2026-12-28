@@ -18,7 +18,7 @@ the URLs compiled into `libcef.so`:
 | Host | Cause | Turned off by |
 |---|---|---|
 | `dl.google.com` | component updater CRX payload downloads (update check: `update.googleapis.com/service/update2/json`) | `--disable-component-update` |
-| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `kivo` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
+| `redirector.gvt1.com` | component updater downloads, and Hunspell dictionaries (`redirector.gvt1.com/edgedl/chrome/dict/en-us-10-2.bdic`, seen in `suvo` as soon as a page's text field gets input; #76) | `--disable-component-update`, `spellcheck.dictionaries`, `spellcheck.dictionary` |
 | `edgedl.me.gvt1.com` | target of the `redirector.gvt1.com` redirects (components, dictionaries, optimization guide models) | as above, plus `OptimizationTargetPrediction` |
 | `www.google.com` | preconnect to and warm-up page of the default search engine at startup (`search_engine_preconnector.cc`, `preloading_features.cc`) | `PreconnectToSearch`, `Prewarm`, `net.network_prediction_options`, `search.suggest_enabled` |
 | `www.google.com` | AI Mode eligibility request `/async/folae` at startup (`components/omnibox/browser/aim_eligibility_service.cc`, likely: the path is compiled into `libcef.so`, the source file was not checked; #49) | `AimServerRequestOnStartupEnabled` |
@@ -150,7 +150,7 @@ Zero background requests costs security updates that Chromium normally fetches i
   pipeline (#17), so the built-in data is never close to the 70-day limit. When the
   Chromium in a build is more than 60 days old, the sidebar shows a notice to update; it compares
   Chromium's release date (`CHROMIUM_RELEASED` in `crates/webview/src/runtime.rs`, changed with
-  every CEF update), not the date Kivo was built, with the clock and sends nothing. Who wants fresher data can turn on security updates, see
+  every CEF update), not the date Suvo was built, with the clock and sends nothing. Who wants fresher data can turn on security updates, see
   "Component updates".
 - **`safebrowsing.enabled = false` removes phishing and malware protection.** The shield
   (ad and tracker blocking) is not a replacement. Off is the default. The owner decided (#29)
@@ -172,7 +172,7 @@ December 2026.
   ships lists with a later download date. The date is recorded in a `DATE` file next to the lists;
   file times are not used. Deleting `updated-filters/` goes back to the shipped lists.
 - **Check:** `scripts/check_filter_update.py` runs a debug build against a server on 127.0.0.1
-  (only debug builds accept one, through `KIVO_FILTERS_URL`): no list request before the command,
+  (only debug builds accept one, through `SUVO_FILTERS_URL`): no list request before the command,
   after it or after a restart, only loopback hosts in the network log, and no cookies.
 
 ## Protected content (Widevine), opt-in
@@ -193,7 +193,7 @@ itself (`crates/webview/src/eme.rs`). A site can detect that: `toString()` of a 
 `function () { [native code] }` without the method's name, and a reference taken before is not
 `===` to it. That is one more bit that tells our users apart from stock Chromium. It makes no
 request and sends the site nothing. From the next start after Allow, child processes get
-`--kivo-protected-content-allowed` and renderers install nothing; renderers already running
+`--suvo-protected-content-allowed` and renderers install nothing; renderers already running
 keep the wrapper until then.
 
 With protected content on, the browser fetches the Widevine CDM and the CRLSet, nothing else: see
@@ -220,7 +220,7 @@ The first opt-in takes effect at the next start. Taking one back stops its reque
 both off, the next start uses the data built into the browser again: Chromium registers no
 components then (`chrome/browser/chrome_browser_main.cc`), so it does not load downloaded ones.
 
-`--disable-component-update` is then replaced by two switches (`kivo_hardening::switches_for`):
+`--disable-component-update` is then replaced by two switches (`suvo_hardening::switches_for`):
 
 | Switch | Value | Reason | Defined in |
 |---|---|---|---|
@@ -263,7 +263,7 @@ Without any page open, a started download does not finish: Chromium holds its ba
 back until the first page has painted. It finished with a tab open.
 
 **Measure again after every CEF update:** both switches are debugging aids of Chromium. Turn both
-settings on, run `kivo --log-net-log=<file> --net-log-capture-mode=Everything` for two minutes with a
+settings on, run `suvo --log-net-log=<file> --net-log-capture-mode=Everything` for two minutes with a
 fresh profile, and look for any other id in the update checks and URLs.
 
 Not used: the `component_updates.component_updates_enabled` policy pref (ComponentUpdatesEnabled).
@@ -288,7 +288,7 @@ needed.
   OAuth credentials from the command line, bypassing the environment-variable cleanup. `app`
   removes them in `apply_switches` (`OAUTH_SWITCHES`, #105); names checked against CEF 158 `libcef.so`.
 - Whether CEF 158 is really silent is checked by `scripts/check_network.py` (#76), not here.
-  Run it under `xvfb-run`: it starts `kivo` with a fresh profile and a local page, types into a text
+  Run it under `xvfb-run`: it starts `suvo` with a fresh profile and a local page, types into a text
   field, idles (120 s by default) and fails on any connection to a non-local host in the
   network log. This crate only proves that each entry is present and documented.
 - Requests of service workers have no page, so the shield checks them through the storage they
@@ -303,7 +303,7 @@ the site (#150). The settings list the remembered sites; clearing a space's site
 
 Location is refused for every site. On Linux Chromium has no source of its own for it: it sends the
 networks around you to Google's location service (checked live in #150 with permission granted: the page
-gets "Failed to query location from network service", because Kivo has no Google API key).
+gets "Failed to query location from network service", because Suvo has no Google API key).
 
 A site shows notifications only after you allow it; the settings list these sites too (#150). Your desktop
 shows them, and may keep them in its own history. Push messages, which arrive without an open tab, come
@@ -331,13 +331,13 @@ that, so Kivo wraps `enumerateDevices` and `getUserMedia` in every frame
 
 ## Local data: what is stored where
 
-Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/kivo`,
-else `~/.local/share/kivo`, mode 0700). Nothing is synced or uploaded.
-A profile from before the name Kivo (`browser-dev` next to it) is moved there once, at the first start.
+Everything below stays on the machine, in the profile directory (`$XDG_DATA_HOME/suvo`,
+else `~/.local/share/suvo`, mode 0700). Nothing is synced or uploaded.
+A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to it) is moved there once, at the first start.
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates), the **sites** you had Kivo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
@@ -345,11 +345,11 @@ A profile from before the name Kivo (`browser-dev` next to it) is moved there on
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
 | `chrome_debug.log` | Chromium's own warnings and errors of this run, for bug reports | by CEF, started anew at each start | — |
 
-Kivo also prints warnings to its terminal. Started from a desktop menu, the system may keep that
+Suvo also prints warnings to its terminal. Started from a desktop menu, the system may keep that
 output in its own log (the systemd journal), where neither "Clear history" nor "Clear data"
-reaches it. So Kivo's warnings about pages (a blocked popup, a certificate error, a refused
-download) say "(address hidden)" instead of the address (#147). Only when Kivo is started with
-`KIVO_LOG_ADDRESSES=1`, for a bug report, do they contain it.
+reaches it. So Suvo's warnings about pages (a blocked popup, a certificate error, a refused
+download) say "(address hidden)" instead of the address (#147). Only when Suvo is started with
+`SUVO_LOG_ADDRESSES=1`, for a bug report, do they contain it.
 Chromium's own warnings and errors reach the terminal as well as `chrome_debug.log`, and that
 setting does not change them: they can still name a server a page contacted (for example a WebRTC
 server whose name does not resolve).
@@ -378,7 +378,7 @@ What clearing site data does not cover:
 - **Folders the session no longer names.** A corrupt `session.json` is reset to the default state
   (the old file is kept as `session.json.bak`); the `space-<id>/` folders it named then stay, with
   their logins, so that a session restored from the backup finds them again. The same holds for a
-  space created in a run whose session could not be saved. Kivo never deletes them on its own.
+  space created in a run whose session could not be saved. Suvo never deletes them on its own.
 
 What clearing history does not cover:
 

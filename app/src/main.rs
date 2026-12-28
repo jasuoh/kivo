@@ -1,7 +1,7 @@
 //! The browser binary. Every Chromium process (browser, renderer, GPU, utility) runs this
 //! executable; `run_subprocess` returns early for the sub-processes.
 //!
-//! Start-up: CEF with the `crates/hardening` switches and preferences (`kivo_webview`), the
+//! Start-up: CEF with the `crates/hardening` switches and preferences (`suvo_webview`), the
 //! shield's filter lists, the session and history from the profile, then one GPUI window with
 //! the chrome. Arguments that are not switches open as new tabs (typed input). A second launch
 //! on the same profile exits; the running instance opens its page URLs as tabs and comes
@@ -22,19 +22,19 @@ use std::process::ExitCode;
 
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
-use kivo_chrome::Assets;
-use kivo_model::{Command, State};
-use kivo_webview::ComponentOptIns;
+use suvo_chrome::Assets;
+use suvo_model::{Command, State};
+use suvo_webview::ComponentOptIns;
 
 use crate::browser::Browser;
 use crate::filters::FilterLists;
 use crate::session::Session;
 
 fn main() -> ExitCode {
-    if let Some(code) = kivo_webview::run_subprocess() {
+    if let Some(code) = suvo_webview::run_subprocess() {
         return ExitCode::from(code.clamp(0, 255) as u8);
     }
-    let root = match kivo_webview::profile_root() {
+    let root = match suvo_webview::profile_root() {
         Ok(root) => root,
         Err(error) => {
             eprintln!("{error}");
@@ -44,12 +44,12 @@ fn main() -> ExitCode {
     // Read before CEF starts: protected content (#89) and security updates (#29) change CEF's
     // switches.
     let (session, mut state) = Session::open(root.join("session.json"));
-    kivo_webview::set_protected_content(state.protected_content);
-    kivo_webview::set_component_opt_ins(component_opt_ins(&state));
+    suvo_webview::set_protected_content(state.protected_content);
+    suvo_webview::set_component_opt_ins(component_opt_ins(&state));
     if !state.protected_content {
         remove_widevine_cdm(&root);
     }
-    if let Err(error) = kivo_webview::initialize_with_profile(&root) {
+    if let Err(error) = suvo_webview::initialize_with_profile(&root) {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
         root.clone(),
     );
     let loaded = filter_lists.load();
-    kivo_webview::set_shield(loaded.shield);
+    suvo_webview::set_shield(loaded.shield);
 
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
@@ -69,7 +69,7 @@ fn main() -> ExitCode {
     }
 
     application().with_assets(Assets).run(move |cx: &mut App| {
-        kivo_chrome::init(cx);
+        suvo_chrome::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -77,7 +77,7 @@ fn main() -> ExitCode {
         };
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.open_window(options, move |window, cx| {
-            window.set_window_title("Kivo");
+            window.set_window_title("Suvo");
             cx.new(|cx| {
                 Browser::new(
                     state,
@@ -93,7 +93,7 @@ fn main() -> ExitCode {
         .detach();
         cx.activate(true);
     });
-    kivo_webview::shutdown();
+    suvo_webview::shutdown();
     ExitCode::SUCCESS
 }
 
@@ -134,7 +134,7 @@ fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
 /// never another scheme, never a switch).
 pub(crate) fn relaunch_urls(args: impl IntoIterator<Item = String>) -> Vec<String> {
     args.into_iter()
-        .filter_map(|a| kivo_model::loadable_url(&a))
+        .filter_map(|a| suvo_model::loadable_url(&a))
         .collect()
 }
 

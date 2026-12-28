@@ -5,7 +5,7 @@
 use std::sync::RwLock;
 
 use cef::*;
-use kivo_shield::{Decision, Shield};
+use suvo_shield::{Decision, Shield};
 
 static SHIELD: RwLock<Option<Shield>> = RwLock::new(None);
 

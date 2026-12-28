@@ -29,9 +29,9 @@ use crate::policy::{
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield;
 use crate::vim::{VimAction, VimMode};
-use kivo_model::Devices;
-use kivo_model::downloads::GestureGate;
-use kivo_shield::Decision;
+use suvo_model::Devices;
+use suvo_model::downloads::GestureGate;
+use suvo_shield::Decision;
 
 /// What a webview reports to its owner. Everything here is untrusted page data, already
 /// cleaned: text is plain and capped, URLs passed the page-URL rule.
@@ -1725,7 +1725,7 @@ impl SignIn {
     /// Whether one answer serves both: a page often sends several requests at once.
     pub fn same_question(&self, other: &SignIn) -> bool {
         let same_asker = match (&self.proxy, &other.proxy) {
-            (None, None) => kivo_model::origin(&self.url) == kivo_model::origin(&other.url),
+            (None, None) => suvo_model::origin(&self.url) == suvo_model::origin(&other.url),
             (a, b) => a == b,
         };
         same_asker && self.realm == other.realm

@@ -5,7 +5,7 @@ Run under Xvfb with a built binary (needs `xdotool`, and python3-xlib for `drag_
 plays the file manager):
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_drop.py \\
-        target/debug/kivo -- --no-sandbox
+        target/debug/suvo -- --no-sandbox
 
 A page on 127.0.0.1 has a drop area on its left half only. The script drags files over it and checks:
 the page learns no name before the drop, and then gets exactly those files; a drag that leaves gives
@@ -186,18 +186,18 @@ def run(files: Path, shots: Path | None) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-drop-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-drop-"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     log = tmp / "stderr.txt"
     browser = None
     try:
-        profile = tmp / "data" / "kivo"
+        profile = tmp / "data" / "suvo"
         profile.mkdir(parents=True)
         tab = {"id": "page", "url": f"http://127.0.0.1:{server.server_address[1]}/", "title": "",
                "favicon": None, "loading": False}

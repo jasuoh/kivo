@@ -5,9 +5,9 @@ use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use kivo_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
-use kivo_model::{Command, DeviceUse, Devices, Effect, ModelError, State, loadable_url, origin};
-use kivo_webview::{DialogKind, Event};
+use suvo_chrome::{DialogKind as ChromeDialogKind, DialogRequest};
+use suvo_model::{Command, DeviceUse, Devices, Effect, ModelError, State, loadable_url, origin};
+use suvo_webview::{DialogKind, Event};
 
 /// The tabs whose pages are on screen: the active tab of the active space, or both tabs of its
 /// split while the split is visible (`docs/contracts/bridge.md`, State).
@@ -110,8 +110,8 @@ pub fn sign_in_request(url: &str, proxy: Option<&str>) -> DialogRequest {
 /// (`before`: the last committed one): a page of another origin replaced the one that asked. A
 /// page left behind that rewrites its own address while the asking one loads changes nothing.
 pub fn sign_in_outdated(asking: &str, before: Option<&str>, now: &str) -> bool {
-    let now = kivo_model::origin(now);
-    now != kivo_model::origin(asking) && before.map(kivo_model::origin) != Some(now)
+    let now = suvo_model::origin(now);
+    now != suvo_model::origin(asking) && before.map(suvo_model::origin) != Some(now)
 }
 
 /// The confirm button of the system's file dialog, the only text of ours that dialog shows. It
@@ -169,7 +169,7 @@ pub fn page_may_close(
 }
 
 /// What to tell the user when `tab_id` has no page because the shared storage is blocked
-/// (`shared_blocked`, [`kivo_webview::shared_storage_blocked`]); a space with its own storage is
+/// (`shared_blocked`, [`suvo_webview::shared_storage_blocked`]); a space with its own storage is
 /// not affected.
 pub fn blocked_storage_notice(
     state: &State,
@@ -178,7 +178,7 @@ pub fn blocked_storage_notice(
 ) -> Option<&'static str> {
     (shared_blocked && state.storage_of_tab(tab_id).is_none()).then_some(
         "This page stays closed: some privacy settings could not be applied. \
-         Restart Kivo or install the latest version.",
+         Restart Suvo or install the latest version.",
     )
 }
 
@@ -290,7 +290,7 @@ pub fn revived_tab(command: &Command, effect: &Effect) -> Option<String> {
 /// How long a tab stays hidden before its page is discarded when nothing is set.
 pub const DISCARD_AFTER_DEFAULT: Duration = Duration::from_secs(10 * 60);
 
-/// The discard threshold from the `KIVO_DISCARD_AFTER_SECS` setting (whole seconds): unset
+/// The discard threshold from the `SUVO_DISCARD_AFTER_SECS` setting (whole seconds): unset
 /// or not a number keeps [`DISCARD_AFTER_DEFAULT`], `0` turns discarding off.
 pub fn discard_threshold(setting: Option<OsString>) -> Duration {
     setting
@@ -301,7 +301,7 @@ pub fn discard_threshold(setting: Option<OsString>) -> Duration {
 
 /// What keeps a hidden page loaded although its time is up: discarding it would stop or lose
 /// something the user cares about. `typed` and `audio` cover the page's current document only
-/// (the webview resets them when a new document commits); see [`kivo_webview::Page`].
+/// (the webview resets them when a new document commits); see [`suvo_webview::Page`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Keep {
     /// The page played sound.
@@ -349,7 +349,7 @@ pub fn devices_in_use(
     tabs.flat_map(|s| s.pinned.iter().chain(&s.tabs))
         .filter_map(|tab| {
             let devices = *in_use.get(&tab.id)?;
-            let origin = kivo_model::origin(committed.get(&tab.id).unwrap_or(&tab.url));
+            let origin = suvo_model::origin(committed.get(&tab.id).unwrap_or(&tab.url));
             Some((tab.id.clone(), DeviceUse { origin, devices }))
         })
         .collect()
@@ -541,7 +541,7 @@ pub fn changes_storage(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kivo_model::Split;
+    use suvo_model::Split;
 
     fn with_tabs(urls: &[&str]) -> (State, Vec<String>) {
         let mut state = State::default();

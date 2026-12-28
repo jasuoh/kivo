@@ -8,7 +8,7 @@
 ## Context
 
 Many video sites and most streaming services need H.264 and AAC. The official CEF builds have
-neither: CEF's own `cefsimple` 158.0.7 fails to decode both without any Kivo code, while VP9, AV1
+neither: CEF's own `cefsimple` 158.0.7 fails to decode both without any Suvo code, while VP9, AV1
 and Opus work (`spikes/cef-codecs/build.sh test <CEF client build>`). FFmpeg is linked into
 `libcef.so` there, so no switch, setting or extra file adds the codecs. We need our own CEF build.
 
@@ -21,8 +21,8 @@ has a separate PC software price that Via LA must approve; we do not know it.
 ## Decision
 
 We build CEF with codec support and FFmpeg as a separate `libffmpeg.so`
-(`proprietary_codecs=true ffmpeg_branding=Chrome is_component_ffmpeg=true`, HEVC switched off). Kivo ships that
-library without the H.264 and AAC decoders. When the user agrees, Kivo loads a full one from a third
+(`proprietary_codecs=true ffmpeg_branding=Chrome is_component_ffmpeg=true`, HEVC switched off). Suvo ships that
+library without the H.264 and AAC decoders. When the user agrees, Suvo loads a full one from a third
 party, much as Vivaldi does on Linux. The beta (#120) does not wait for this and documents the gap.
 
 Not chosen: shipping the decoders under our own licence (AAC's price per copy; ask Via LA for the

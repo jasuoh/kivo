@@ -17,9 +17,9 @@ LICENSE_FILE = re.compile(r"(licen[cs]e|copying|notice|unlicense)", re.IGNORECAS
 
 
 def linked(metadata: dict) -> set[str]:
-    """The ids of `kivo` and every crate it links (no build or dev dependencies)."""
+    """The ids of `suvo` and every crate it links (no build or dev dependencies)."""
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
-    todo = [p["id"] for p in metadata["packages"] if p["name"] == "kivo"]
+    todo = [p["id"] for p in metadata["packages"] if p["name"] == "suvo"]
     seen: set[str] = set()
     while todo:
         package = todo.pop()
@@ -45,7 +45,7 @@ def main() -> int:
         print("no third-party crates found", file=sys.stderr)
         return 1
     texts: dict[str, list[str]] = {}
-    print("Kivo contains these Rust crates. Their licence texts follow the list.\n")
+    print("Suvo contains these Rust crates. Their licence texts follow the list.\n")
     for crate in crates:
         name = f"{crate['name']} {crate['version']}"
         licence = crate["license"] or f"see {crate['license_file']}"

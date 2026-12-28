@@ -6,9 +6,9 @@
 # Fails when the package is larger than the budget (docs/size.md) or no filter lists are found.
 #
 # Usage: scripts/package.sh [release-dir] [out-dir]
-#   release-dir  `target/release` after `cargo build --release -p kivo`
+#   release-dir  `target/release` after `cargo build --release -p suvo`
 #                (default: $CARGO_TARGET_DIR/release, else target/release of this repository)
-#   out-dir      where `kivo/` and `kivo-linux-x86_64.tar.xz` go
+#   out-dir      where `suvo/` and `suvo-linux-x86_64.tar.xz` go
 #                (default: $CARGO_TARGET_DIR/package, else target/package of this repository)
 # Budgets in MB (MiB), overridable: MAX_UNPACKED_MB, MAX_COMPRESSED_MB. Locales: LOCALES.
 # Filter lists: every *.txt in FILTERS_DIR (default: $DATA_DIR/filters, else data/raw/filters,
@@ -24,11 +24,11 @@ filters=${FILTERS_DIR:-${DATA_DIR:-$root/data/raw}/filters}
 max_unpacked_mb=${MAX_UNPACKED_MB:-360}
 max_compressed_mb=${MAX_COMPRESSED_MB:-120}
 
-pkg="$out/kivo"
-archive="$out/kivo-linux-x86_64.tar.xz"
+pkg="$out/suvo"
+archive="$out/suvo-linux-x86_64.tar.xz"
 
-[ -x "$release/kivo" ] || {
-  echo "no $release/kivo: run cargo build --release -p kivo first" >&2
+[ -x "$release/suvo" ] || {
+  echo "no $release/suvo: run cargo build --release -p suvo first" >&2
   exit 1
 }
 
@@ -91,7 +91,7 @@ python3 "$root/scripts/crate_licenses.py" >"$pkg/THIRD_PARTY_LICENSES.txt"
 
 # What CEF loads at runtime; the headers, CMake files and wrapper sources next to it are build
 # input only. CREDITS.html carries Chromium's third-party licenses.
-cp "$release/kivo" "$pkg/"
+cp "$release/suvo" "$pkg/"
 for file in libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json \
   icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak \
   chrome_200_percent.pak chrome-sandbox CREDITS.html; do
@@ -108,7 +108,7 @@ strip --strip-unneeded "$pkg/libcef.so" "$pkg/libvk_swiftshader.so" "$pkg/libvul
 
 # Owned by root, not by the build user: unpacked with sudo, that id could be another user's, and
 # the app takes no filter lists from other users (app/src/filters.rs).
-tar -C "$out" --owner=0 --group=0 --numeric-owner -cf - kivo | xz -T0 -9 >"$archive"
+tar -C "$out" --owner=0 --group=0 --numeric-owner -cf - suvo | xz -T0 -9 >"$archive"
 
 mib() { echo $(($1 / 1024 / 1024)); }
 unpacked=$(du -sb "$pkg" | cut -f1)

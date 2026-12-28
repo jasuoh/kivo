@@ -1,4 +1,4 @@
-use kivo_model::{Command, Effect, HistoryRange, Icon, ModelError, SearchEngine, Split, State};
+use suvo_model::{Command, Effect, HistoryRange, Icon, ModelError, SearchEngine, Split, State};
 
 fn new_tab(state: &mut State, input: &str) -> String {
     match state
@@ -35,15 +35,15 @@ fn move_tab(state: &mut State, tab: &str, space: &str, index: usize, pinned: boo
         .unwrap();
 }
 
-fn space<'a>(state: &'a State, id: &str) -> &'a kivo_model::Space {
+fn space<'a>(state: &'a State, id: &str) -> &'a suvo_model::Space {
     state.spaces.iter().find(|s| s.id == id).unwrap()
 }
 
-fn active(state: &State) -> &kivo_model::Space {
+fn active(state: &State) -> &suvo_model::Space {
     space(state, &state.active_space_id)
 }
 
-fn ids(tabs: &[kivo_model::Tab]) -> Vec<&str> {
+fn ids(tabs: &[suvo_model::Tab]) -> Vec<&str> {
     tabs.iter().map(|t| t.id.as_str()).collect()
 }
 
@@ -834,16 +834,16 @@ fn page_supplied_urls_are_never_searched_or_stored_unchecked() {
 #[test]
 fn loadable_url_serializes_page_addresses() {
     assert_eq!(
-        kivo_model::loadable_url("https://Bücher.example/a b"),
+        suvo_model::loadable_url("https://Bücher.example/a b"),
         None,
         "whitespace is refused"
     );
     assert_eq!(
-        kivo_model::loadable_url("https://Bücher.example/a"),
+        suvo_model::loadable_url("https://Bücher.example/a"),
         Some("https://xn--bcher-kva.example/a".into())
     );
     assert_eq!(
-        kivo_model::loadable_url("chrome-error://chromewebdata/"),
+        suvo_model::loadable_url("chrome-error://chromewebdata/"),
         None
     );
 }

@@ -16,7 +16,7 @@ use crate::page::{Msg, Page, Shared, lock};
 
 const SCRIPT: &str = include_str!("ask.js");
 /// The world's name, as DevTools shows it.
-const WORLD: &str = "kivo";
+const WORLD: &str = "suvo";
 /// Larger answers are dropped unread; none needs nearly as much.
 const MAX_ANSWER: usize = 256 * 1024;
 const MAX_TARGETS: usize = 1000;

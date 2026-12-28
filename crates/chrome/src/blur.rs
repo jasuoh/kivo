@@ -31,7 +31,7 @@ pub(crate) fn set(window: &Window, on: bool) {
         Err(error) => Err(error.to_string()),
     };
     if let Err(error) = result {
-        eprintln!("kivo: cannot set the blur behind the window: {error}");
+        eprintln!("suvo: cannot set the blur behind the window: {error}");
     }
 }
 

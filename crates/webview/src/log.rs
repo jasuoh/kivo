@@ -3,10 +3,10 @@
 
 use std::ffi::OsString;
 
-/// `url` as a warning may print it: hidden, unless `KIVO_LOG_ADDRESSES=1` asks for the
+/// `url` as a warning may print it: hidden, unless `SUVO_LOG_ADDRESSES=1` asks for the
 /// addresses (for a bug report). Every warning that names an address goes through this.
 pub(crate) fn address(url: impl Into<String>) -> String {
-    shown(url.into(), std::env::var_os("KIVO_LOG_ADDRESSES"))
+    shown(url.into(), std::env::var_os("SUVO_LOG_ADDRESSES"))
 }
 
 fn shown(url: String, setting: Option<OsString>) -> String {

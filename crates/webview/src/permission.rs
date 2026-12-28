@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use cef::*;
-use kivo_model::Devices;
+use suvo_model::Devices;
 
 use crate::log::address;
 use crate::page::{Event, Shared, lock, main_frame_url, text};
@@ -109,8 +109,8 @@ impl NotificationRequest {
 fn notifications(requested: u32, asking: &str, page: &str) -> bool {
     use sys::cef_permission_request_types_t as Kind;
     requested == Kind::CEF_PERMISSION_TYPE_NOTIFICATIONS as u32
-        && kivo_model::is_web_url(page)
-        && kivo_model::origin(asking) == kivo_model::origin(page)
+        && suvo_model::is_web_url(page)
+        && suvo_model::origin(asking) == suvo_model::origin(page)
 }
 
 /// The devices to ask the user about, or `None`: refused. `requested` are CEF's media bits,
@@ -124,7 +124,7 @@ fn devices(requested: u32, asking: &str, page: &str) -> Option<Devices> {
         return None;
     }
     // A frame of another site would ask in the name of the page around it.
-    if !kivo_model::is_web_url(page) || kivo_model::origin(asking) != kivo_model::origin(page) {
+    if !suvo_model::is_web_url(page) || suvo_model::origin(asking) != suvo_model::origin(page) {
         return None;
     }
     Some(Devices {
@@ -155,7 +155,7 @@ wrap_permission_handler! {
                 return 1;
             };
             self.shared.send(Event::DeviceRequest(DeviceRequest {
-                origin: kivo_model::origin(&page),
+                origin: suvo_model::origin(&page),
                 devices,
                 shared: self.shared.clone(),
                 load: self.shared.load.load(Ordering::SeqCst),
@@ -179,7 +179,7 @@ wrap_permission_handler! {
             let (asking, page) = (text(requesting_origin), main_frame_url(browser));
             if notifications(requested_permissions, &asking, &page) {
                 self.shared.send(Event::NotificationRequest(NotificationRequest {
-                    origin: kivo_model::origin(&page),
+                    origin: suvo_model::origin(&page),
                     shared: self.shared.clone(),
                     load: self.shared.load.load(Ordering::SeqCst),
                     reply: Arc::new(PromptReply(Mutex::new(Some(callback.clone())))),

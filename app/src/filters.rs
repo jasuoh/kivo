@@ -7,9 +7,9 @@
 //!    (#82, `filter_update.rs`), unless the lists in 2. have a later date ([`DATE_FILE`]), as
 //!    after installing a newer release;
 //! 2. `filters/` next to the executable: the release package (`scripts/package.sh` puts the
-//!    binary at `kivo/kivo`, so the lists go to `kivo/filters/*.txt`);
+//!    binary at `suvo/suvo`, so the lists go to `suvo/filters/*.txt`);
 //! 3. `$DATA_DIR/filters` (written by `scripts/fetch_filters.py`);
-//! 4. `filters/` in the profile (`~/.local/share/kivo/filters`): lists the user put there;
+//! 4. `filters/` in the profile (`~/.local/share/suvo/filters`): lists the user put there;
 //! 5. debug builds only: `data/raw/filters` of this checkout. Release builds never look there.
 
 use std::ffi::OsString;
@@ -17,7 +17,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use kivo_shield::Shield;
+use suvo_shield::Shield;
 
 /// The lists the user's last update downloaded, in the profile (#82). Not the profile's
 /// `filters/`: lists the user put there are theirs, and an update replaces the whole folder.
@@ -351,7 +351,7 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kivo_shield::Decision;
+    use suvo_shield::Decision;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("app-filters-{name}-{}", std::process::id()));
@@ -416,16 +416,16 @@ mod tests {
     #[test]
     fn lists_are_searched_next_to_the_binary_then_data_dir_then_profile() {
         let dirs = lists_dirs(
-            Some(Path::new("/opt/kivo/kivo")),
+            Some(Path::new("/opt/suvo/suvo")),
             Some("/data".into()),
-            Path::new("/home/u/.local/share/kivo"),
+            Path::new("/home/u/.local/share/suvo"),
         );
         assert_eq!(
             dirs[..3],
             [
-                PathBuf::from("/opt/kivo/filters"),
+                PathBuf::from("/opt/suvo/filters"),
                 PathBuf::from("/data/filters"),
-                PathBuf::from("/home/u/.local/share/kivo/filters"),
+                PathBuf::from("/home/u/.local/share/suvo/filters"),
             ]
         );
         let without = lists_dirs(None, None, Path::new("/p"));
@@ -518,7 +518,7 @@ mod tests {
         let dir = temp("dates");
         let (package, profile) = (dir.join("package"), dir.join("profile"));
         let (shipped, updated) = (package.join("filters"), profile.join(UPDATED_DIR));
-        let first = || lists_dirs(Some(&package.join("kivo")), None, &profile)[0].clone();
+        let first = || lists_dirs(Some(&package.join("suvo")), None, &profile)[0].clone();
         dated(&shipped, Some("2026-12-20"));
         assert_eq!(first(), shipped, "never updated");
         for (date, expected) in [
@@ -549,7 +549,7 @@ mod tests {
         dated(&profile.join(UPDATED_DIR), Some("2026-12-20"));
         // Not trusted, so skipped whatever its date says.
         fs::set_permissions(&shipped, fs::Permissions::from_mode(0o777)).unwrap();
-        let loaded = FilterLists::new(Some(package.join("kivo")), None, profile).load();
+        let loaded = FilterLists::new(Some(package.join("suvo")), None, profile).load();
         assert_eq!(loaded.date.as_deref(), Some("2026-12-20"));
         assert_eq!(loaded.shield.check(AD, PAGE, "script"), Decision::Block);
         fs::remove_dir_all(&dir).unwrap();
@@ -653,7 +653,7 @@ mod tests {
         // Else a wrong clock would make a fresh update lose to the package at the next start.
         let dir = temp("clock");
         dated(&dir.join("filters"), Some("2026-12-20"));
-        let lists = FilterLists::new(Some(dir.join("kivo")), None, dir.join("profile"));
+        let lists = FilterLists::new(Some(dir.join("suvo")), None, dir.join("profile"));
         assert_eq!(lists.update_date("1970-01-01"), "2026-12-20");
         assert_eq!(lists.update_date("2026-12-23"), "2026-12-23");
         fs::remove_dir_all(&dir).unwrap();

@@ -25,14 +25,14 @@ the browser.** Therefore:
   The process message (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
-  `kivo.eme-widevine`. It carries no arguments and the app reads only its name. The app
+  `suvo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
 - **Vim mode asks the page two things (#135, #136).** Before a key runs a command, the browser asks
   whether a text field has the focus; after `f` or `F` it asks where the links, buttons and fields in
   view are, and once a label is typed, where that one is now. It asks over CEF's in-process DevTools protocol (no port is
-  open): `crates/webview/src/ask.js` runs in an isolated world named `kivo`, which the page can
+  open): `crates/webview/src/ask.js` runs in an isolated world named `suvo`, which the page can
   neither see nor change, and only when the browser asks. The answer is untrusted: only yes or no,
   and at most 1000 places inside the view with "is a link", are read from it, never text. Answers over
   256 KiB are dropped, and a late one is ignored. A page that lies or does
@@ -62,7 +62,7 @@ the browser.** Therefore:
   open, and only for a tab on screen whose page still has the keyboard focus.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
-  `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`kivo_model::resolve_input`).
+  `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`suvo_model::resolve_input`).
   The app cancels any *top-level* navigation to another scheme; subframes may use the schemes
   real pages need (`about:srcdoc`, `blob:`, `data:`, the built-in PDF viewer). DevTools open
   only through `OpenDevTools`, never by navigation; the remote-debugging switches are removed
@@ -162,9 +162,9 @@ the browser.** Therefore:
   - Notifications (#150): "Let <origin> show notifications?" (Block / Allow), for the page's own origin
     only, with the rules of the prompt above. Block and Allow are always remembered, in the same list;
     Escape refuses until the page goes. Chromium keeps its own copy of the answer in the profile:
-    `kivo_webview::set_notifications` makes it follow the session, right after each commit of a page and when
+    `suvo_webview::set_notifications` makes it follow the session, right after each commit of a page and when
     the user removes the site. That also resets Chromium's count of prompts without an answer, which would
-    block the site for days without a trace in Kivo. The desktop shows the notifications, with the site's address added by Chromium.
+    block the site for days without a trace in Suvo. The desktop shows the notifications, with the site's address added by Chromium.
     A page of an allowed site is never discarded. A click reaches the page, but a page cannot bring its
     tab to the front.
   - A window that Chromium opens by itself (its settings, after "Settings" in a notification) is closed
@@ -230,7 +230,7 @@ the browser.** Therefore:
       aborted it), CEF does not say so: the prompt stays until answered, and the answer goes nowhere.
       A tab with an open sign-in is not discarded.
     - The password field shows dots, also to assistive technology and input methods, and cannot be
-      copied. Kivo saves and logs neither user name nor password; Chromium keeps them in memory, per
+      copied. Suvo saves and logs neither user name nor password; Chromium keeps them in memory, per
       storage, until it quits, so spaces with their own logins do not share them. Signing in counts
       as a user gesture, so a download behind it can start.
   - Certificate errors: an interstitial, no silent bypass.
@@ -242,7 +242,7 @@ the browser.** Therefore:
   The chrome asks before `MoveTab` into other logins,
   `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace`; pages cannot trigger, cover or answer that question, and it
   takes every key while it is open (Escape still leaves fullscreen).
-- **Discarded tabs.** A tab hidden for longer than the threshold (`KIVO_DISCARD_AFTER_SECS`,
+- **Discarded tabs.** A tab hidden for longer than the threshold (`SUVO_DISCARD_AFTER_SECS`,
   default 600, `0` turns it off; checked on a timer) loses its page: the webview is dropped and
   its browser closed without `beforeunload`, so its renderer memory is released. The model keeps
   the tab unchanged (URL, title, favicon, pinned, space, position) and the chrome dims it. Tabs
@@ -310,7 +310,7 @@ the browser.** Therefore:
 
 ## State (model → chrome)
 
-`kivo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
+`suvo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
 `shield` (`enabled`, `blocked_on_active_tab`), `protected_content` and `security_updates`
 (bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
@@ -339,7 +339,7 @@ document.
 
 ## Commands (chrome → app)
 
-The chrome emits a `kivo_model::Command` as a GPUI event that the app subscribes to; the
+The chrome emits a `suvo_model::Command` as a GPUI event that the app subscribes to; the
 app calls `State::apply(command)`. On
 `Err(ModelError)` the state is unchanged and the chrome shows the error's `Display` text as a
 toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chrome re-renders.
