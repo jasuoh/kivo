@@ -61,6 +61,7 @@ no telemetry.
 | Ctrl+R or F5 | Reload; with Shift, without the cache |
 | Alt+Left, Alt+Right | Back, forward |
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, out and back to 100 % |
+| Ctrl+P | Print, or save as PDF |
 | Ctrl+F | Find in page; Enter and Shift+Enter go to the next and previous match |
 | Ctrl+, | Settings |
 | F12 or Ctrl+Shift+I | DevTools |

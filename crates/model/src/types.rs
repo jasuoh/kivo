@@ -242,6 +242,8 @@ pub enum Command {
     Zoom {
         zoom: Zoom,
     },
+    /// Print the active page.
+    Print,
     OpenDevTools,
     SetShield {
         enabled: bool,

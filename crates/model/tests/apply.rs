@@ -617,6 +617,10 @@ fn engine_commands_target_the_active_tab() {
         })
     );
     assert_eq!(
+        state.apply(Command::Print),
+        Ok(Effect::Print { tab_id: t.clone() })
+    );
+    assert_eq!(
         state.apply(Command::OpenDevTools),
         Ok(Effect::OpenDevTools { tab_id: t })
     );
@@ -632,6 +636,7 @@ fn engine_commands_without_active_tab_are_an_error() {
         Command::Reload,
         Command::ReloadUncached,
         Command::Zoom { zoom: Zoom::Reset },
+        Command::Print,
         Command::OpenDevTools,
     ] {
         assert_eq!(state.apply(c), Err(ModelError::NoActiveTab));

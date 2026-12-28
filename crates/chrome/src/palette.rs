@@ -264,6 +264,7 @@ pub fn suggestions(
                 .iter()
                 .any(|c| c.space_id == state.active_space_id),
         ),
+        ("Print", "Ctrl+P", Command::Print, typed && has_tab),
         (
             "Open DevTools",
             "",

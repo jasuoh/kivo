@@ -14,6 +14,7 @@ mod filters;
 mod history;
 mod import;
 mod menu;
+mod print;
 mod session;
 mod tabs;
 mod upload;
