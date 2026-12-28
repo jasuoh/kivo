@@ -176,6 +176,21 @@ December 2026.
   (only debug builds accept one, through `SUVO_FILTERS_URL`): no list request before the command,
   after it or after a restart, only loopback hosts in the network log, and no cookies.
 
+## New versions, opt-in
+
+Off by default, no request. While "New versions" is on (first-run screen and settings page, #191),
+Suvo asks one host, `api.github.com` (GitHub), for its 30 newest releases: when you turn it on, at the start and once a
+day, an hour after a failure. If one is newer, the sidebar says so with a link to its page; nothing
+is downloaded or installed.
+
+- **What GitHub sees:** the IP address, the time, the browser's user agent and the language `en-US`, the same for
+  everyone. Not which version of
+  Suvo asks: the comparison happens on the user's computer. No cookies are sent or stored, no
+  referrer. The link opens `github.com` in a normal tab, only on a click.
+- **How:** as for the filter lists, through `crates/webview/src/fetch.rs`; one fixed address
+  (`app/src/new_version.rs`).
+- **Check:** `version` in `scripts/check_browser.py`.
+
 ## Protected content (Widevine), opt-in
 
 Off by default: no CDM, no component updater, no request (`scripts/check_network.py` passes
@@ -340,7 +355,7 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, **bookmarks** (URL, title, per space), the settings (mode, search engine, security updates, new versions), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |

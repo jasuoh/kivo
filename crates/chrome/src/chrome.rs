@@ -1,6 +1,6 @@
 //! The chrome view: window ground, sidebar, content card and command bar.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ mod find_bar;
 mod page_menu;
 mod prompt;
 mod settings;
+mod tab_menu;
 mod vim;
 
 use gpui::{
@@ -34,11 +35,12 @@ use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
-use page_menu::PageMenu;
+use page_menu::{MenuKey, PageMenu, menu_key};
 pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
 use prompt::Prompts;
 pub use prompt::{DeviceReply, NotificationReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
 use settings::{Settings, shows_a_page};
+use tab_menu::TabMenu;
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
 
@@ -73,7 +75,9 @@ pub struct Chrome {
     toast: Option<(String, u64)>,
     /// The running build is outdated ([`Chrome::set_build_outdated`]).
     build_outdated: bool,
-    /// The user closed that notice; it stays away until the browser restarts.
+    /// A newer version and its page ([`Chrome::set_new_version`]).
+    new_version: Option<(String, String)>,
+    /// The user closed the notice about either; it stays away until the browser restarts.
     build_notice_dismissed: bool,
     toast_generation: u64,
     /// Space a keyboard switch (Ctrl+1..9) is heading to: shown without the cross-fade.
@@ -104,6 +108,7 @@ pub struct Chrome {
     vim_help: Option<VimHelp>,
     /// The open context menu of a page.
     page_menu: Option<PageMenu>,
+    tab_menu: Option<TabMenu>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -384,6 +389,7 @@ impl Chrome {
             },
             toast: None,
             build_outdated: false,
+            new_version: None,
             build_notice_dismissed: false,
             toast_generation: 0,
             instant_switch: None,
@@ -406,6 +412,7 @@ impl Chrome {
             hints: HashMap::new(),
             vim_help: None,
             page_menu: None,
+            tab_menu: None,
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -710,7 +717,19 @@ impl Chrome {
     /// the user dismisses it, for this run.
     pub fn set_build_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
         if self.build_outdated != outdated {
+            // A warning of its own, also after a dismissed notice about a new version.
+            self.build_notice_dismissed &= !outdated;
             self.build_outdated = outdated;
+            cx.notify();
+        }
+    }
+
+    /// A published version newer than this one and the address of its page (#191), for the same
+    /// notice. One the user has not been told about yet shows it again.
+    pub fn set_new_version(&mut self, new: Option<(String, String)>, cx: &mut Context<Self>) {
+        if self.new_version != new {
+            self.build_notice_dismissed &= new.is_none();
+            self.new_version = new;
             cx.notify();
         }
     }
@@ -834,14 +853,15 @@ impl Chrome {
         let over_overlay = x <= size.sidebar_width + margin && y >= margin && y <= height - margin;
         if x <= size.compact_edge {
             self.set_peek(true, cx);
-        } else if !over_overlay && !cx.has_active_drag() {
+        } else if !over_overlay && !cx.has_active_drag() && self.tab_menu.is_none() {
             self.set_peek(false, cx);
         }
     }
 
-    /// The pointer left the window: the overlay slides out (not while a tab is dragged).
+    /// The pointer left the window: the overlay slides out (not while a tab is dragged or its menu
+    /// is open).
     fn on_pointer_exit(&mut self, cx: &mut Context<Self>) {
-        if !cx.has_active_drag() {
+        if !cx.has_active_drag() && self.tab_menu.is_none() {
             self.set_peek(false, cx);
         }
     }
@@ -911,6 +931,37 @@ impl Chrome {
                 let (label, theme) = (label.clone(), theme.clone());
                 cx.new(|_| TabPreview { label, look, theme })
             },
+        )
+    }
+
+    /// Opens the menu of `tab` on a right click, the menu key or Shift+F10.
+    fn with_tab_menu(&self, el: Stateful<Div>, tab: &Tab, cx: &Context<Self>) -> Stateful<Div> {
+        let (clicked, focused) = (tab.id.clone(), tab.id.clone());
+        let corner = Rc::new(Cell::new(gpui::Point::default()));
+        let bottom_left = corner.clone();
+        el.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                // The tab does not take the focus: the menu gives it back to where it was.
+                window.prevent_default();
+                cx.stop_propagation();
+                this.open_tab_menu(&clicked, e.position, window, cx);
+            }),
+        )
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            let k = &e.keystroke;
+            if k.key == "menu" || (k.key == "f10" && k.modifiers.shift) {
+                cx.stop_propagation();
+                this.open_tab_menu(&focused, corner.get(), window, cx);
+            }
+        }))
+        .child(
+            canvas(
+                move |bounds, _, _| bottom_left.set(bounds.bottom_left()),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
         )
     }
 
@@ -1159,6 +1210,7 @@ impl Chrome {
             self.answer_confirm(false, window, cx);
             self.close_command_bar(window, cx);
             self.finish_page_menu(None, cx);
+            self.finish_tab_menu(None, window, cx);
             cx.emit(ExitFullscreen);
             return true;
         }
@@ -1166,7 +1218,7 @@ impl Chrome {
             self.on_confirm_key(key, window, cx);
             return true;
         }
-        if self.on_page_menu_key(k, cx) {
+        if self.on_page_menu_key(k, cx) || self.on_tab_menu_key(k, window, cx) {
             return true;
         }
         if self.bar.is_none() && self.on_vim_help_key(k, window, cx) {
@@ -1666,7 +1718,8 @@ impl Chrome {
         let (activate_id, close_id, key_id) = (tab.id.clone(), tab.id.clone(), tab.id.clone());
         let (own_id, space_id) = (tab.id.clone(), self.state.active_space_id.clone());
         let row = div().id(ElementId::Name(format!("tab-{}", tab.id).into()));
-        self.draggable(row, tab, cx)
+        let row = self.draggable(row, tab, cx);
+        self.with_tab_menu(row, tab, cx)
             .debug_selector(|| format!("tab-row-{index}"))
             // Dropped on a row, a tab takes that row's place.
             .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(look.active))
@@ -1790,8 +1843,9 @@ impl Chrome {
                 cx,
             );
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
+            let tile = self.draggable(tile, tab, cx);
             grid = grid.child(
-                self.draggable(tile, tab, cx)
+                self.with_tab_menu(tile, tab, cx)
                     .debug_selector(|| format!("pinned-{index}"))
                     .drag_over::<DraggedTab>(move |s, _, _, _| s.border_color(look.ring))
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
@@ -2064,10 +2118,13 @@ impl Chrome {
                         .child(self.devices_in_use_list(cx))
                 },
             )
-            .when(self.build_outdated && !self.build_notice_dismissed, |d| {
-                d.child(div().h(px(1.)).bg(look.line))
-                    .child(self.build_notice(cx))
-            })
+            .when(
+                (self.build_outdated || self.new_version.is_some()) && !self.build_notice_dismissed,
+                |d| {
+                    d.child(div().h(px(1.)).bg(look.line))
+                        .child(self.build_notice(cx))
+                },
+            )
             .child(div().h(px(1.)).bg(look.line))
             .child(switcher)
             .children(pin_zone)
@@ -2262,10 +2319,20 @@ impl Chrome {
             .children((!tiny).then_some(shield))
     }
 
-    /// "This version is more than 60 days old" at the bottom of the sidebar (#29).
+    /// "This version is more than 60 days old" (#29) or "Suvo 0.2.0 is out" (#191) at the bottom of
+    /// the sidebar.
     fn build_notice(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        const TITLE: &str = "Suvo needs an update";
-        const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
+        let title: SharedString = match &self.new_version {
+            Some((version, _)) => format!("Suvo {version} is out").into(),
+            None => "Suvo needs an update".into(),
+        };
+        let text = if self.build_outdated {
+            "This version is more than 60 days old and is missing security fixes."
+        } else {
+            "Updates bring security fixes."
+        };
+        let page = self.new_version.as_ref().map(|(_, page)| page.clone());
+        let page = page.map(|page| (page, self.handle("new-version-page", cx)));
         let t = self.theme.clone();
         let look = self.ground_look();
         let dismiss = self
@@ -2279,7 +2346,7 @@ impl Chrome {
             .id("build-outdated")
             .debug_selector(|| "build-outdated".into())
             .role(Role::Status)
-            .aria_label(format!("{TITLE}. {TEXT}"))
+            .aria_label(format!("{title}. {text}"))
             .pl(px(t.size.sidebar_padding))
             .flex()
             .items_start()
@@ -2297,14 +2364,39 @@ impl Chrome {
                             .text_size(px(t.font.caption))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(look.ink)
-                            .child(TITLE),
+                            .child(title),
                     )
                     .child(
                         div()
                             .text_size(px(t.font.small))
                             .text_color(look.ink_2)
-                            .child(TEXT),
-                    ),
+                            .child(text),
+                    )
+                    .when_some(page, |d, (page, handle)| {
+                        d.child(
+                            div()
+                                .id("new-version-page")
+                                .debug_selector(|| "new-version-page".into())
+                                .track_focus(&handle)
+                                .role(Role::Link)
+                                .aria_label("Get the new version")
+                                .text_size(px(t.font.small))
+                                .text_color(look.ink)
+                                .underline()
+                                .cursor_pointer()
+                                .rounded(px(t.radius.small))
+                                // The ring sits outside the text column.
+                                .mx(px(-look.ring_width))
+                                .border(px(look.ring_width))
+                                .border_color(gpui::transparent_black())
+                                .focus_visible(move |s| s.border_color(look.ring))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let input = Some(page.clone());
+                                    this.send(Command::NewTab { input }, cx);
+                                }))
+                                .child("Get the new version"),
+                        )
+                    }),
             )
             .child(dismiss)
     }
@@ -3507,9 +3599,11 @@ impl Render for Chrome {
         let overlay = self.sidebar_overlay(window, cx);
         self.release_hidden_find(window, cx);
         self.close_stale_page_menu(cx);
+        self.close_covered_tab_menu(window, cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
         } else if self.bar.is_none()
+            && self.tab_menu.is_none()
             && let Some(settings) = &mut self.settings
         {
             settings.hold_focus(window, cx);
@@ -3556,6 +3650,7 @@ impl Render for Chrome {
             .child(div().absolute().track_focus(&self.resting))
             .children(overlay)
             .children(self.page_menu_view(cx))
+            .children(self.tab_menu_view(cx))
             .children(onboarding)
             .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
