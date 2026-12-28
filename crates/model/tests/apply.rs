@@ -516,6 +516,23 @@ fn glass_is_on_by_default_and_saved_only_when_off() {
 }
 
 #[test]
+fn new_versions_are_asked_for_only_when_the_user_wants_it() {
+    let mut state = State::default();
+    assert!(!state.new_versions);
+    let off = serde_json::to_value(&state).unwrap();
+    assert!(off.get("newVersions").is_none());
+    let set = |enabled| Command::SetNewVersions { enabled };
+    assert_eq!(state.apply(set(true)), Ok(Effect::SendState));
+    // Its own switch: security updates (Google) stay as they were.
+    assert!(state.new_versions && !state.security_updates);
+    let on = serde_json::to_value(&state).unwrap();
+    assert!(serde_json::from_value::<State>(on).unwrap().new_versions);
+    assert!(!serde_json::from_value::<State>(off).unwrap().new_versions);
+    state.apply(set(false)).unwrap();
+    assert!(!state.new_versions);
+}
+
+#[test]
 fn security_updates_are_off_by_default_and_saved_only_when_on() {
     let mut state = State::default();
     assert!(!state.security_updates);

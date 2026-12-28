@@ -41,6 +41,41 @@ fn the_command_bar_field_is_named_with_its_shortcut(cx: &mut TestAppContext) {
     assert_eq!(aria["value"], "https://a.example/");
 }
 
+#[gpui::test]
+fn the_address_is_the_page_shown(cx: &mut TestAppContext) {
+    cx.update(suvo_chrome::init);
+    let (chrome, cx) = cx.add_window_view(|window, cx| {
+        Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
+    });
+    cx.simulate_accessibility_activation();
+    let tab = chrome.read_with(cx, |chrome, _| chrome.state().spaces[0].tabs[0].id.clone());
+    let mut shown = |url: &str| {
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_page_urls([(tab.clone(), url.to_owned())].into(), cx)
+        });
+        cx.run_until_parked();
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let labels = tree["nodes"].as_object().unwrap().values();
+        labels
+            .filter_map(|n| n["aria"]["label"].as_str()?.strip_prefix("Address: "))
+            .next()
+            .map(str::to_owned)
+    };
+    // The tab's own URL is what was typed; the page is still another one.
+    assert_eq!(
+        shown("https://b.example/"),
+        Some("https://b.example/".into())
+    );
+    assert_eq!(
+        shown("https://bank.example@b.example/"),
+        Some("https://b.example/".into())
+    );
+    assert_eq!(shown("about:blank"), Some("about:blank".into()));
+}
+
 fn prompt(message: &str) -> DialogRequest {
     DialogRequest {
         kind: DialogKind::Prompt,

@@ -20,15 +20,25 @@ the browser.** Therefore:
 
 - **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
   (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
-  from a renderer process, with one exception. Nothing a page runs can produce a `Command`.
-  A second exception, only while Vim mode is on, are questions the browser asks (below).
-  The process message (#89): while protected content is not allowed, renderers wrap
+  from a renderer process, with two exceptions, both without arguments. Nothing a page runs can
+  produce a `Command`, except that a click on its notification shows its own tab. While Vim mode is
+  on, the browser also asks the page questions (below).
+  The first process message (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
   `suvo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
+  The second (#174), `suvo.notification-clicked`: renderers wrap `Notification` in main frames
+  (`crates/webview/src/notification_click.rs`) and send it when the user clicked a notification of the
+  page and the page did not call `preventDefault()`. A click the page made up (`isTrusted`) does not
+  count. The app reads only the name, only from the current main frame, and only for a site that the
+  user allowed to show notifications. All it can cause: the command bar and the settings close, and
+  the window comes to the front with that page's tab, also from another space, which gets the
+  keyboard. If the page just opened a tab for the click, or the user is typing a sign-in, only the
+  window comes to the front and the tab and the focus stay (`notification_click` in
+  `app/src/tabs.rs`).
 - **Vim mode asks the page two things (#135, #136).** Before a key runs a command, the browser asks
   whether a text field has the focus; after `f` or `F` it asks where the links, buttons and fields in
   view are, and once a label is typed, where that one is now. It asks over CEF's in-process DevTools protocol (no port is
@@ -50,7 +60,11 @@ the browser.** Therefore:
   the dimensions checked before any pixels are allocated. The address shown is always the
   committed URL, never one the page chose. URL user info is never shown: tab labels, letter
   tiles and the placeholder use the parsed host (`https://bank@evil.example/` shows as
-  `https://evil.example/`). A tab drops its favicon when its origin changes (a typed navigation
+  `https://evil.example/`). Every page has its address above it, outside the page, also in full
+  screen; it leaves out `https://`, and `http://` on this computer only, and never cuts the end
+  of the host. It is the address of what is on screen, for an error page the one
+  that failed: a typed address that is still loading, or never commits, is shown there only above a new,
+  empty page, and a popup shows `about:blank` until it commits. A tab drops its favicon when its origin changes (a typed navigation
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
@@ -80,7 +94,9 @@ the browser.** Therefore:
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
-  stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+  stored URL, through `resolve_input`. A page title is a plain-text label, never a command. It can put
+  its open tab before the search row, if it starts with what the user types, but only when the
+  user types: a title that changes later never changes the row that Enter runs.
 - **Settings are the chrome's own (#11).** The settings page and the first-run screen are drawn by
   the chrome, never a web page: no URL opens them, and a page can neither read nor change a
   setting. The first-run screen covers the window and takes every key until the user is done. The
@@ -92,6 +108,11 @@ the browser.** Therefore:
   and neither send nor store cookies. The files are untrusted: at most 20 MB each, 40 MB and 40
   files together, 60 s per file, no new file after 5 minutes, and each must look like a filter
   list. If one fails, the lists in use stay. A second update while one runs is refused.
+- **New versions are asked for only while the user wants it (#191).** While `new_versions` is on, the
+  app asks one fixed address (`app/src/new_version.rs`) at the start and once a day, an hour after a
+  failure; off cancels a running request. The rules for requests are those of the filter lists. The
+  answer is untrusted: at most 4 MB, and only version numbers are taken from it; the address of the
+  page the notice opens is built in the app. Nothing is downloaded or installed.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
@@ -167,8 +188,8 @@ the browser.** Therefore:
     `suvo_webview::set_notifications` makes it follow the session, right after each commit of a page and when
     the user removes the site. That also resets Chromium's count of prompts without an answer, which would
     block the site for days without a trace in Suvo. The desktop shows the notifications, with the site's address added by Chromium.
-    A page of an allowed site is never discarded. A click reaches the page, but a page cannot bring its
-    tab to the front.
+    A page of an allowed site is never discarded. A click reaches the page and shows its tab (above).
+    Not for notifications of a service worker: their click only reaches the worker.
   - A window that Chromium opens by itself (its settings, after "Settings" in a notification) is closed
     before it loads anything (`unwanted_window_client` in `page.rs`).
   - Every other permission (location, clipboard read, screen capture, MIDI, …) is refused without a
@@ -322,7 +343,7 @@ the browser.** Therefore:
 ## State (model → chrome)
 
 `suvo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
-`shield` (`enabled`, `blocked_on_active_tab`), `protected_content` and `security_updates`
+`shield` (`enabled`, `blocked_on_active_tab`), `protected_content`, `new_versions` and `security_updates`
 (bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
@@ -382,13 +403,14 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ForgetSiteDevices` | `storage`, `origin` | Removes the remembered answers about camera, microphone and notifications for the site; its open pages have to ask again |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
+| `SetNewVersions` | `enabled` | opt-in to asking GitHub for new versions (#191); takes effect at once |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
 | `SetSearchEngine` | `engine` | where the next search goes |
 | `ClearBrowsingData` | — | every space gets a new, empty storage and the whole history is deleted; tabs and bookmarks stay |
 | `FinishOnboarding` | — | the first-run screen closes for good |
 | `OpenSettings` | — | the chrome opens its settings page; never reaches the app |
 | `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
-| `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
+| `ContentBounds` | `x`, `y`, `width`, `height` | the pages' area of the content card, below the bar with the address, in logical pixels relative to the window; in split view it holds both halves and the gap |
 
 Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
 kind }` with `Search { text, forward, step }` (`step`: the next or previous match of the same text;
@@ -405,8 +427,8 @@ those webviews), `GoBack`, `GoForward`, `Reload`, `ReloadUncached`, `Zoom`, `Pri
 `ContentBounds`, `SendState` (only re-render), `UpdateFilterLists` (the app owns the lists; no
 state changes, and it tells the chrome when they were last updated with `set_filter_lists`) and `ClearHistory { space_id, range }` (the app
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
-draws the webview of each visible tab in its content card (split view: one per half, sized by
-`ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
+draws the webview of each visible tab in its content card (split view: one card per half, sized by
+`ratio` with an 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
 
 After `MoveTab`, `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace` the app compares the storages before and after:
 it closes the pages of tabs that now use another one (visible tabs open again at once, others when
@@ -416,7 +438,8 @@ shown) and deletes the storages no space uses any more.
 
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (`FaviconChanged`: the PNG, which the app makes a `data:` URL, and `page_url`, the
-main frame's URL read before the icon's download starts), loading start/stop, blocked
+main frame's URL read before the icon's download starts), loading start/stop, `Shown` (a load ended: the URL on
+screen, for an error page the one that failed; only for the address above the page, never saved), blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DeviceRequest` (`origin`, `devices`; dropping it refuses), `DevicesInUse` and `DevicesReset` (a new document: open requests and answers are void), `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses

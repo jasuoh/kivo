@@ -43,7 +43,8 @@ Do not start Suvo with `--no-sandbox`: every page could then reach your files.
 
 ## Update and remove
 
-There is no automatic update. Suvo tells you when its Chromium is older than 60 days. To update,
+There is no automatic update. Suvo tells you when its Chromium is older than 60 days, and when there
+is a new version if you turn on "New versions" in the settings. To update,
 delete `/opt/suvo` and install the new archive the same way; your profile stays.
 
 Your profile is `~/.local/share/suvo` (`$XDG_DATA_HOME/suvo` if that is set). To remove Suvo, run
@@ -55,8 +56,8 @@ tabs, bookmarks and logins.
 - Videos that a site offers only as H.264 or AAC do not play.
 - Location and sharing the screen are refused for every site. Camera and microphone work, but not for a
   call embedded from another site.
-- Notifications come only from sites open in a tab. A click on one does not show its tab, and its button
-  "Settings" does nothing: the sites are in Suvo's own settings.
+- Notifications come only from sites open in a tab. A click on one shows its tab, except for sites
+  whose service worker shows it. Its button "Settings" does nothing: the sites are in Suvo's own settings.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
 - Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only

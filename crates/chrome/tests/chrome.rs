@@ -106,6 +106,16 @@ async fn reports_the_content_card_bounds(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_page_lies_below_its_bar(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["a.example"]), cx).await;
+    let (x, y, width, height) = card(&h);
+    h.cx.simulate_keystrokes("ctrl-w");
+    let bar = Theme::default().size.page_bar_height;
+    // Without a tab there is no bar, and the area is the whole card.
+    assert_eq!(card(&h), (x, y - bar, width, height + bar));
+}
+
+#[gpui::test]
 async fn command_bar_navigates_to_a_typed_url(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["example.com"]), cx).await;
     h.cx.simulate_keystrokes("ctrl-l");
@@ -136,6 +146,51 @@ async fn ctrl_t_opens_a_new_tab(cx: &mut TestAppContext) {
         }]
     );
     assert_eq!(h.state.borrow().spaces[0].tabs.len(), 1);
+}
+
+#[gpui::test]
+async fn enter_in_the_empty_bar_does_nothing(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-t enter");
+    assert!(h.bar_open());
+    assert_eq!(h.user_commands(), []);
+    // An arrow key chooses the first row, and only then Enter runs it.
+    h.cx.simulate_keystrokes("down enter");
+    assert_eq!(h.user_commands(), [activate(&tab_ids(&h)[0])]);
+}
+
+fn retitle(h: &mut Harness<'_>, tab: usize, title: &str) {
+    let mut state = h.state.borrow().clone();
+    state.spaces[0].tabs[tab].title = title.into();
+    *h.state.borrow_mut() = state.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+}
+
+#[gpui::test]
+async fn a_page_cannot_change_what_enter_does_with_its_title(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-t");
+    h.cx.simulate_input("bank");
+    retitle(&mut h, 0, "bank");
+    h.cx.simulate_keystrokes("enter");
+    let input = Some("bank".into());
+    assert_eq!(h.user_commands(), [Command::NewTab { input }]);
+}
+
+#[gpui::test]
+async fn a_chosen_row_stays_chosen_when_a_page_changes_its_title(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    // Up and Shift+Tab start at the end, Tab and Down at the first row.
+    h.cx.simulate_keystrokes("ctrl-t up down down");
+    retitle(&mut h, 0, "another");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [activate(&ids[1])]);
+    h.cx.simulate_keystrokes("ctrl-t shift-tab tab enter");
+    assert_eq!(h.user_commands()[1..], [activate(&ids[0])]);
+    h.cx.simulate_keystrokes("ctrl-t tab enter");
+    assert_eq!(h.user_commands()[2..], [activate(&ids[0])]);
 }
 
 #[gpui::test]
@@ -487,8 +542,8 @@ async fn split_with_from_the_command_bar_shows_two_slots(cx: &mut TestAppContext
 
     let (x, _, width, _) = card(&h);
     let (left, right) = (h.bounds("split-left"), h.bounds("split-right"));
-    let gap = 8.0;
-    let half = (width - gap) / 2.0;
+    // Between the pages: the 8 px gap and the edges of both cards.
+    let half = (width - 10.0) / 2.0;
     assert!((f32::from(left.origin.x) - x).abs() < 0.5, "{left:?}");
     assert!((f32::from(left.size.width) - half).abs() < 0.5, "{left:?}");
     assert!(
@@ -511,7 +566,7 @@ async fn dragging_the_divider_sends_the_ratio(cx: &mut TestAppContext) {
     state.apply(split(&a, &b, 0.5)).unwrap();
     let mut h = open(state, cx).await;
     let (x, y, width, height) = card(&h);
-    let gap = 8.0;
+    let gap = 10.0;
     let divider = h.bounds("split-divider");
     assert!(divider.size.width >= px(28.), "{divider:?}");
     let at = |ratio: f32| {
@@ -829,7 +884,12 @@ async fn a_fullscreen_page_gets_a_notice(cx: &mut TestAppContext) {
     h.chrome
         .update(h.cx, |chrome, cx| chrome.set_fullscreen(true, cx));
     h.cx.run_until_parked();
-    assert!(h.cx.debug_bounds("fullscreen-notice").is_some());
+    let notice = h.cx.debug_bounds("fullscreen-notice").unwrap();
+    let address = h.cx.debug_bounds("address").unwrap();
+    assert!(
+        notice.top() >= address.bottom(),
+        "the address stays visible"
+    );
     h.chrome
         .update(h.cx, |chrome, cx| chrome.set_fullscreen(false, cx));
     h.cx.run_until_parked();
@@ -1386,6 +1446,135 @@ async fn a_dialog_in_the_other_half_waits_until_its_tab_is_activated(cx: &mut Te
 }
 
 #[gpui::test]
+async fn the_bar_shows_the_address_and_opens_the_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example/long/path"]), cx).await;
+    let (address, host) = (h.bounds("address"), h.bounds("address-host"));
+    let (_, y, _, _) = card(&h);
+    assert!(f32::from(address.bottom()) <= y, "above the page");
+    assert!(host.size.width > px(0.) && address.contains(&host.center()));
+    click(&mut h, "address".into());
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("enter");
+    let input = "https://a.example/long/path".into();
+    assert_eq!(h.user_commands(), [Command::Navigate { input }]);
+    // Without a tab there is no page to act on.
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert!(h.cx.debug_bounds("address").is_none());
+}
+
+#[gpui::test]
+async fn a_long_host_stays_inside_the_address(cx: &mut TestAppContext) {
+    let url = format!("{}.example/{}", "sub.".repeat(60), "p".repeat(300));
+    let mut h = open(state_with_tabs(&[&url]), cx).await;
+    let (address, host) = (h.bounds("address"), h.bounds("address-host"));
+    assert!(host.right() <= address.right(), "{host:?} in {address:?}");
+    let (x, _, width, _) = card(&h);
+    let shield = h.bounds("shield");
+    assert!(f32::from(shield.right()) <= x + width, "{shield:?}");
+}
+
+#[gpui::test]
+async fn in_split_view_each_page_has_its_own_bar(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[1])).unwrap();
+    let mut h = open(state, cx).await;
+    let (left, right) = (h.bounds("split-left"), h.bounds("split-right"));
+    let (own, other) = (h.bounds("address"), h.bounds("address-other"));
+    assert!(own.left() > right.left() && own.bottom() <= right.top());
+    assert!(other.right() < left.right() && other.bottom() <= left.top());
+    // A button on the other half means that half's page.
+    click(&mut h, "reload-other".into());
+    assert_eq!(h.user_commands(), [activate(&ids[0]), Command::Reload]);
+    h.sent.borrow_mut().clear();
+    // Its address opens the command bar with that address.
+    click(&mut h, "address-other".into());
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("enter");
+    let input = "https://b.example/".into();
+    assert_eq!(
+        h.user_commands(),
+        [activate(&ids[1]), Command::Navigate { input }]
+    );
+    // From the keyboard too, without the click that activates a half.
+    h.sent.borrow_mut().clear();
+    click(&mut h, "back".into());
+    h.cx.simulate_keystrokes("ctrl-tab enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    h.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    assert_eq!(
+        h.user_commands(),
+        [
+            Command::GoBack,
+            activate(&ids[0]),
+            activate(&ids[1]),
+            Command::GoBack
+        ]
+    );
+}
+
+#[gpui::test]
+async fn a_narrow_half_keeps_room_for_its_address(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.2)).unwrap();
+    state.apply(activate(&ids[0])).unwrap();
+    let mut h = open(state, cx).await;
+    h.cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    h.cx.run_until_parked();
+    let address = h.bounds("address");
+    assert!(address.size.width > px(100.), "{address:?}");
+    assert!(h.bounds("address-host").size.width > px(40.));
+    assert!(h.cx.debug_bounds("reload").is_some() && h.cx.debug_bounds("shield").is_some());
+    assert!(h.cx.debug_bounds("back").is_none() && h.cx.debug_bounds("bookmark").is_none());
+    // In a very small window the address stays alone.
+    h.cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    h.cx.run_until_parked();
+    assert!(h.bounds("address").size.width > px(60.));
+    assert!(h.cx.debug_bounds("reload").is_none() && h.cx.debug_bounds("shield").is_none());
+    h.cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    h.cx.run_until_parked();
+    // The wide half has all of them.
+    assert!(h.cx.debug_bounds("back-other").is_some());
+    // The active page asks: the prompt lies over that page, not over its neighbour.
+    show_device_prompt(&mut h, &ids[0], CAMERA);
+    let (prompt, page) = (h.bounds("devices"), h.bounds("split-left"));
+    assert!(page.contains(&prompt.origin) && prompt.right() <= page.right());
+}
+
+#[gpui::test]
+async fn a_prompt_that_moved_with_its_half_waits_again(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[0])).unwrap();
+    let mut h = open(state, cx).await;
+    let replies = ask_for_devices(&mut h, &ids[0], CAMERA);
+    wait_out_the_input_delay(&mut h);
+    // The page in the other half closes itself, and this one gets the whole card.
+    let tab_id = ids[1].clone();
+    h.chrome
+        .update(h.cx, |_, cx| cx.emit(Command::CloseTab { tab_id }));
+    h.cx.run_until_parked();
+    click(&mut h, "devices-allow".into());
+    assert!(replies.borrow().is_empty());
+    wait_out_the_input_delay(&mut h);
+    click(&mut h, "devices-allow".into());
+    assert_eq!(replies.borrow().len(), 1);
+}
+
+#[gpui::test]
+async fn closing_the_bar_after_a_click_on_the_address_leaves_the_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let focused = h.cx.update(|window, cx| window.focused(cx));
+    click(&mut h, "address".into());
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open());
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), focused);
+}
+
+#[gpui::test]
 async fn ctrl_d_toggles_the_bookmark_and_the_star_follows(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["example.com"]), cx).await;
     assert!(
@@ -1597,6 +1786,71 @@ async fn an_outdated_build_shows_a_notice_until_it_is_dismissed(cx: &mut TestApp
     assert!(h.cx.debug_bounds("build-outdated").is_none());
 }
 
+fn set_new_version(h: &mut Harness<'_>, version: Option<&str>) {
+    let new = version.map(|v| (v.to_owned(), format!("https://releases.example/{v}")));
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |c, cx| c.set_new_version(new, cx)));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn a_new_version_shows_a_notice_with_its_page(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    h.cx.simulate_accessibility_activation();
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("new-version-page").is_none());
+    click(&mut h, "build-outdated-dismiss".into());
+    // News for the user, although the notice about the age was dismissed.
+    set_new_version(&mut h, Some("0.2.0"));
+    let json =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree built");
+    assert!(json.contains("Suvo 0.2.0 is out"), "{json}");
+    click(&mut h, "new-version-page".into());
+    assert_eq!(
+        h.user_commands(),
+        [Command::NewTab {
+            input: Some("https://releases.example/0.2.0".into())
+        }]
+    );
+    click(&mut h, "build-outdated-dismiss".into());
+    // The next day finds the same: dismissed stays dismissed, until there is another one.
+    set_new_version(&mut h, Some("0.2.0"));
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+    set_new_version(&mut h, Some("0.3.0"));
+    assert!(h.cx.debug_bounds("build-outdated").is_some());
+    // Dismissed news must not hide the warning that comes later.
+    set_build_outdated(&mut h, false);
+    click(&mut h, "build-outdated-dismiss".into());
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("build-outdated").is_some());
+    set_build_outdated(&mut h, false);
+    set_new_version(&mut h, None);
+    assert!(
+        h.cx.debug_bounds("build-outdated").is_none(),
+        "switched off"
+    );
+}
+
+#[gpui::test]
+async fn the_page_of_a_new_version_opens_by_keyboard(cx: &mut TestAppContext) {
+    let opened = [Command::NewTab {
+        input: Some("https://releases.example/0.2.0".into()),
+    }];
+    for tabs in 1..20 {
+        let mut h = open(State::default(), cx).await;
+        set_new_version(&mut h, Some("0.2.0"));
+        h.cx.simulate_keystrokes(&format!("{}enter", "tab ".repeat(tabs)));
+        h.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        if h.user_commands() == opened {
+            return;
+        }
+    }
+    panic!("Tab never reached the link");
+}
+
 fn set_downloads(
     h: &mut Harness<'_>,
     downloads: Vec<Download>,
@@ -1693,8 +1947,9 @@ fn shown(h: &mut Harness<'_>, selector: &'static str) -> bool {
 async fn the_first_run_screen_is_done_by_keyboard_alone(cx: &mut TestAppContext) {
     let mut h = open(first_run(), cx).await;
     assert!(shown(&mut h, "onboarding"));
-    // It starts on the mode; Tab goes to the search engine, then to security updates.
-    h.cx.simulate_keystrokes("right tab down down tab space enter");
+    // It starts on the mode; Tab goes to the search engine, then to security updates
+    // and new versions.
+    h.cx.simulate_keystrokes("right tab down down tab space tab space enter");
     assert_eq!(
         h.user_commands(),
         [
@@ -1706,6 +1961,7 @@ async fn the_first_run_screen_is_done_by_keyboard_alone(cx: &mut TestAppContext)
                 engine: SearchEngine::Brave
             },
             Command::SetSecurityUpdates { enabled: true },
+            Command::SetNewVersions { enabled: true },
             Command::FinishOnboarding,
         ]
     );
@@ -1733,7 +1989,7 @@ async fn the_first_run_screen_keeps_the_defaults_on_enter(cx: &mut TestAppContex
     assert!(!shown(&mut h, "onboarding"));
     assert!(h.cx.update(|window, _| page.is_focused(window)));
     let state = h.state.borrow();
-    assert!(!state.developer_mode && !state.security_updates);
+    assert!(!state.developer_mode && !state.security_updates && !state.new_versions);
     assert_eq!(state.search_engine, SearchEngine::DuckDuckGo);
 }
 
@@ -1744,12 +2000,14 @@ async fn the_first_run_screen_works_with_the_mouse(cx: &mut TestAppContext) {
         "mode-developer",
         "engine-Kagi",
         "security-updates",
+        "new-versions",
         "settings-done",
     ] {
         click(&mut h, control.into());
     }
     let state = h.state.borrow().clone();
     assert!(state.developer_mode && state.security_updates && !state.onboarding);
+    assert!(state.new_versions);
     assert_eq!(state.search_engine, SearchEngine::Kagi);
     assert!(!shown(&mut h, "onboarding"));
 }
@@ -1787,6 +2045,23 @@ async fn settings_change_at_once_and_give_way_to_a_page(cx: &mut TestAppContext)
     h.cx.simulate_keystrokes("ctrl-,");
     click(&mut h, "tab-row-0".into());
     assert!(!shown(&mut h, "settings"));
+}
+
+#[gpui::test]
+async fn a_page_asked_for_outside_the_chrome_is_uncovered(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    // Above each other: both have to go, and neither takes the focus back from the page.
+    h.cx.simulate_keystrokes("ctrl-, ctrl-l");
+    assert!(shown(&mut h, "settings") && h.bar_open());
+    h.cx.update(|window, cx| {
+        h.chrome
+            .update(cx, |chrome, cx| chrome.uncover_page(window, cx));
+        window.focus(&page, cx);
+    });
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h, "settings") && !h.bar_open());
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
 }
 
 #[gpui::test]

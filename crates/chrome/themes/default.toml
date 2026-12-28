@@ -1,32 +1,38 @@
 # Default theme of the browser chrome. Every token is described in
 # design-system/browser/MASTER.md; components read only these values.
 # Colours are "#rrggbb" or "#rrggbbaa"; sizes and radii are logical pixels; times are ms.
-name = "Default dark"
+name = "Default light"
 
 [color]
 # Window ground before the space tint; `ground_tint` is the share of the active space colour.
-base = "#0e0f11"
-ground_tint = 0.14
-ink = "#ededf0"
-ink_2 = "#b4b5bb"
-ink_3 = "#8b8d94"
-fill_hover = "#ffffff0f"
-fill_active = "#ffffff1c"
+base = "#f7f6fa"
+ground_tint = 0.25
+ink = "#1d1b24"
+ink_2 = "#3f3c4a"
+ink_3 = "#5b5868"
+# On the window ground (the sidebar): the active row is the brightest.
+fill_hover = "#ffffff6b"
+fill_active = "#ffffffd1"
+# On the light surfaces: card, command bar, dialogs, menus.
+surface_hover = "#1d1b240d"
+surface_active = "#1d1b2417"
 # The active pinned tile: a stronger fill and a hairline edge.
-pinned_active = "#ffffff22"
-pinned_edge = "#ffffff33"
-line = "#ffffff14"
-card = "#17181b"
-overlay = "#1d1e22"
-# Focus ring: the space colour mixed with white by this share of white.
-focus_white = 0.4
-danger = "#f0766a"
-# Glass: the opacity of the window ground, and the lighter inks that keep 4.5:1 contrast on it
-# over a white desktop.
-glass_opacity = 0.87
-glass_ink_2 = "#d2d3d9"
-glass_ink_3 = "#c0c2c9"
-shadow = "#00000059"
+pinned_active = "#ffffffe6"
+pinned_edge = "#1e143c33"
+line = "#1e143c21"
+card = "#fbfafd"
+overlay = "#ffffff"
+# Focus ring, space icons, cursor: the space colour mixed with `ink` by this share of `ink`.
+focus_ink = 0.45
+danger = "#c8402f"
+# Glass: the opacity of the window ground, and the stronger inks that keep 4.5:1 contrast on it
+# over a black desktop.
+glass_opacity = 0.94
+glass_ink_2 = "#33303d"
+glass_ink_3 = "#45424f"
+shadow = "#28195029"
+# Over what a dialog, a question or the Vim keys keep from the pointer.
+scrim = "#1d1b2459"
 # The "new space" colour cycle (each must be "#rrggbb").
 space_palette = [
   "#4f9d8a",
@@ -68,12 +74,16 @@ command_bar_rows = 8
 focus_ring = 2.0
 # Compact mode: the strip at the window's left edge that slides the sidebar in.
 compact_edge = 8.0
+# The bar with the address on top of each page.
+page_bar_height = 42.0
+# A narrower one (split view) has room for the address, reload and blocking only.
+page_bar_narrow = 320.0
 title_max_chars = 200
 
 [radius]
 small = 6.0
 row = 8.0
-card = 10.0
+card = 12.0
 overlay = 12.0
 
 [motion]

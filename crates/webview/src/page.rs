@@ -22,6 +22,7 @@ use crate::hints::Hint;
 use crate::keys::{self, PageShortcut};
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
+use crate::notification_click;
 use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
 use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
@@ -39,8 +40,11 @@ use suvo_shield::Decision;
 /// cleaned: text is plain and capped, URLs passed the page-URL rule.
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// The main frame committed a new URL (the only address the chrome may show).
+    /// The main frame committed a new URL.
     AddressChanged(String),
+    /// A load ended: the URL of what is on screen now. For an error or warning page, which reports
+    /// no `AddressChanged`, that is the URL that failed; after a download or a 204 the old page's.
+    Shown(String),
     TitleChanged(String),
     /// The page's favicon as PNG bytes (at most [`policy::FAVICON_MAX_BYTES`]) and the main
     /// frame URL when its download started: drop it if the tab is on another site by now.
@@ -127,6 +131,8 @@ pub enum Event {
     DropRefused(DropRefused),
     /// The page asks to show notifications.
     NotificationRequest(NotificationRequest),
+    /// The user clicked a notification of the page at this URL (from CEF): show its tab.
+    NotificationClicked(String),
     /// The page uses the camera or the microphone, or stopped.
     DevicesInUse(Devices),
     /// A new document: what the last one asked for, and what it was allowed, is void.
@@ -846,7 +852,7 @@ fn browser_settings() -> BrowserSettings {
     BrowserSettings {
         windowless_frame_rate: 60,
         // Opaque white, as in Chrome. The default 0 means a transparent page off-screen: black
-        // text of a page without a background would sit on our dark card.
+        // text of a page without a background would sit on the colour of our card.
         background_color: 0xffff_ffff,
         ..Default::default()
     }
@@ -1021,8 +1027,9 @@ wrap_client! {
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             // Trust: no JavaScript-to-native bridge. Every renderer message is dropped unread,
-            // except the argument-free Widevine request (`eme.rs`): only its name is read, only
-            // from the current main frame, once per page load; the URL comes from CEF's frame.
+            // except two without arguments: the Widevine request (`eme.rs`), once per page load, and
+            // the click on a notification (`notification_click.rs`). Only the name is read, only from
+            // the current main frame; the URL comes from CEF's frame.
             let (Some(message), Some(frame)) = (message, frame) else {
                 return 1;
             };
@@ -1032,6 +1039,11 @@ wrap_client! {
                 .and_then(|b| b.main_frame())
                 .map(|f| CefString::from(&f.identifier()).to_string())
                 .unwrap_or_default();
+            if notification_click::accept(&name, frame.is_main() == 1, &frame_id, &current) {
+                let page_url = CefString::from(&frame.url()).to_string();
+                self.shared.send(Event::NotificationClicked(page_url));
+                return 1;
+            }
             let load = self.shared.load.load(Ordering::SeqCst);
             let reported = self.shared.eme_reported.load(Ordering::SeqCst);
             if eme::accept(&name, frame.is_main() == 1, &frame_id, &current, load, reported)
@@ -1447,6 +1459,12 @@ wrap_load_handler! {
             can_go_forward: i32,
         ) {
             if is_loading == 0 {
+                let browser = browser.map(|b| b.clone());
+                let host = browser.as_ref().and_then(|b| b.host());
+                if let Some(entry) = host.and_then(|h| h.visible_navigation_entry()) {
+                    let url = CefString::from(&entry.url()).to_string();
+                    self.shared.send(Event::Shown(url));
+                }
                 // Chromium reports no load of its warning page.
                 if self.shared.certificate_error.swap(false, Ordering::SeqCst)
                     && let Some(frame) = browser.and_then(|b| b.main_frame())

@@ -72,6 +72,8 @@ pub(super) struct Prompts {
     remember: bool,
     /// The prompt on screen with its tab, and since when it is there unmoved.
     shown: Option<(String, Prompt, Instant)>,
+    /// Where the prompt is drawn.
+    bounds: Option<Bounds<Pixels>>,
     /// When one of the controls last took keyboard focus. Enter/Space count only if that
     /// happened after the prompt settled: GPUI focuses a button on mouse down, so an ignored
     /// early click would otherwise leave Allow focused for a later Space or Enter.
@@ -105,6 +107,7 @@ impl Prompts {
             remember_box,
             remember: false,
             shown: None,
+            bounds: None,
             focused: None,
         };
         (prompts, subscriptions)
@@ -135,6 +138,14 @@ impl Prompts {
     pub(super) fn wait_again(&mut self) {
         if let Some((_, _, since)) = &mut self.shown {
             *since = Instant::now();
+        }
+    }
+
+    /// The prompt was drawn here. Moved or resized, by a page that closed its half of a split view
+    /// too, it could come under a pointer about to click: the input delay starts again.
+    fn drawn_at(&mut self, bounds: Bounds<Pixels>) {
+        if self.bounds.replace(bounds) != Some(bounds) {
+            self.wait_again();
         }
     }
 
@@ -344,6 +355,7 @@ impl Chrome {
         };
         let remember = matches!(prompt, Prompt::Devices(_)).then(|| self.remember_box(tab_id, cx));
         let id = tab_id.to_owned();
+        let entity = cx.entity();
         let Prompts { allow, refuse, .. } = &self.prompts;
         let panel = div()
             .id(keys[0])
@@ -378,6 +390,16 @@ impl Chrome {
                 cx.stop_propagation();
             }))
             .child(
+                canvas(
+                    move |bounds, _, cx| entity.update(cx, |this, _| this.prompts.drawn_at(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(
                 div()
                     .debug_selector(move || keys[1].into())
                     .text_size(px(t.font.input))
@@ -397,6 +419,7 @@ impl Chrome {
                     .flex()
                     .items_center()
                     .justify_end()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(button(keys[2], refuse_label, refuse, false))
                     .child(button(keys[3], "Allow", allow, true)),

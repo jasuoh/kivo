@@ -243,7 +243,7 @@ workflows run and put the results into the PR:
 | Files dropped into a page | `cargo build -p suvo`, then `scripts/check_drop.py` |
 | Notifications | `cargo build -p suvo`, then `scripts/check_notifications.py` (its header has the command) |
 | `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
-| Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |
+| Packaging, dependencies, CEF | `SUVO_VERSION=none make release` in a clean, normal clone (not a worktree); it also checks the size budget |
 | Dependencies | `cargo audit` |
 | Markdown, YAML | `npx markdownlint-cli2@0.24.0`, `pipx run yamllint==1.38.0 --strict .` |
 | `Dockerfile`, `Makefile`, other files | the steps of `docker.yml` and `ci.yml` |

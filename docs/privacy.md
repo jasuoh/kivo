@@ -176,6 +176,21 @@ December 2026.
   (only debug builds accept one, through `SUVO_FILTERS_URL`): no list request before the command,
   after it or after a restart, only loopback hosts in the network log, and no cookies.
 
+## New versions, opt-in
+
+Off by default, no request. While "New versions" is on (first-run screen and settings page, #191),
+Suvo asks one host, `api.github.com` (GitHub), for its 30 newest releases: when you turn it on, at the start and once a
+day, an hour after a failure. If one is newer, the sidebar says so with a link to its page; nothing
+is downloaded or installed.
+
+- **What GitHub sees:** the IP address, the time, the browser's user agent and the language `en-US`, the same for
+  everyone. Not which version of
+  Suvo asks: the comparison happens on the user's computer. No cookies are sent or stored, no
+  referrer. The link opens `github.com` in a normal tab, only on a click.
+- **How:** as for the filter lists, through `crates/webview/src/fetch.rs`; one fixed address
+  (`app/src/new_version.rs`).
+- **Check:** `version` in `scripts/check_browser.py`.
+
 ## Protected content (Widevine), opt-in
 
 Off by default: no CDM, no component updater, no request (`scripts/check_network.py` passes
@@ -308,7 +323,9 @@ gets "Failed to query location from network service", because Suvo has no Google
 
 A site shows notifications only after you allow it; the settings list these sites too (#150). Your desktop
 shows them, and may keep them in its own history. Push messages, which arrive without an open tab, come
-through Google's servers, so pages do not have them.
+through Google's servers, so pages do not have them. A click on a notification shows the tab of the page
+that made it (#174). CEF does not report that click, so Suvo wraps `Notification` in main frames
+(`crates/webview/src/notification_click.rs`), and a page can tell, as with protected content (above).
 
 A page does not learn which cameras, microphones and speakers you have before it may use them (#173):
 `enumerateDevices()` answers with one of each kind, without a name or an id, whether you have one or
@@ -338,7 +355,7 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, the settings (mode, search engine, security updates), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, the settings (mode, search engine, security updates, new versions), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `bookmarks.json` (0600) | **bookmarks** (URL, title, per space) | with the session, when they changed | — |
 | `bookmarks.json.copy`, `.copy.2`, `.copy.3` (0600) | earlier versions of the bookmarks, for a damaged file | at a start that finds the bookmarks changed | 3 copies; when a space is deleted, those go that name a space Suvo no longer has or cannot be read |
 | `session.json.bak`, `bookmarks.json.bak` (and `.bak.2`, `.bak.3`; 0600) | a file that could not be read, or of which something was left out, as it was | at the start that finds it | 3 of each; when a space is deleted, those go that hold bookmarks of it or cannot be read |

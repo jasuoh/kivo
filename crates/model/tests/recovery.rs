@@ -134,6 +134,7 @@ fn unreadable_settings_fall_back_to_the_private_choice() {
         json["sharedStorage"] = 7.into();
         json["protectedContent"] = "yes".into();
         json["securityUpdates"] = 1.into();
+        json["newVersions"] = "yes".into();
     });
     let read = profile.load().state;
     let own = read.spaces[1].storage.as_ref();
@@ -141,7 +142,7 @@ fn unreadable_settings_fall_back_to_the_private_choice() {
     assert_ne!(own, state.spaces[1].storage.as_ref());
     assert!(!read.spaces[1].history && read.spaces[0].history);
     assert!(read.shared_storage.is_some() && read.shared_storage != state.shared_storage);
-    assert!(!read.protected_content && !read.security_updates);
+    assert!(!read.protected_content && !read.security_updates && !read.new_versions);
 }
 
 #[test]
