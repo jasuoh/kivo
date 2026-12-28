@@ -58,8 +58,9 @@ fn main() -> ExitCode {
         std::env::var_os("DATA_DIR"),
         root.clone(),
     );
-    let loaded = filter_lists.load();
-    suvo_webview::set_shield(loaded.shield);
+    // While the window opens: the first start compiles the lists. Only after CEF started, because
+    // a second launch on the same profile ends there and must not touch the cache.
+    let loading = filter_lists.load_in_background(suvo_webview::set_shield);
 
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
@@ -78,13 +79,15 @@ fn main() -> ExitCode {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.open_window(options, move |window, cx| {
             window.set_window_title("Suvo");
+            // No page may open before the shield is in place.
+            let filters_date = loading.join().expect("loading the filter lists panicked");
             cx.new(|cx| {
                 Browser::new(
                     state,
                     session,
                     history,
                     filter_lists,
-                    loaded.date,
+                    filters_date,
                     window,
                     cx,
                 )

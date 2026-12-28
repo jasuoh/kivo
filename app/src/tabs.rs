@@ -487,6 +487,21 @@ pub fn track_hidden<'a>(
     *hidden_since = kept;
 }
 
+/// How many hidden pages keep their image, so that going back to one shows it at once.
+const HIDDEN_IMAGES: usize = 3;
+
+/// The hidden pages whose image is freed (about 10 MB each in a 1280x800 window): all but the
+/// [`HIDDEN_IMAGES`] hidden last and those `keep` names. Longest hidden first.
+pub fn images_to_release(
+    hidden_since: &HashMap<String, Instant>,
+    keep: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut hidden: Vec<_> = hidden_since.iter().filter(|(id, _)| !keep(id)).collect();
+    hidden.sort_by_key(|(id, since)| (**since, *id));
+    hidden.truncate(hidden.len().saturating_sub(HIDDEN_IMAGES));
+    hidden.into_iter().map(|(id, _)| id.clone()).collect()
+}
+
 /// The tabs the chrome shows as discarded: no page (discarded, or restored and not shown yet)
 /// and a browser that did not die (those show the placeholder until revived).
 pub fn discarded_tabs(
@@ -1196,6 +1211,26 @@ mod tests {
         // b hidden again restarts; c closed or discarded (no page) loses its entry.
         track_hidden(&mut since, &ids(&["a", "b"]), &ids(&[]), t2);
         assert_eq!(since, HashMap::from([("a".into(), t1), ("b".into(), t2)]));
+    }
+
+    #[test]
+    fn only_the_last_hidden_pages_keep_their_image() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let since = HashMap::from([
+            ("oldest".to_owned(), at(1)),
+            ("older".to_owned(), at(2)),
+            ("b".to_owned(), at(3)),
+            ("c".to_owned(), at(4)),
+            ("a".to_owned(), at(5)),
+        ]);
+        let none = |_: &str| false;
+        assert_eq!(images_to_release(&since, none), ["oldest", "older"]);
+        // One that must keep its image takes no other page's place.
+        assert_eq!(images_to_release(&since, |id| id == "oldest"), ["older"]);
+        assert_eq!(images_to_release(&since, |id| id == "a"), ["oldest"]);
+        let few = HashMap::from([("a".to_owned(), at(1))]);
+        assert!(images_to_release(&few, none).is_empty());
     }
 
     #[test]

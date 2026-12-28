@@ -8,25 +8,48 @@ numbers they come from.
 All numbers are for the package as shipped, with the five filter lists of `data/README.md`
 (decision [0003](decisions/0003-ship-filter-lists.md)).
 
-| What | Budget | Measured (2026-12-23, c000000, with lists) | Checked by |
+| What | Budget | Measured (2026-12-28, with #156, with lists) | Checked by |
 |---|---|---|---|
-| Package, unpacked | 360 MB | 352 MB | CI job `package` (`scripts/package.sh`), with the sample list |
-| Package, compressed (`tar.xz`) | 120 MB | 113 MB | CI job `package`, with the sample list |
-| Memory, 1 tab, idle (PSS sum) | 500 MB | 484–496 MB | `scripts/measure.py`, by hand |
-| Memory, 20 tabs, idle (PSS sum) | 900 MB | 889–900 MB | `scripts/measure.py`, by hand |
-| Start to first painted page, warm (`shield.dat` cached) | 1 s | 0.65–0.88 s | `scripts/measure.py`, by hand |
-| Start to first painted page, cold (fresh profile, lists compiled) | 1 s | 0.84–1.21 s | `scripts/measure.py`, by hand |
+| Package, unpacked | 360 MB | 353 MB | CI job `package` (`scripts/package.sh`), with the sample list |
+| Package, compressed (`tar.xz`) | 120 MB | 114 MB | CI job `package`, with the sample list |
+| Memory, 1 tab, idle (PSS sum) | 500 MB | 465–478 MB | `scripts/measure.py`, by hand |
+| Memory, 20 tabs, idle (PSS sum) | 900 MB | 722–739 MB | `scripts/measure.py`, by hand |
+| Start to first painted page, warm (`shield.dat` cached) | 1 s | 0.36–0.43 s | `scripts/measure.py`, by hand |
+| Start to first painted page, cold (fresh profile, lists compiled) | 1 s | 0.42–0.50 s | `scripts/measure.py`, by hand |
 
-The cold start is the very first start of a profile only; every later start is warm. It
-often misses the 1 s budget; the budget is not raised. The start rows are for 1 tab; with 20 tabs a
-warm start took 0.66–0.96 s and a cold one 0.99–1.11 s. Memory with 20 tabs reaches its budget, so
-there is no room left.
+The cold start is the very first start of a profile only; every later start is warm. The start rows
+are for 1 tab, with Chromium's files in the disk cache. With an emptied disk cache
+(`/proc/sys/vm/drop_caches`), as after switching the computer on, both starts took 0.76–0.89 s.
 
-On 2026-12-18, on another machine (Xeon 2.1 GHz), an earlier build gave 470–480 MB (1 tab) and
-874–884 MB (20 tabs), 0.40–0.47 s warm and 0.48–0.58 s cold with outliers of 1.12–1.25 s. No build
-was measured on both machines, so the difference in start times has no known cause. The package
-of that day without lists: 454–455 MB (1 tab) and 851–856 MB (20 tabs) idle, so the compiled lists
-cost about 15–30 MB PSS; without lists it was 342 MB / 111 MB.
+These runs took the measuring functions of `scripts/measure.py` in a loop, on a virtual machine: Xeon
+2.1 GHz, 4 cores, 16 GB, no graphics card. A real desktop with a graphics card has not been measured.
+
+### What #156 changed
+
+Before and after in turns on that machine, with the same Chromium files (medians; 10 runs each,
+6 with the emptied cache, 3 with 20 tabs). "Before" is `7850492`:
+
+| | Before | After |
+|---|---|---|
+| Memory, 20 tabs, cold / warm start | 884 / 876 MB | 738 / 725 MB |
+| Cold start, disk cache warm / emptied | 0.54 / 0.94 s | 0.44 / 0.80 s |
+| Warm start, disk cache warm / emptied | 0.39 / 0.82 s | 0.39 / 0.80 s |
+
+- Hidden tabs free the image of their page, except the three hidden last. A page kept it three times:
+  CEF's frame, GPUI's image and the texture, 3.2 MB each in a 1280x800 window. With a graphics card
+  the texture may lie in its memory, which PSS does not count.
+- The filter lists load while the window opens, not before. Compiling them takes about 0.18 s.
+
+### Older figures
+
+On 2026-12-23 `c000000` gave 484–496 MB (1 tab), 889–900 MB (20 tabs), 0.65–0.88 s warm and
+0.84–1.21 s cold on another machine (Xeon 2.8 GHz); on 2026-12-18 an earlier build gave 0.40–0.47 s
+and 0.48–0.58 s. Whether the disk cache was warm was not recorded for either. `8adf289` and `7850492`
+measured in turns on one machine were nearly the same: 0.53 and 0.54 s cold, 0.36 and 0.40 s warm,
+874 and 879 MB (20 tabs, cold start). So the browser did not cause the slower starts of 2026-12-23; an
+empty disk cache costs about as much, but that is not proven to be the cause.
+
+Without lists, the package of 2026-12-18 used 15–30 MB less PSS and was 342 MB / 111 MB.
 
 Memory and startup run under Xvfb with local pages only and are not checked in CI yet. Tabs hidden
 for longer than `SUVO_DISCARD_AFTER_SECS` (default 600 s) are discarded (#88): their renderer process exits until the tab is shown again (see
@@ -116,6 +139,5 @@ With 20 tabs, discarding the 19 hidden ones ends their renderer processes and sa
 260 MB PSS (30 %); what is left is the browser, GPU and utility processes and the one visible
 tab. These runs were on a busier machine than the budget rows of that day (first paint 0.45–1.23 s).
 
-The budget table: Linux x86_64, 4 cores (Xeon 2.8 GHz), 16 GB, Xvfb (software rendering), three
-runs. With 20 tabs there are 27 processes: one renderer per site plus browser,
+With 20 tabs there are 27 processes: one renderer per site plus browser,
 GPU, zygotes and utilities.

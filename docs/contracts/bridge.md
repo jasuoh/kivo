@@ -264,6 +264,10 @@ the browser.** Therefore:
     form holds unsubmitted input or a `beforeunload` handler would ask; keys that only move or
     scroll (arrows, Page Up/Down, Space, Enter, Tab) do not count. Sound and typing are reset
     when a new document commits. Pinned tabs are discarded like the others.
+- **Images of hidden tabs.** Only the three tabs hidden last, and tabs with a pending JavaScript
+  dialog or sign-in, keep the image of their page. The others free it (about 10 MB each in a 1280x800
+  window) and stay loaded: shown again, their card is empty until CEF has painted (about 50 ms). A tab
+  whose page crashed while its image was freed stays empty until a reload.
 - **External protocols** (`mailto:`, `magnet:`, …) are never handed to the operating system in
   M1.
 - **Context menus (#143)** are drawn by the chrome, never by CEF. A page that handles `contextmenu`

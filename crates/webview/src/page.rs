@@ -161,6 +161,9 @@ struct Layers {
     /// `<select>` and other widgets CEF draws outside the page: rectangle in view pixels.
     popup_rect: Option<Rect>,
     popup: Option<(i32, i32, Vec<u8>)>,
+    /// [`Page::release_frame`] freed the image: what CEF still paints is dropped until the page
+    /// is shown.
+    released: bool,
 }
 
 /// Most distinct blocked URLs counted per page; a page cannot grow the set without bound.
@@ -472,6 +475,10 @@ impl Page {
     /// Tells CEF whether the page is off screen (a hidden tab): it stops painting and the page
     /// sees `document.visibilityState` "hidden".
     pub fn set_hidden(&self, hidden: bool) {
+        if !hidden {
+            // Before CEF paints again.
+            lock(&self.0.layers).released = false;
+        }
         if self.0.hidden.swap(hidden, Ordering::SeqCst) != hidden
             && let Some(host) = self.host()
         {
@@ -498,6 +505,18 @@ impl Page {
     pub fn downloading(&self) -> bool {
         self.browser()
             .is_some_and(|b| crate::download::is_downloading(b.identifier()))
+    }
+
+    /// Frees the image of a hidden page (several MB); CEF paints a new one when the page is
+    /// shown. A visible page keeps its image.
+    pub(crate) fn release_frame(&self) {
+        if self.0.hidden.load(Ordering::SeqCst) {
+            *lock(&self.0.layers) = Layers {
+                released: true,
+                ..Layers::default()
+            };
+            *lock(&self.0.frame) = None;
+        }
     }
 
     pub(crate) fn take_receiver(&self) -> Option<UnboundedReceiver<Msg>> {
@@ -780,6 +799,21 @@ impl Shared {
         (width, height)
     }
 
+    /// Takes what CEF painted (BGRA, device pixels) into the next frame.
+    fn paint(&self, type_: PaintElementType, width: i32, height: i32, pixels: Vec<u8>) {
+        let mut layers = lock(&self.layers);
+        if layers.released {
+            return;
+        }
+        if type_ == PaintElementType::POPUP {
+            layers.popup = Some((width, height, pixels));
+        } else {
+            layers.view = Some((width, height, pixels));
+        }
+        drop(layers);
+        self.publish();
+    }
+
     /// Composes the view and the popup widget (clamped to the view) into the next frame.
     fn publish(&self) {
         let layers = lock(&self.layers);
@@ -997,14 +1031,7 @@ wrap_render_handler! {
             // `width * height` BGRA pixels for the duration of this call. Copied right away.
             #[allow(unsafe_code)]
             let pixels = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
-            let mut layers = lock(&self.shared.layers);
-            if type_ == PaintElementType::POPUP {
-                layers.popup = Some((width, height, pixels));
-            } else {
-                layers.view = Some((width, height, pixels));
-            }
-            drop(layers);
-            self.shared.publish();
+            self.shared.paint(type_, width, height, pixels);
         }
 
         fn start_dragging(
@@ -2049,6 +2076,32 @@ mod tests {
         assert!(!page.0.opened_by_page.load(Ordering::SeqCst));
         page.set_opened_by_page();
         assert!(page.0.opened_by_page.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_released_frame_comes_back_only_when_the_page_is_shown() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        let paint = || page.0.paint(PaintElementType::VIEW, 1, 1, vec![7; 4]);
+        paint();
+        page.set_hidden(true);
+        page.release_frame();
+        assert!(page.take_frame().is_none());
+        assert!(lock(&page.0.layers).view.is_none());
+        // CEF painted this one before it knew that the page is hidden.
+        paint();
+        assert!(page.take_frame().is_none());
+        assert!(lock(&page.0.layers).view.is_none());
+        page.set_hidden(false);
+        paint();
+        assert_eq!(page.take_frame().unwrap().bgra, [7; 4]);
+    }
+
+    #[test]
+    fn a_visible_page_keeps_its_frame() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        page.0.paint(PaintElementType::VIEW, 1, 1, vec![7; 4]);
+        page.release_frame();
+        assert!(page.take_frame().is_some());
     }
 
     #[test]
