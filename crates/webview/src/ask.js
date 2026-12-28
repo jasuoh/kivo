@@ -66,7 +66,7 @@
 
   const PLAIN =
     "a[href], button, summary, input:is([type=button i], [type=checkbox i], [type=radio i]," +
-    " [type=submit i], [type=reset i], [type=image i], [type=file i], [type=color i])";
+    " [type=submit i], [type=reset i], [type=image i], [type=file i], [type=color i]), img";
 
   // Lists what is not a text field; an unknown element may hide one in a closed shadow root.
   // A slider counts as one: it uses the keys itself, Home and End too.
@@ -202,25 +202,46 @@
     "href", "xlink:href", "type", "name", "value", "role", "aria-label", "title", "alt", "src", "d",
   ];
   const says = (el) => SAYS.map((name) => attribute(el, name)?.slice(0, 200));
-  const identity = (el) => {
-    const shown = [says(el)];
+  const ROW = "li, tr, article, [role=row i], [role=listitem i]";
+  // The row an element is in on screen: through slots and out of shadow roots, where `closest` stops.
+  const rowOf = (el) => {
+    for (let node = el; node; node = up(node)) {
+      if (nodeType(node) === 1 && matches(node, ROW)) return node;
+    }
+    return null;
+  };
+  // What is drawn in an element, in slots and shadow roots too: its texts, or everything (`fully`).
+  const drawn = (el, fully) => {
+    const shown = [];
     let nodes = 0;
     const read = (parent) => {
       const slotted = nameOf(parent) === "slot" ? assigned(parent, { flatten: true }) : [];
       const root = shadowOf(parent) ?? parent;
       for (const node of slotted.length ? slotted : childrenOf(root)) {
-        if (++nodes > 200) return;
-        if (nodeType(node) === 3) shown.push(textOf(node).trim().slice(0, 200));
-        if (nodeType(node) !== 1) continue;
-        // An icon may be nothing but a class.
-        const icon = matches(node, "i, span, svg, use") && attribute(node, "class");
-        shown.push(nameOf(node), icon, says(node));
+        if (++nodes > (fully ? 200 : 1000)) return;
+        const text = nodeType(node) === 3 && textOf(node).trim().slice(0, 200);
+        if (text) shown.push(text);
+        if (nodeType(node) !== 1 || matches(node, "style, script, template")) continue;
+        if (fully) {
+          // An icon may be nothing but a class.
+          const icon = matches(node, "i, span, svg, use") && attribute(node, "class");
+          shown.push(nameOf(node), icon, says(node));
+        }
         read(node);
       }
     };
     read(el);
-    const row = closest(el, "li, tr, article, [role=row i], [role=listitem i]");
-    return JSON.stringify([nameOf(el), shown, row && textOf(row).slice(0, 200)]);
+    return shown;
+  };
+  // Kept for this one question: a whole page may be one row.
+  const rowTexts = new Map();
+  const rowText = (row) => {
+    if (!rowTexts.has(row)) rowTexts.set(row, drawn(row).join(" ").slice(0, 200));
+    return rowTexts.get(row);
+  };
+  const identity = (el) => {
+    const rows = [closest(el, ROW), rowOf(el)].map((row) => row && rowText(row));
+    return JSON.stringify([nameOf(el), says(el), drawn(el, true), rows]);
   };
   const kept = Symbol.for("suvo");
 
