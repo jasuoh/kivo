@@ -10,6 +10,7 @@ enum Stop {
     Mode,
     Engine,
     SecurityUpdates,
+    NewVersions,
     /// "Remove" for the site at this index of `State::site_devices`.
     Site(usize),
     ClearData,
@@ -33,6 +34,7 @@ impl Settings {
             Stop::Mode,
             Stop::Engine,
             Stop::SecurityUpdates,
+            Stop::NewVersions,
             Stop::ClearData,
             Stop::Done,
         ]
@@ -65,7 +67,7 @@ impl Settings {
         let first = self
             .stops
             .iter()
-            .position(|(s, _)| *s == Stop::SecurityUpdates)
+            .position(|(s, _)| *s == Stop::NewVersions)
             .map_or(0, |i| i + 1);
         let (kept, end) = (first + before.min(count), first + before);
         let added = (before..count).map(|i| (Stop::Site(i), cx.focus_handle().tab_stop(true)));
@@ -223,6 +225,7 @@ impl Chrome {
             "enter" | "space" => match stop {
                 Stop::Mode | Stop::Engine => {}
                 Stop::SecurityUpdates => self.toggle_security_updates(cx),
+                Stop::NewVersions => self.toggle_new_versions(cx),
                 Stop::Site(index) => self.forget_site(index, cx),
                 Stop::ClearData => self.send(Command::ClearBrowsingData, cx),
                 Stop::Done => self.finish_settings(cx),
@@ -248,6 +251,11 @@ impl Chrome {
     fn toggle_security_updates(&mut self, cx: &mut Context<Self>) {
         let enabled = !self.state.security_updates;
         self.send(Command::SetSecurityUpdates { enabled }, cx);
+    }
+
+    fn toggle_new_versions(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.new_versions;
+        self.send(Command::SetNewVersions { enabled }, cx);
     }
 
     fn forget_site(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -348,7 +356,7 @@ impl Chrome {
                     )
                     .when(first_run, |d| {
                         d.child(self.hint(
-                            "Three choices, then you can browse. Change them any time in \
+                            "Four choices, then you can browse. Change them any time in \
                              Settings (Ctrl+,).",
                         ))
                     }),
@@ -367,6 +375,7 @@ impl Chrome {
                     )),
             )
             .child(self.security_updates(cx))
+            .child(self.new_versions(cx))
             .when(!first_run && !self.state.site_devices.is_empty(), |d| {
                 d.child(self.sites(cx))
             })
@@ -531,23 +540,47 @@ impl Chrome {
                             five hours; Google sees your IP address, browser version, \
                             language and basic facts about your computer. Starts after a \
                             restart, stops at once.";
+        let (stop, on) = (Stop::SecurityUpdates, self.state.security_updates);
+        let toggle = Self::toggle_security_updates;
+        self.switch("security-updates", LABEL, TEXT, stop, on, toggle, cx)
+    }
+
+    /// The "New versions" switch (#191) with what it sends and where.
+    fn new_versions(&self, cx: &Context<Self>) -> impl IntoElement {
+        const LABEL: &str = "New versions";
+        const TEXT: &str = "Asks GitHub at once, at every start and once a day whether there is a newer \
+                            Suvo, and tells you in the sidebar; GitHub sees your IP address and \
+                            browser version. You install it yourself.";
+        let (stop, on) = (Stop::NewVersions, self.state.new_versions);
+        let toggle = Self::toggle_new_versions;
+        self.switch("new-versions", LABEL, TEXT, stop, on, toggle, cx)
+    }
+
+    /// A setting that is on or off, with a text under its name.
+    #[allow(clippy::too_many_arguments)]
+    fn switch(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        text: &'static str,
+        stop: Stop,
+        on: bool,
+        toggle: fn(&mut Self, &mut Context<Self>),
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = &self.theme;
         let look = self.look();
-        let on = self.state.security_updates;
-        let handle = self
-            .settings
-            .as_ref()
-            .and_then(|s| s.handle(Stop::SecurityUpdates));
+        let handle = self.settings.as_ref().and_then(|s| s.handle(stop));
         let (width, height) = (t.size.icon_button, t.size.icon);
         let knob = height - 4.0;
         div()
-            .id("security-updates")
-            .debug_selector(|| "security-updates".into())
+            .id(id)
+            .debug_selector(move || id.into())
             .when_some(handle, |d, h| d.track_focus(h))
             .role(Role::Switch)
             .aria_toggled(on.into())
-            .aria_label(LABEL)
-            .aria_description(TEXT)
+            .aria_label(label)
+            .aria_description(text)
             .flex()
             .items_center()
             .gap(px(16.))
@@ -560,13 +593,13 @@ impl Chrome {
             .border(px(look.ring_width))
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(look.ring))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_security_updates(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
             .child(
-                self.section(LABEL)
+                self.section(label)
                     .gap(px(4.))
                     .flex_1()
                     .min_w_0()
-                    .child(self.hint(TEXT)),
+                    .child(self.hint(text)),
             )
             .child(
                 div()

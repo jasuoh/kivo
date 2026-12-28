@@ -26,6 +26,10 @@ pub struct State {
     /// certificate data from Google. Off by default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub security_updates: bool,
+    /// The user wants to hear of new versions (#191): the browser asks GitHub for the list of
+    /// releases. Off by default; written to the session only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_versions: bool,
     /// The storage of every space without its own ([`Space::storage`]); `None` is the engine's
     /// default one. Clearing the shared site data replaces it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,6 +296,10 @@ pub enum Command {
     /// Turn security updates (CRLSet, certificate data) on or off (#29). Off stops new requests at
     /// once; on takes effect at the next start.
     SetSecurityUpdates {
+        enabled: bool,
+    },
+    /// Turn the question for new versions on or off (#191); takes effect at once.
+    SetNewVersions {
         enabled: bool,
     },
     /// Download the shield's filter lists now (#82). The only thing that ever downloads them.
