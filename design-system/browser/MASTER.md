@@ -101,7 +101,8 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   while the pointer rests on a tile.
 - Command bar: `command_bar_width` 560 px, centred over the card, its top at
   `command_bar_top` (18 %) of the card height, at most `command_bar_rows` (8) suggestions.
-  Order: what was typed, open tabs, bookmarks, history (at most 3 each of the last two), then
+  Order: what was typed (after up to 3 open tabs whose title or host starts with it, if it would be a
+  search), open tabs, bookmarks, history (at most 3 each of the last two), then
   actions. Tab, bookmark and history rows show their kind in words (`small`, `ink_3`) before
   the URL, next to their icon (arrow, star, clock).
 - Find bar: at the top right of the tab's slot, 8 px from its edges, 60 % of `command_bar_width`, on
@@ -171,7 +172,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
 - Tab moves through all controls (Shift+Tab back); Enter or Space activates; on a tab row
   ↑/↓ move and Delete closes.
 - Command bar: ↑/↓ (or Tab) choose a suggestion, Enter runs it, Esc closes; focus returns to
-  where it was. Clicking outside closes it.
+  where it was. Clicking outside closes it. While nothing is typed no row is chosen, so Enter does
+  nothing. A chosen row stays chosen when a page changes its title meanwhile.
 - Every control has an accessible role and name (GPUI AccessKit: `role`, `aria_label`).
 - Find bar (Ctrl+F): typing searches, Enter and Shift+Enter go to the next and previous match, Esc
   closes and gives the focus back to the page. The page gets Ctrl+F first, so it is not reserved.

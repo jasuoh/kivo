@@ -94,7 +94,9 @@ the browser.** Therefore:
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
-  stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+  stored URL, through `resolve_input`. A page title is a plain-text label, never a command. It can put
+  its open tab before the search row, if it starts with what the user types, but only when the
+  user types: a title that changes later never changes the row that Enter runs.
 - **Settings are the chrome's own (#11).** The settings page and the first-run screen are drawn by
   the chrome, never a web page: no URL opens them, and a page can neither read nor change a
   setting. The first-run screen covers the window and takes every key until the user is done. The
