@@ -16,7 +16,7 @@ use crate::types::{Bookmark, State};
 #[derive(Debug)]
 pub struct Loaded {
     pub state: State,
-    /// Something in the files could not be read and was left out.
+    /// Something in the files was left out, mostly because it could not be read.
     pub damaged: bool,
     /// To run before the first [`State::save`].
     pub repair: Repair,
@@ -62,13 +62,19 @@ impl State {
         if written.is_none_or(|w| !same_bookmarks(self, w)) {
             bookmarks::save(self, path)?;
         }
-        if written.is_none_or(|w| w.spaces.iter().any(|s| !self.has_space(&s.id))) {
-            bookmarks::forget_deleted(self, path)?;
-        }
         // The parent directory is not fsynced after the rename, so a crash right after a save
         // may bring back the previous session file. That is acceptable: it is complete, only
         // one change older.
         write_atomic(path, &serde_json::to_vec_pretty(self)?)
+    }
+
+    /// After [`State::save`]: if a space of `written`, the state before, is gone, deletes the copies
+    /// and backups that hold its bookmarks.
+    pub fn forget_deleted_spaces(&self, path: &Path, written: &State) -> io::Result<()> {
+        if written.spaces.iter().all(|s| self.has_space(&s.id)) {
+            return Ok(());
+        }
+        bookmarks::forget_deleted(self, path)
     }
 
     /// Reads the state from `path` and the bookmarks next to it, and writes nothing. A missing file

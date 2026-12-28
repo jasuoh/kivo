@@ -276,6 +276,8 @@ fn a_deleted_space_leaves_no_bookmarks_behind() {
     let space_id = state.spaces[1].id.clone();
     state.apply(Command::DeleteSpace { space_id }).unwrap();
     profile.save(&state, Some(&written));
+    let path = profile.path("session.json");
+    state.forget_deleted_spaces(&path, &written).unwrap();
     for name in profile.names() {
         let text = fs::read_to_string(profile.path(&name)).unwrap();
         assert!(!text.contains("b.example"), "{name}: {text}");
@@ -283,34 +285,25 @@ fn a_deleted_space_leaves_no_bookmarks_behind() {
 }
 
 #[test]
-fn a_space_deleted_by_an_older_version_does_not_leave_its_bookmarks_to_another() {
-    let profile = Profile::new();
-    let state = two_spaces();
-    profile.save(&state, None);
-    profile.load();
-    profile.edit("session.json", |json| {
-        json["spaces"].as_array_mut().unwrap().pop();
-        json["activeSpaceId"] = json["spaces"][0]["id"].clone();
-    });
-    let read = profile.load().state;
-    assert_eq!(read.spaces, state.spaces[..1]);
-    for name in profile.names() {
-        let text = fs::read_to_string(profile.path(&name)).unwrap();
-        assert!(!text.contains("b.example"), "{name}: {text}");
+fn bookmarks_of_a_space_the_session_lacks_go_to_no_other_space_but_to_the_backup() {
+    // Also when the space that is left has no bookmarks.
+    for first in [vec![mark("a")], vec![]] {
+        let profile = Profile::new();
+        let mut state = two_spaces();
+        state.spaces[0].bookmarks = first;
+        profile.save(&state, None);
+        profile.load();
+        profile.edit("session.json", |json| {
+            json["spaces"].as_array_mut().unwrap().pop();
+            json["activeSpaceId"] = json["spaces"][0]["id"].clone();
+        });
+        let read = profile.load();
+        assert_eq!(read.state.spaces, state.spaces[..1]);
+        assert!(read.damaged);
+        let backup = profile.json("bookmarks.json.bak").to_string();
+        assert!(backup.contains("b.example"));
+        assert!(!profile.load().damaged, "said once");
     }
-}
-
-#[test]
-fn a_session_put_back_from_its_backup_keeps_the_bookmarks() {
-    let profile = Profile::new();
-    let state = two_spaces();
-    profile.save(&state, None);
-    let good = fs::read(profile.path("session.json")).unwrap();
-    fs::write(profile.path("session.json"), "{").unwrap();
-    profile.load();
-    fs::write(profile.path("session.json"), good).unwrap();
-    let read = profile.load().state;
-    assert_eq!(read.spaces[0].bookmarks.len(), 2);
 }
 
 #[test]
@@ -338,6 +331,12 @@ fn lost_bookmarks_come_back_from_a_copy() {
     let read = profile.load();
     assert!(read.damaged);
     assert_eq!(read.state, state);
+
+    // Not even a copy: said once, too.
+    fs::remove_file(profile.path("bookmarks.json")).unwrap();
+    fs::write(profile.path("bookmarks.json.copy"), "damaged").unwrap();
+    assert!(profile.load().damaged);
+    assert!(!profile.load().damaged);
 }
 
 #[test]

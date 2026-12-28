@@ -32,7 +32,8 @@ pub(crate) fn save(state: &State, session: &Path) -> io::Result<()> {
         .map(|s| (s.id.as_str(), &s.bookmarks[..]))
         .collect();
     let path = file(session);
-    if marks.is_empty() && !path.try_exists()? {
+    // Once there were bookmarks the file stays: without it, `load` takes a copy.
+    if marks.is_empty() && !path.exists() && !copy_path(&path, ".copy", 0).exists() {
         return Ok(());
     }
     write_atomic(&path, &serde_json::to_vec(&marks)?)
@@ -64,20 +65,19 @@ pub(crate) fn forget_deleted(state: &State, session: &Path) -> io::Result<()> {
 /// What [`load`] found, and what [`Found::repair`] has to do about it.
 #[derive(Debug, Default)]
 pub(crate) struct Found {
-    /// The file, or a part of it, could not be read, or it is gone.
+    /// The file is gone, or something in it was left out.
     pub damaged: bool,
     /// The bookmarks in the state are not what the file holds.
     pub changed: bool,
-    /// Bookmarks of spaces that were deleted were left out.
-    dropped: bool,
     /// What the file held, to keep as a copy, or as a backup if it is damaged.
     keep: Option<Vec<u8>>,
 }
 
 /// Gives the spaces of `state` their bookmarks; only reads. Those that the state already has come
 /// from a session of an older version, which kept them there. Bookmarks of a space that is not in
-/// the state go to the first one if the session was lost (`session_lost`) or is another one, which
-/// has none of the spaces. Otherwise the space was deleted, by an older version.
+/// the state go to the first one if the session was lost (`session_lost`). Otherwise an older version
+/// deleted the space, or the session that has it was never written: no other space gets them, and
+/// the file is kept as a backup.
 pub(crate) fn load(state: &mut State, session: &Path, session_lost: bool) -> io::Result<Found> {
     let mut found = Found {
         changed: state.spaces.iter().any(|s| !s.bookmarks.is_empty()),
@@ -96,31 +96,29 @@ pub(crate) fn load(state: &mut State, session: &Path, session_lost: bool) -> io:
         }
         Err(e) => return Err(e),
     };
-    let bytes_or_none = bytes.as_deref().unwrap_or_default();
-    let stored = match serde_json::from_slice::<BySpace>(bytes_or_none) {
+    let held = bytes.as_deref().unwrap_or_default();
+    let stored = match serde_json::from_slice::<BySpace>(held) {
         Ok(stored) => {
-            if !stored.is_empty() && copies().next() != bytes {
+            let unknown = stored.keys().any(|id| !state.has_space(id));
+            found.changed |= unknown;
+            found.damaged = unknown && !session_lost;
+            if found.damaged || (!stored.is_empty() && copies().next() != bytes) {
                 found.keep = bytes;
             }
             stored
         }
         Err(_) => {
             (found.damaged, found.changed) = (true, true);
-            let stored = readable(bytes_or_none)
+            let stored = readable(held)
                 .or_else(|| copies().find_map(|copy| serde_json::from_slice(&copy).ok()));
             found.keep = bytes;
             stored.unwrap_or_default()
         }
     };
-    let adopt = session_lost || !stored.keys().any(|id| state.has_space(id));
     for (space_id, marks) in stored {
         let index = state.spaces.iter().position(|s| s.id == space_id);
-        if index.is_none() {
-            found.changed = true;
-            if !adopt {
-                found.dropped = true;
-                continue;
-            }
+        if index.is_none() && !session_lost {
+            continue;
         }
         let Some(space) = state.spaces.get_mut(index.unwrap_or(0)) else {
             continue;
@@ -150,9 +148,6 @@ impl Found {
         }
         if self.changed {
             save(state, session)?;
-        }
-        if self.dropped {
-            forget_deleted(state, session)?;
         }
         Ok(())
     }

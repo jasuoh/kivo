@@ -44,7 +44,9 @@ impl Files {
         if *written == state && !self.partly {
             return true;
         }
-        let result = state.save(&self.path, (!self.partly).then_some(written));
+        let result = state
+            .save(&self.path, (!self.partly).then_some(written))
+            .and_then(|()| state.forget_deleted_spaces(&self.path, written));
         self.partly = result.is_err();
         match result {
             Ok(()) => self.written = Some(state),
@@ -298,6 +300,39 @@ mod tests {
         session.save(&before);
         let (_, read) = Session::open(path);
         assert!(read.spaces[0].bookmarks.is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_costs_no_backup() {
+        let dir = temp("backup");
+        let path = dir.0.join("session.json");
+        fs::write(dir.0.join("bookmarks.json"), "damaged").unwrap();
+        let (mut session, mut state) = Session::open(path.clone());
+        session.repair();
+        let tmp = dir.0.join("session.json.tmp");
+        fs::create_dir(&tmp).unwrap();
+        new_tab(&mut state, "https://a.example/");
+        session.save(&state);
+        fs::remove_dir(&tmp).unwrap();
+        session.save(&state);
+        assert!(path.exists());
+        let backup = fs::read_to_string(dir.0.join("bookmarks.json.bak")).unwrap();
+        assert_eq!(backup, "damaged");
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_repaired_is_left_alone() {
+        let dir = temp("no-repair");
+        let path = dir.0.join("session.json");
+        fs::write(&path, "{ broken").unwrap();
+        fs::create_dir(dir.0.join("session.json.bak.tmp")).unwrap();
+        let (mut session, mut state) = Session::open(path.clone());
+        session.repair();
+        assert_eq!(session.take_notice(), Some(NOT_SAVED));
+        new_tab(&mut state, "https://a.example/");
+        assert!(!session.changed(&state));
+        session.save(&state);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
     }
 
     #[test]

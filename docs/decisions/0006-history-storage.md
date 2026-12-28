@@ -36,4 +36,5 @@ running version did not know used to reset the whole session, bookmarks included
 when bookmarks changed; the last three versions stay as copies, because bookmarks, unlike tabs, cannot be
 found again. A session of an older version is converted at the first start. An older version started later
 does not see the bookmarks but leaves the file alone. At the next start of this version those added there
-are merged, those of a space deleted there are deleted, and those removed one by one come back.
+are merged, those of a space deleted there stay only in the backup (`bookmarks.json.bak`), and those
+removed one by one come back.
