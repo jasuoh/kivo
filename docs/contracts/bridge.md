@@ -420,8 +420,11 @@ requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `Shortcut`
-(find, reload, zoom, print, back or forward: a shortcut the page did not use), `PrintRequested` (`window.print()`, only
-after a click or key press, as for a download; a page in a hidden tab gets no dialog), `PrintReady` (the page as an open PDF file, already deleted from the disk), `Crashed` (the renderer died: a toast; the page is never reloaded on its
+(find, reload, zoom, print, back or forward: a shortcut the page did not use), `PrintRequested` (`window.print()` or
+a frame's, only after the user did something in the tab: a click, a key press or an address opened, one
+dialog each, as for a download; also the answer to `Print`. The page's script waits until the app has
+Chromium write the PDF, which the app gets as an open file already deleted from the disk, or drops the
+request, as for a hidden tab or while another dialog is open), `Crashed` (the renderer died: a toast; the page is never reloaded on its
 own) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the

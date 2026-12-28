@@ -183,6 +183,7 @@ fn required_features_are_disabled() {
         "NetworkTimeServiceQuerying",
         "AimServerRequestOnStartupEnabled",
         "ApiGlicPrivate",
+        "EnableOopPrintDrivers",
         "TranslateRankerEnforcement",
         "TranslateRankerQuery",
     ] {

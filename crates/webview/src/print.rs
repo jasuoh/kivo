@@ -1,12 +1,14 @@
-//! Printing: Chromium writes the page as a PDF, which the app hands to the system's print dialog.
+//! Printing: Chromium writes what is to be printed as a PDF, which the app hands to the system's print
+//! dialog. The same way for Ctrl+P and `window.print()`, so a page that prints a frame, or changes
+//! itself for the print, gets what it asked for: its script waits until the PDF is written.
 
-use std::fs::{DirBuilder, File};
-use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::fs::File;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use cef::*;
+use futures::channel::oneshot;
 
 use crate::page::{Event, Page, Shared, lock};
 
@@ -33,63 +35,75 @@ fn paper_locale() -> String {
         .unwrap_or_default()
 }
 
-/// A new folder only this user can read.
-fn private_dir() -> std::io::Result<PathBuf> {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |t| t.subsec_nanos());
-    let name = format!("suvo-print-{}-{number}-{nanos}", std::process::id());
-    let dir = std::env::temp_dir().join(name);
-    // Fails if anything has this name already, a link too.
-    DirBuilder::new().mode(0o700).create(&dir)?;
-    Ok(dir)
+const DPI: i32 = 300;
+
+fn fill(settings: &mut PrintSettings) {
+    let (width, height) = paper(&paper_locale());
+    let width = (width * f64::from(DPI)) as i32;
+    let height = (height * f64::from(DPI)) as i32;
+    settings.set_dpi(DPI);
+    settings.set_printer_printable_area(
+        Some(&Size { width, height }),
+        Some(&Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }),
+        1,
+    );
+    // Chromium waits forever for a printer without a name.
+    settings.set_device_name(Some(&CefString::from("PDF")));
+    settings.set_color_model(ColorModel::COLOR);
+    settings.set_copies(1);
+}
+
+/// What was printed: the PDF, already deleted from the disk, and its title.
+pub struct Printed {
+    pub file: File,
+    pub title: String,
+}
+
+/// Something to print, before Chromium writes it: [`PrintRequest::write`], or drop it to cancel. A
+/// page that called `window.print()` waits for either.
+pub struct PrintRequest(Mutex<Option<(PrintDialogCallback, oneshot::Receiver<Printed>)>>);
+
+impl PrintRequest {
+    /// Has Chromium write the PDF. `None` if it could not, or for a second call. The page may be
+    /// closed meanwhile: a window opened only to print something closes itself.
+    pub async fn write(&self) -> Option<Printed> {
+        let (callback, printed) = lock(&self.0).take()?;
+        match print_settings_create() {
+            Some(mut settings) => {
+                fill(&mut settings);
+                callback.cont(Some(&mut settings));
+            }
+            None => callback.cancel(),
+        }
+        printed.await.ok()
+    }
+}
+
+impl std::fmt::Debug for PrintRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PrintRequest")
+    }
+}
+
+impl Drop for PrintRequest {
+    fn drop(&mut self) {
+        if let Some((callback, _)) = lock(&self.0).take() {
+            callback.cancel();
+        }
+    }
 }
 
 impl Page {
-    /// Writes the page as a PDF; [`Event::PrintReady`] follows.
+    /// Prints the page: [`Event::PrintRequested`] follows once it is laid out.
     pub fn print(&self) {
-        let dir = match private_dir() {
-            Ok(dir) => dir,
-            Err(error) => {
-                eprintln!("webview: no folder to print to: {error}");
-                self.0.send(Event::PrintReady(None));
-                return;
-            }
-        };
-        let Some(host) = self.host() else {
-            let _ = std::fs::remove_dir(&dir);
-            self.0.send(Event::PrintReady(None));
-            return;
-        };
-        let path = CefString::from(dir.join("page.pdf").to_string_lossy().as_ref());
-        let (paper_width, paper_height) = paper(&paper_locale());
-        let settings = PdfPrintSettings {
-            paper_width,
-            paper_height,
-            prefer_css_page_size: 1,
-            ..Default::default()
-        };
-        let mut done = PdfDone::new(self.0.clone(), dir);
-        host.print_to_pdf(Some(&path), Some(&settings), Some(&mut done));
-    }
-}
-
-wrap_pdf_print_callback! {
-    struct PdfDone {
-        shared: Arc<Shared>,
-        dir: PathBuf,
-    }
-
-    impl PdfPrintCallback {
-        fn on_pdf_print_finished(&self, _path: Option<&CefString>, ok: i32) {
-            let file = (ok == 1).then(|| File::open(self.dir.join("page.pdf")).ok()).flatten();
-            // The open file stays readable; nothing of the page stays on the disk.
-            if let Err(error) = std::fs::remove_dir_all(&self.dir) {
-                eprintln!("webview: cannot delete the printed page: {error}");
-            }
-            self.shared.send(Event::PrintReady(file.map(Arc::new)));
+        if let Some(host) = self.host() {
+            self.0.print_asked.store(true, Ordering::SeqCst);
+            host.print();
         }
     }
 }
@@ -108,40 +122,70 @@ wrap_print_handler! {
             settings: Option<&mut PrintSettings>,
             get_defaults: i32,
         ) {
-            const DPI: i32 = 300;
-            let Some(settings) = settings.filter(|_| get_defaults == 1) else {
-                return;
-            };
-            let (width, height) = paper(&paper_locale());
-            let width = (width * f64::from(DPI)) as i32;
-            let height = (height * f64::from(DPI)) as i32;
-            settings.set_dpi(DPI);
-            settings.set_printer_printable_area(
-                Some(&Size { width, height }),
-                Some(&Rect { x: 0, y: 0, width, height }),
-                1,
-            );
+            if let Some(settings) = settings.filter(|_| get_defaults == 1) {
+                fill(settings);
+            }
         }
 
-        /// `window.print()`: always cancelled here; the app prints the page as for Ctrl+P. Like a
-        /// download it takes a click or key press, so a page cannot open the dialog in a loop.
+        /// In place of Chromium's dialog. Unless the user asked the browser to print, it takes a
+        /// gesture like a download, so a page cannot open the dialog in a loop.
         fn on_print_dialog(
             &self,
             _browser: Option<&mut Browser>,
             _has_selection: i32,
-            _callback: Option<&mut PrintDialogCallback>,
+            callback: Option<&mut PrintDialogCallback>,
         ) -> i32 {
-            if lock(&self.shared.gesture).allow(std::time::Instant::now()) {
-                self.shared.send(Event::PrintRequested);
+            let asked = self.shared.print_asked.swap(false, Ordering::SeqCst);
+            let allowed = asked || lock(&self.shared.gesture).allow(Instant::now());
+            let Some(callback) = callback.filter(|_| allowed) else {
+                return 0;
+            };
+            let (done, printed) = oneshot::channel();
+            *lock(&self.shared.printing) = Some(done);
+            let request = PrintRequest(Mutex::new(Some((callback.clone(), printed))));
+            self.shared.send(Event::PrintRequested(Arc::new(request)));
+            1
+        }
+
+        /// The PDF is written, in a file only this user can read.
+        fn on_print_job(
+            &self,
+            _browser: Option<&mut Browser>,
+            document_name: Option<&CefString>,
+            pdf_file_path: Option<&CefString>,
+            _callback: Option<&mut PrintJobCallback>,
+        ) -> i32 {
+            let path = pdf_file_path.map(ToString::to_string).unwrap_or_default();
+            let title = document_name.map(ToString::to_string).unwrap_or_default();
+            let done = lock(&self.shared.printing).take();
+            match (take_file(&path), done) {
+                (Ok(file), Some(done)) => {
+                    let _ = done.send(Printed { file, title });
+                }
+                (Ok(_), None) => {}
+                (Err(error), _) => eprintln!("webview: cannot read the printed page: {error}"),
             }
+            // Chromium has nothing more to do.
             0
+        }
+
+        /// The end of every print, also a cancelled or failed one.
+        fn on_print_reset(&self, _browser: Option<&mut Browser>) {
+            lock(&self.shared.printing).take();
         }
     }
 }
 
+/// Opens the file and deletes it: it stays readable, but nothing of the page stays on the disk.
+fn take_file(path: &str) -> std::io::Result<File> {
+    let file = File::open(path);
+    std::fs::remove_file(path)?;
+    file
+}
+
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Read;
 
     use super::*;
 
@@ -156,11 +200,14 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_is_new_and_private() {
-        let (a, b) = (private_dir().unwrap(), private_dir().unwrap());
-        assert_ne!(a, b);
-        assert_eq!(a.metadata().unwrap().permissions().mode() & 0o777, 0o700);
-        std::fs::remove_dir(a).unwrap();
-        std::fs::remove_dir(b).unwrap();
+    fn the_printed_file_is_gone_and_still_readable() {
+        let path = std::env::temp_dir().join(format!("suvo-print-test-{}", std::process::id()));
+        std::fs::write(&path, "page").unwrap();
+        let mut text = String::new();
+        let mut file = take_file(path.to_str().unwrap()).unwrap();
+        assert!(!path.exists());
+        file.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "page");
+        assert!(take_file(path.to_str().unwrap()).is_err());
     }
 }

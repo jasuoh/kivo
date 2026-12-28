@@ -29,8 +29,9 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
-    printing     Ctrl+P and a click on a page's print button open the system's print dialog, a page
-                 alone does not, for a PDF there is a notice, and no PDF of the page stays behind
+    printing     Ctrl+P (in a PDF too) and a click on a page's print button open the system's print
+                 dialog with what is to be printed, a frame or a new window too, and no file with it
+                 stays behind; a page alone opens no dialog
 
 `certificate` needs `openssl`. `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
 (xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
@@ -46,6 +47,7 @@ import ctypes
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import ssl
@@ -152,10 +154,22 @@ PAGES = {
         const w = window.open('about:blank');
         w.eval('setInterval(() => fetch(`' + parent.location.origin +
           '/beat/blank?${{document.visibilityState}}`), 200)')&quot;>open</div>"></iframe>""",
-    "/print": f"""<title>print</title><div {FILL} onclick="window.print()">print</div><script>
-        const act = command => {{
-          if (command == 'print') {{ window.print(); fetch('/asked') }}
+    # A click does what the check's command says; `/three` has three pages to print, this one one.
+    "/print": f"""<title>print</title><iframe src=/three></iframe><div {FILL}>print</div><script>
+        const text = '<title>window</title>one<p style="break-before:page">two';
+        let command = '';
+        document.querySelector('div').onclick = () => {{
+          if (command == 'frame') return frames[0].print();
+          if (command != 'window') return window.print();
+          const w = window.open();
+          w.document.write(text); w.document.close(); w.print(); w.close();
+        }};
+        const act = now => {{
+          command = now;
+          if (now == 'print') {{ window.print(); fetch('/asked') }}
         }}</script>""" + BEAT,
+    "/three": """<title>three</title>one<p style="break-before:page">two
+        <p style="break-before:page">three""",
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
@@ -193,7 +207,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         "image/svg+xml")
         elif path == "/file.pdf":
             self.answer("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-                        "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                        "2 0 obj<</Type/Pages/Kids[3 0 R 3 0 R]/Count 2>>endobj\n"
                         "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\n"
                         "trailer<</Root 1 0 R>>\n%%EOF", "application/pdf")
         elif path == "/worker.js":
@@ -778,6 +792,21 @@ def framed(browser: Browser, site: Site) -> None:
     check("choose after a frame navigated: nothing arrives", site.count("/got") == 1)
 
 
+def printed_pages(browser: Browser) -> int:
+    """How many pages the PDF has that the print dialog got. No name leads to it any more."""
+    for file in Path(f"/proc/{browser.process.pid}/fd").iterdir():
+        try:
+            if not str(file.readlink()).endswith(" (deleted)") or not file.is_file():
+                continue
+            with file.open("rb") as pdf:
+                data = pdf.read()
+        except OSError:
+            continue  # closed meanwhile
+        if data.startswith(b"%PDF"):
+            return len(re.findall(rb"/Type\s*/Page\b", data))
+    raise CheckError("the browser holds no deleted PDF")
+
+
 def printing(browser: Browser, site: Site) -> None:
     def close() -> None:
         answer_dialog(browser, None)
@@ -793,21 +822,24 @@ def printing(browser: Browser, site: Site) -> None:
     browser.click_until("a click on the page's button opened no print dialog", dialogs)
     close()
     check("a page prints after a click", True)
+    for site.command, pages in [("frame", 3), ("window", 2)]:
+        time.sleep(1)
+        browser.click_until(f"no print dialog for a {site.command}", dialogs)
+        check(f"a page prints a {site.command} of its own", printed_pages(browser) == pages)
+        close()
     browser.key("ctrl+p")
     browser.wait("Ctrl+P opened no print dialog", dialogs, 10)
+    check("Ctrl+P prints the page", printed_pages(browser) == 1)
     close()
-    check("Ctrl+P prints", True)
-    left = list(Path(tempfile.gettempdir()).glob(f"suvo-print-{browser.process.pid}-*"))
-    check("no PDF of the page stays behind", not left)
     browser.key("ctrl+l")
     xdotool("type", f"127.0.0.1:{site.server_address[1]}/file.pdf")
     browser.key("Return")
     browser.wait("the PDF never loaded", lambda: site.count("/file.pdf"))
     time.sleep(3)
-    check("no notice before", not notice_shown())
     browser.key("ctrl+p")
-    browser.wait("no notice for a PDF", notice_shown, 10)
-    check("a PDF gets a notice and no dialog", not dialogs())
+    browser.wait("no print dialog for a PDF", dialogs, 10)
+    check("Ctrl+P prints a PDF, not the viewer around it", printed_pages(browser) == 2)
+    answer_dialog(browser, None)
 
 
 def portal_missing() -> str | None:

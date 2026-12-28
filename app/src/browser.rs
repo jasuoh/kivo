@@ -26,7 +26,7 @@ use suvo_model::{
 use suvo_webview::policy::DropRefused;
 use suvo_webview::{
     ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
-    NotificationRequest, PageShortcut, SignIn, VimAction, VimMode, WebView,
+    NotificationRequest, PageShortcut, PrintRequest, Printed, SignIn, VimAction, VimMode, WebView,
 };
 
 use crate::filters::FilterLists;
@@ -71,6 +71,12 @@ struct DownloadPage {
     /// Dropping it closes the browser, which cancels the download.
     _view: Entity<WebView>,
     _events: Subscription,
+}
+
+/// A page being printed: Chromium writes it, then the system's dialog is open.
+struct Printing {
+    tab_id: String,
+    dialog: bool,
 }
 
 pub struct Browser {
@@ -125,8 +131,8 @@ pub struct Browser {
     /// The open system file dialog, one at a time: the tab whose page asked, and where the choice
     /// goes (`None` once that page is gone).
     choosing: Option<(String, Option<FileChooser>)>,
-    /// The tab whose page is being printed, until the print dialog is closed.
-    printing: Option<String>,
+    /// What is being printed, until the print dialog is closed.
+    printing: Option<Printing>,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
     /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
@@ -542,7 +548,7 @@ impl Browser {
                     fullscreen: self.fullscreen.contains(*id),
                     dialog: self.dialogs.contains_key(*id)
                         || self.choosing.as_ref().is_some_and(|(tab, _)| tab == *id)
-                        || self.printing.as_ref() == Some(*id)
+                        || self.printing.as_ref().is_some_and(|p| p.tab_id == **id)
                         || self.device_requests.contains_key(*id)
                         || self.notification_requests.contains_key(*id),
                     capturing: self.devices_in_use.contains_key(*id),
@@ -673,7 +679,7 @@ impl Browser {
             Effect::ReloadUncached { tab_id } => {
                 self.with_page(&tab_id, cx, |p| p.reload_uncached())
             }
-            Effect::Print { tab_id } => self.print(&tab_id, cx),
+            Effect::Print { tab_id } => self.with_page(&tab_id, cx, |p| p.print()),
             Effect::Zoom { tab_id, zoom } => self.with_page(&tab_id, cx, |p| match zoom {
                 Zoom::In => p.zoom_in(),
                 Zoom::Out => p.zoom_out(),
@@ -1071,15 +1077,8 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
                 return;
             }
-            Event::PrintRequested => {
-                // Only a page the user sees.
-                if visible_tabs(&self.state).iter().any(|id| id == tab_id) {
-                    self.print(tab_id, cx);
-                }
-                return;
-            }
-            Event::PrintReady(file) => {
-                self.show_print_dialog(tab_id, file.clone(), window, cx);
+            Event::PrintRequested(request) => {
+                self.print(tab_id, request.clone(), window, cx);
                 return;
             }
             Event::Shortcut(shortcut) => {
@@ -1341,45 +1340,45 @@ impl Browser {
         .detach();
     }
 
-    /// Prints the page of `tab_id`: `Event::PrintReady` follows. One at a time.
-    fn print(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if self.printing.is_some() {
-            self.notify_user("Close the open print dialog first.", cx);
-            return;
-        }
-        let Some(page) = self.pages.get(tab_id) else {
-            return;
-        };
-        if page.view.read(cx).page().is_pdf() {
-            // Chromium would print its viewer around the document, not the document.
-            let notice = "Suvo cannot print PDF files yet. Download it and print it from another \
-                          program.";
-            self.notify_user(notice, cx);
-            return;
-        }
-        self.printing = Some(tab_id.to_owned());
-        self.with_page(tab_id, cx, |p| p.print());
-    }
-
-    fn show_print_dialog(
+    /// Has Chromium write what a page wants to print and opens the system's dialog for it. Only for a
+    /// page the user sees, and one at a time; else dropping the request cancels it.
+    fn print(
         &mut self,
         tab_id: &str,
-        file: Option<Arc<std::fs::File>>,
+        request: Arc<PrintRequest>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(file) = file else {
-            self.printing = None;
-            self.notify_user("The page could not be printed.", cx);
+        if !visible_tabs(&self.state).iter().any(|id| id == tab_id) {
             return;
-        };
+        }
+        if let Some(printing) = &self.printing {
+            let notice = if printing.dialog {
+                "Close the open print dialog first."
+            } else {
+                "Another page is still being printed."
+            };
+            self.notify_user(notice, cx);
+            return;
+        }
+        self.printing = Some(Printing {
+            tab_id: tab_id.to_owned(),
+            dialog: false,
+        });
         let parent = suvo_chrome::x11_window(window);
-        let title = self
-            .state
-            .tab_mut(tab_id)
-            .map(|tab| tab.title.clone())
-            .unwrap_or_default();
         cx.spawn(async move |this, cx| {
+            let printed = request.write().await;
+            let writing_ended = this.update(cx, |this, cx| {
+                if printed.is_none() {
+                    this.printing = None;
+                    this.notify_user("The page could not be printed.", cx);
+                } else if let Some(printing) = &mut this.printing {
+                    printing.dialog = true;
+                }
+            });
+            let (Ok(()), Some(Printed { file, title })) = (writing_ended, printed) else {
+                return;
+            };
             let printed = crate::print::print(parent, &title, &file).await;
             this.update(cx, |this, cx| {
                 this.printing = None;
@@ -1485,10 +1484,6 @@ impl Browser {
         // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
             *chooser = None;
-        }
-        // Its PDF may never come. An open dialog only loses its guard against a second one.
-        if self.printing.as_deref() == Some(tab_id) {
-            self.printing = None;
         }
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_vim_label(tab_id, VimLabel::Normal, cx);

@@ -27,7 +27,7 @@ use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
     TITLE_MAX_CHARS,
 };
-use crate::print::PagePrintHandler;
+use crate::print::{PagePrintHandler, PrintRequest, Printed};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield::{self, COLLAPSE_LISTENS};
 use crate::vim::{VimAction, VimMode};
@@ -102,11 +102,9 @@ pub enum Event {
     ContextMenuReset,
     /// The user pressed a shortcut and the page did not use it.
     Shortcut(PageShortcut),
-    /// The page called `window.print()` after a click or key press.
-    PrintRequested,
-    /// The answer to [`Page::print`]: the page as a PDF, already deleted from the disk; `None` if
-    /// Chromium could not write it.
-    PrintReady(Option<Arc<std::fs::File>>),
+    /// Something to print: after [`Page::print`], or the page called `window.print()` after the
+    /// user did something in it.
+    PrintRequested(Arc<PrintRequest>),
     /// The user pressed a key of Vim mode that the browser has to carry out.
     Vim(VimAction),
     /// The link hints to show over the page; empty hides them.
@@ -328,9 +326,10 @@ pub(crate) struct Shared {
     /// The last user gesture (click, key press, typed navigation, sign-in): allows one download
     /// or file chooser.
     pub(crate) gesture: Arc<Mutex<GestureGate>>,
-    /// The document that loads is a PDF, and the one that shows.
-    pdf_coming: AtomicBool,
-    pdf: AtomicBool,
+    /// The user asked the browser to print the page, and Chromium has not begun yet.
+    pub(crate) print_asked: AtomicBool,
+    /// Gets the PDF of the [`PrintRequest`] that is out; dropped without one if there is none.
+    pub(crate) printing: Mutex<Option<futures::channel::oneshot::Sender<Printed>>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -384,8 +383,8 @@ impl Page {
             navigating_to: Mutex::default(),
             sign_in_asked: AtomicBool::new(false),
             gesture: Arc::default(),
-            pdf_coming: AtomicBool::new(false),
-            pdf: AtomicBool::new(false),
+            print_asked: AtomicBool::new(false),
+            printing: Mutex::default(),
         })
     }
 
@@ -481,11 +480,6 @@ impl Page {
         if let Some(b) = self.browser() {
             b.reload();
         }
-    }
-
-    /// Whether the page is a PDF document, shown by Chromium's viewer.
-    pub fn is_pdf(&self) -> bool {
-        self.0.pdf.load(Ordering::SeqCst)
     }
 
     pub fn reload_uncached(&self) {
@@ -1424,8 +1418,7 @@ wrap_load_handler! {
             if main {
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
-                let pdf = self.shared.pdf_coming.swap(false, Ordering::SeqCst);
-                self.shared.pdf.store(pdf, Ordering::SeqCst);
+                self.shared.print_asked.store(false, Ordering::SeqCst);
                 self.shared.send_msg(Msg::NewDocument);
                 self.shared.send(Event::DevicesReset);
                 self.shared.typed.store(false, Ordering::SeqCst);
@@ -1621,22 +1614,6 @@ wrap_resource_request_handler! {
     }
 
     impl ResourceRequestHandler {
-        fn on_resource_response(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            response: Option<&mut Response>,
-        ) -> i32 {
-            if let (Some(request), Some(response)) = (request, response)
-                && request.resource_type() == ResourceType::MAIN_FRAME
-            {
-                let kind = CefString::from(&response.mime_type()).to_string();
-                self.shared.pdf_coming.store(kind == "application/pdf", Ordering::SeqCst);
-            }
-            0
-        }
-
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
@@ -1659,7 +1636,6 @@ wrap_resource_request_handler! {
             });
             if kind == ResourceType::MAIN_FRAME {
                 lock(&shared.blocked).navigation_started();
-                shared.pdf_coming.store(false, Ordering::SeqCst);
                 // Also for each redirect: the last address is the one that may ask.
                 *lock(&shared.navigating_to) = url.clone();
                 if shared.sign_in_asked.swap(false, Ordering::SeqCst) {
