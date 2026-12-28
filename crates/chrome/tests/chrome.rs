@@ -2091,6 +2091,18 @@ async fn a_page_asked_for_outside_the_chrome_is_uncovered(cx: &mut TestAppContex
     h.cx.run_until_parked();
     assert!(!shown(&mut h, "settings") && !h.bar_open());
     assert!(h.cx.update(|window, _| page.is_focused(window)));
+    // Nor does the menu of a tab stay.
+    let row = h.bounds("tab-row-0").center();
+    h.cx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    h.chrome.update_in(h.cx, |c, window, cx| {
+        c.uncover_page(window, cx);
+        c.give_focus(&page, window, cx);
+    });
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h, "tab-menu"));
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
 }
 
 #[gpui::test]
@@ -2125,6 +2137,21 @@ async fn a_page_does_not_end_the_rest_of_the_focus_behind_the_command_bar(cx: &m
     h.cx.simulate_keystrokes("escape");
     let chrome = h.chrome.clone();
     assert!(h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window)));
+}
+
+#[gpui::test]
+async fn a_page_takes_no_key_from_a_tab_menu(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let row = h.bounds("tab-row-0").center();
+    h.cx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.give_focus(&page, window, cx));
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    assert!(!h.cx.update(|window, _| page.is_focused(window)));
 }
 
 #[gpui::test]

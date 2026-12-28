@@ -142,9 +142,10 @@ impl Chrome {
     }
 
     /// The user asked for a page outside the chrome (a click on its notification): closes the
-    /// command bar and the settings, which would keep the keys or cover it. The app calls this
+    /// command bar, a tab's menu and the settings, which would keep the keys or cover it. The app calls this
     /// before it shows and focuses the page.
     pub fn uncover_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_tab_menu(None, window, cx);
         self.close_command_bar(window, cx);
         if self.is_settings_open() {
             self.close_settings(cx);

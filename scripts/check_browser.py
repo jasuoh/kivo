@@ -29,6 +29,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
                  without an address of its own, in a frame of another site than the tab's
     written      a tab whose empty page its opener wrote into stays when it starts a download
     popup        a popup opened while the user types in the command bar gets no key before it closes
+    popup_menu   and one opened under the menu of a tab gets none meant for the menu
     certificate  the warning page about a certificate does not offer "enhanced protection"
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
@@ -723,14 +724,14 @@ def written(browser: Browser, site: Site) -> None:
 
 
 def popup(browser: Browser, site: Site) -> None:
-    def open_behind_the_bar() -> None:
+    def open_behind(open_overlay) -> None:
         browser.click_until("the click never arrived", lambda: site.count("/clicked"))
-        browser.key("ctrl+l")
+        open_overlay()
         browser.wait("the popup never opened", lambda: site.count("/beat/opened?visible"))
         time.sleep(1)
 
     browser.wait("the page never opened", lambda: site.count("/beat/late?visible"), 60)
-    open_behind_the_bar()
+    open_behind(lambda: browser.key("ctrl+l"))
     xdotool("type", "ab")
     time.sleep(1)
     check("a popup takes no key from the command bar", not site.count("/key"))
@@ -743,7 +744,7 @@ def popup(browser: Browser, site: Site) -> None:
     browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
     site.command = ""
     site.hits.clear()
-    open_behind_the_bar()
+    open_behind(lambda: browser.key("ctrl+l"))
     site.command = "close"
     browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
     site.command = ""
@@ -753,13 +754,28 @@ def popup(browser: Browser, site: Site) -> None:
     browser.wait("no shortcut works after the popup closed", lambda: site.count("/late"), 5)
     check("the shortcuts work after a popup closed behind the command bar", True)
     # And once more, but the user goes on typing.
-    open_behind_the_bar()
+    open_behind(lambda: browser.key("ctrl+l"))
     site.command = "close"
     browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
     xdotool("type", f"127.0.0.1:{site.server_address[1]}/typed")
     browser.key("Return")
     browser.wait("the command bar lost the keys to the closed popup", lambda: site.count("/typed"), 5)
     check("the command bar keeps the keys when the popup closes", True)
+
+
+def popup_menu(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/late?visible"), 60)
+    browser.click_until("the click never arrived", lambda: site.count("/clicked"))
+    # The menu of the only tab, first in the sidebar.
+    xdotool("mousemove", "100", "60", "click", "3")
+    browser.wait("the popup never opened", lambda: site.count("/beat/opened?visible"))
+    time.sleep(1)
+    xdotool("key", "a", "Down", "b")
+    time.sleep(1)
+    check("a popup takes no key from the menu of a tab", not site.count("/key"))
+    browser.click_until("a click does not give the popup the keys",
+                        lambda: xdotool("key", "c") or site.count("/key?c"))
+    check("a click gives the popup the keys", True)
 
 
 def certificate(browser: Browser, site: Site) -> None:
@@ -1003,6 +1019,7 @@ CHECKS = {
     origin: ["/origin"],
     written: ["/writer"],
     popup: ["/late"],
+    popup_menu: ["/late"],
     certificate: ["/plain"],
     crash: ["/plain"],
     worker: ["/worker"],

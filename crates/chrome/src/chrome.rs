@@ -1008,11 +1008,12 @@ impl Chrome {
 
     /// Whether an overlay of the chrome has the keyboard: no page may take it, also not a new one.
     pub fn overlay_has_keys(&self) -> bool {
-        self.bar.is_some()
+        self.bar.is_some() || self.tab_menu.is_some()
     }
 
     /// Gives `target` (a page's view, or the chrome if no page is shown) the keyboard focus, or
-    /// leaves it for when the open command bar closes.
+    /// leaves it for when the open command bar closes. An open tab menu keeps it too, and gives it
+    /// back to what had it before.
     pub fn give_focus(
         &mut self,
         target: &FocusHandle,

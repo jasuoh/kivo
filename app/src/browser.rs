@@ -1754,10 +1754,10 @@ impl Browser {
             }
         }
         // A hidden page or its dialog never keeps keyboard focus.
-        let hidden_focused = self
-            .pages
-            .iter()
-            .any(|(id, p)| !visible.contains(id) && p.view.focus_handle(cx).is_focused(window));
+        let hidden_focused = self.pages.iter().any(|(id, p)| {
+            let page = p.view.focus_handle(cx);
+            !visible.contains(id) && self.chrome.read(cx).has_focus(&page, window)
+        });
         let hidden_dialog_focused = self.dialogs.keys().any(|id| {
             !visible.contains(id) && self.chrome.read(cx).is_dialog_focused(id, window, cx)
         });
