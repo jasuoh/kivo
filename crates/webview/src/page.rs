@@ -256,6 +256,7 @@ pub(crate) struct Shared {
     opened_by_page: AtomicBool,
     /// Not on screen: CEF stops painting and the page sees `visibilityState` "hidden".
     hidden: AtomicBool,
+    download_ids: crate::download::DownloadIds,
     /// A certificate was refused since the last load ended.
     certificate_error: AtomicBool,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
@@ -332,6 +333,7 @@ impl Page {
             asking: Mutex::default(),
             menu: Mutex::default(),
             played_audio: AtomicBool::new(false),
+            download_ids: Default::default(),
             certificate_error: AtomicBool::new(false),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
@@ -887,7 +889,10 @@ wrap_client! {
             Some(PageFileChooser::new(self.shared.clone()))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(PageDownloads::new(self.shared.gesture.clone()))
+            Some(PageDownloads::new(
+                self.shared.gesture.clone(),
+                self.shared.download_ids.clone(),
+            ))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(PageContextMenu::new(self.shared.clone()))

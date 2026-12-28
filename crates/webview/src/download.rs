@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -56,6 +56,18 @@ static RUNNING: LazyLock<Mutex<HashMap<u32, DownloadItemCallback>>> =
 static TARGETS: LazyLock<Mutex<HashMap<u32, PathBuf>>> = LazyLock::new(Default::default);
 /// The CEF browser each running download belongs to, by id: it ends with that browser.
 static OWNERS: LazyLock<Mutex<HashMap<u32, i32>>> = LazyLock::new(Default::default);
+
+/// The id Suvo gives each download of one page, by CEF's: CEF counts per storage, so downloads of two
+/// spaces with their own logins can have the same one.
+pub(crate) type DownloadIds = std::sync::Arc<Mutex<HashMap<u32, u32>>>;
+
+/// A download that Chromium starts over keeps its id.
+fn new_id(ids: &DownloadIds, cef_id: u32) -> u32 {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    *lock(ids)
+        .entry(cef_id)
+        .or_insert_with(|| LAST.fetch_add(1, Ordering::Relaxed) + 1)
+}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -283,6 +295,7 @@ fn state_of(item: &DownloadItem) -> DownloadState {
 wrap_download_handler! {
     pub(crate) struct PageDownloads {
         gesture: std::sync::Arc<Mutex<GestureGate>>,
+        ids: DownloadIds,
     }
 
     impl DownloadHandler {
@@ -325,18 +338,19 @@ wrap_download_handler! {
                 eprintln!("webview: no download folder {}: {e}", enabled.dir.display());
                 return 0;
             }
+            let id = new_id(&self.ids, item.id());
             let path = {
                 let mut targets = lock(&TARGETS);
                 let Some(path) = free_path(&enabled.dir, &safe_file_name(&suggested), &targets)
                 else {
                     return 0;
                 };
-                targets.insert(item.id(), path.clone());
+                targets.insert(id, path.clone());
                 path
             };
             let owner = browser.as_ref().map(|b| b.identifier());
             if let Some(owner) = owner {
-                lock(&OWNERS).insert(item.id(), owner);
+                lock(&OWNERS).insert(id, owner);
             }
             // The file's own origin; the page's for opaque ones (`data:`).
             let url = CefString::from(&item.url()).to_string();
@@ -347,7 +361,7 @@ wrap_download_handler! {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             send(DownloadEvent::Started {
                 download: Download::new(
-                    item.id(),
+                    id,
                     &name.unwrap_or_default(),
                     &origin,
                     path.clone(),
@@ -366,9 +380,11 @@ wrap_download_handler! {
             callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else { return };
-            let id = item.id();
+            // CEF can report a download before `on_before_download`: nobody knows it yet.
+            let Some(id) = lock(&self.ids).get(&item.id()).copied() else { return };
             let mut state = state_of(item);
             if state.is_finished() {
+                lock(&self.ids).remove(&item.id());
                 lock(&RUNNING).remove(&id);
                 lock(&OWNERS).remove(&id);
                 // Take the entry first: the guard must not live while `finish` runs.
@@ -521,5 +537,14 @@ mod tests {
         assert_eq!(state, DownloadState::Complete);
         assert_ne!(path, target);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn downloads_of_two_storages_with_the_same_id_stay_apart() {
+        let (one, two) = (DownloadIds::default(), DownloadIds::default());
+        let (first, second) = (new_id(&one, 1), new_id(&two, 1));
+        assert_ne!(first, second);
+        assert_eq!(new_id(&one, 1), first, "started over");
+        assert_eq!(new_id(&two, 1), second);
     }
 }

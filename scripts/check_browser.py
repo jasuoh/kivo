@@ -12,6 +12,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     session      the session is saved while a page changes its title ten times a second
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
+    spaces       two downloads at once, in spaces with their own storage, both complete
     navigated    a page kept for its download ends when its opener navigates it
     closed       and when its opener's tab closes
     crash        a killed renderer shows the notice, and a reload brings the page back
@@ -81,6 +82,9 @@ PAGES = {
           if (command) document.title = command;
           if (command == 'navigate') w.location = '/plain';
         }}</script>""" + BEAT,
+    "/here": f"""<title>here</title><a href=/file.bin {FILL}>download</a><script>
+        const act = () => {{}}; setInterval(() =>
+          fetch('/beat/here' + location.search + '&' + document.visibilityState), 200)</script>""",
     "/writer": f"""<title>writer</title><div {FILL} onclick="const w = window.open('about:blank');
         w.document.body.append('written'); w.location = '/file.bin'">write</div>
         <script>const act = () => {{}}</script>""" + BEAT,
@@ -195,10 +199,16 @@ class Browser:
                 for page in pages]
         space = {"id": "space", "name": "space", "color": "#4f9d8a", "icon": "home",
                  "pinned": [], "tabs": tabs, "activeTabId": pages[0], "split": None}
-        if storage:
+        spaces = [space]
+        if storage and len(tabs) == 2:
+            # The second tab in a second space, which has the storage.
+            space["tabs"] = tabs[:1]
+            spaces.append(dict(space, id="second", name="second", storage=storage, tabs=tabs[1:],
+                               activeTabId=pages[1]))
+        elif storage:
             space["storage"] = storage
         self.session_file.write_text(json.dumps(
-            {"activeSpaceId": "space", "compact": False, "spaces": [space],
+            {"activeSpaceId": "space", "compact": False, "spaces": spaces,
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
         env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
@@ -356,6 +366,18 @@ def download(browser: Browser, site: Site) -> None:
         browser.wait(f"download {site.files} got lost",
                      lambda: complete_files(browser) == site.files)
     check("20 more downloads complete", site.cut == 0)
+
+
+def spaces(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/here?first&visible"), 60)
+    browser.click_until("the click never started the download", lambda: site.files == 1)
+    xdotool("mousemove", "54", "774", "click", "1")  # the second space
+    browser.wait("the other space never opened", lambda: site.count("/beat/here?second&visible"))
+    browser.click_until("the click never started the other download", lambda: site.files == 2)
+    time.sleep(1)  # both report their progress
+    site.finish.set()
+    browser.wait("a download got lost", lambda: complete_files(browser) == 2)
+    check("two downloads at once in two spaces complete", site.cut == 0)
 
 
 def start_kept_download(browser: Browser, site: Site) -> None:
@@ -568,6 +590,7 @@ CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
     download: ["/link"],
+    spaces: ["/here?first", "/here?second"],
     navigated: ["/opener", "/plain"],
     closed: ["/opener", "/plain"],
     written: ["/writer"],
@@ -585,7 +608,7 @@ def run(run_check, args) -> bool:
     site = Site(tmp / "certificate.pem" if run_check is certificate else None)
     browser = None
     try:
-        storage = str(uuid.uuid4()) if run_check is worker else None
+        storage = str(uuid.uuid4()) if run_check in (spaces, worker) else None
         browser = Browser(args, tmp, site, CHECKS[run_check], storage)
         run_check(browser, site)
         return True
