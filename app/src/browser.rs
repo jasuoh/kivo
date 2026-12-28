@@ -20,11 +20,12 @@ use suvo_chrome::{
 use suvo_model::downloads::Downloads;
 use suvo_model::{
     Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
+    Zoom,
 };
 use suvo_webview::policy::DropRefused;
 use suvo_webview::{
     ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
-    NotificationRequest, SignIn, VimAction, VimMode, WebView,
+    NotificationRequest, PageShortcut, SignIn, VimAction, VimMode, WebView,
 };
 
 use crate::filters::FilterLists;
@@ -623,7 +624,8 @@ impl Browser {
         if let Effect::Load { tab_id, .. }
         | Effect::GoBack { tab_id }
         | Effect::GoForward { tab_id }
-        | Effect::Reload { tab_id } = &effect
+        | Effect::Reload { tab_id }
+        | Effect::ReloadUncached { tab_id } = &effect
         {
             let focused = self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
             self.dismiss_dialog(tab_id, cx);
@@ -663,6 +665,14 @@ impl Browser {
             Effect::GoBack { tab_id } => self.with_page(&tab_id, cx, |p| p.go_back()),
             Effect::GoForward { tab_id } => self.with_page(&tab_id, cx, |p| p.go_forward()),
             Effect::Reload { tab_id } => self.with_page(&tab_id, cx, |p| p.reload()),
+            Effect::ReloadUncached { tab_id } => {
+                self.with_page(&tab_id, cx, |p| p.reload_uncached())
+            }
+            Effect::Zoom { tab_id, zoom } => self.with_page(&tab_id, cx, |p| match zoom {
+                Zoom::In => p.zoom_in(),
+                Zoom::Out => p.zoom_out(),
+                Zoom::Reset => p.zoom_reset(),
+            }),
             Effect::OpenDevTools { tab_id } => self.with_page(&tab_id, cx, |p| p.open_dev_tools()),
         }
         let reopened = before.map(|before| self.storage_changed(&before, cx));
@@ -1055,16 +1065,8 @@ impl Browser {
                     .update(cx, |chrome, cx| chrome.clear_find_result(tab_id, cx));
                 return;
             }
-            Event::FindRequested => {
-                // Late answers count for nothing: the page must still have the keyboard focus.
-                let focused = self
-                    .pages
-                    .get(tab_id)
-                    .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
-                if focused {
-                    self.chrome
-                        .update(cx, |chrome, cx| chrome.open_find_in(tab_id, window, cx));
-                }
+            Event::Shortcut(shortcut) => {
+                self.on_shortcut(tab_id, *shortcut, window, cx);
                 return;
             }
             Event::VimMode(mode) => {
@@ -1441,6 +1443,44 @@ impl Browser {
         if let Some(page) = self.pages.get(tab_id) {
             window.focus(&page.view.focus_handle(cx), cx);
         }
+    }
+
+    /// A shortcut the page of `tab_id` did not use. Late answers count for nothing: the page must
+    /// still have the keyboard focus.
+    fn on_shortcut(
+        &mut self,
+        tab_id: &str,
+        shortcut: PageShortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focused = self
+            .pages
+            .get(tab_id)
+            .is_some_and(|p| p.view.focus_handle(cx).is_focused(window));
+        if !focused {
+            return;
+        }
+        let command = match shortcut {
+            PageShortcut::Find => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.open_find_in(tab_id, window, cx));
+                return;
+            }
+            PageShortcut::Back => Command::GoBack,
+            PageShortcut::Forward => Command::GoForward,
+            PageShortcut::Reload => Command::Reload,
+            PageShortcut::ReloadUncached => Command::ReloadUncached,
+            PageShortcut::ZoomIn => Command::Zoom { zoom: Zoom::In },
+            PageShortcut::ZoomOut => Command::Zoom { zoom: Zoom::Out },
+            PageShortcut::ZoomReset => Command::Zoom { zoom: Zoom::Reset },
+        };
+        // The commands work on the active tab.
+        if !self.state_active(tab_id) {
+            let tab_id = tab_id.to_owned();
+            self.on_command(Command::ActivateTab { tab_id }, window, cx);
+        }
+        self.on_command(command, window, cx);
     }
 
     /// A key of Vim mode in the page of `tab_id`. Only the page with the keyboard focus counts:

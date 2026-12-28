@@ -137,13 +137,13 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: Option<&mut sys::XEvent>,
         ) -> i32 {
-            let requested = event.is_some_and(|e| {
-                e.type_ == KeyEventType::RAWKEYDOWN && keys::is_find(e.windows_key_code, e.modifiers)
-            });
-            if requested {
-                self.shared.send(Event::FindRequested);
+            let shortcut = event
+                .filter(|e| e.type_ == KeyEventType::RAWKEYDOWN)
+                .and_then(|e| keys::page_shortcut(e.windows_key_code, e.modifiers));
+            if let Some(shortcut) = shortcut {
+                self.shared.send(Event::Shortcut(shortcut));
             }
-            requested.into()
+            shortcut.is_some().into()
         }
     }
 }
