@@ -20,15 +20,22 @@ the browser.** Therefore:
 
 - **No JavaScript-to-native bridge.** The app registers no V8 extension, no message router
   (`cefQuery`) and no custom scheme handler, and ignores every process message that arrives
-  from a renderer process, with one exception. Nothing a page runs can produce a `Command`.
-  A second exception, only while Vim mode is on, are questions the browser asks (below).
-  The process message (#89): while protected content is not allowed, renderers wrap
+  from a renderer process, with two exceptions, both without arguments. Nothing a page runs can
+  produce a `Command`, except that a click on its notification shows its own tab. While Vim mode is
+  on, the browser also asks the page questions (below).
+  The first process message (#89): while protected content is not allowed, renderers wrap
   `requestMediaKeySystemAccess` in main frames, and a page's first request for a
   `com.widevine.*` key system in a script context sends the process message
   `suvo.eme-widevine`. It carries no arguments and the app reads only its name. The app
   accepts it only from the browser's current main frame (never an iframe, never a main frame
   a navigation already replaced) and at most once per page load, and takes the origin from the
   URL CEF reports for that frame. All it can cause is the protected content prompt below.
+  The second (#174), `suvo.notification-clicked`: renderers wrap `Notification` in main frames
+  (`crates/webview/src/notification_click.rs`) and send it when the user clicked a notification of the
+  page and the page did not call `preventDefault()`. A click the page made up (`isTrusted`) does not
+  count. The app reads only the name, only from the current main frame, and only for a site that the
+  user allowed to show notifications. All it can cause: the window comes to the front with that
+  page's tab, also from another space, or with the tab the page just opened for the click.
 - **Vim mode asks the page two things (#135, #136).** Before a key runs a command, the browser asks
   whether a text field has the focus; after `f` or `F` it asks where the links, buttons and fields in
   view are, and once a label is typed, where that one is now. It asks over CEF's in-process DevTools protocol (no port is
@@ -165,8 +172,8 @@ the browser.** Therefore:
     `suvo_webview::set_notifications` makes it follow the session, right after each commit of a page and when
     the user removes the site. That also resets Chromium's count of prompts without an answer, which would
     block the site for days without a trace in Suvo. The desktop shows the notifications, with the site's address added by Chromium.
-    A page of an allowed site is never discarded. A click reaches the page, but a page cannot bring its
-    tab to the front.
+    A page of an allowed site is never discarded. A click reaches the page and shows its tab (above).
+    Not for notifications of a service worker: their click only reaches the worker.
   - A window that Chromium opens by itself (its settings, after "Settings" in a notification) is closed
     before it loads anything (`unwanted_window_client` in `page.rs`).
   - Every other permission (location, clipboard read, screen capture, MIDI, …) is refused without a

@@ -88,6 +88,8 @@ pub struct Browser {
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
     /// Values: the tab whose page opened it, shown again when it closes itself.
     opened_by_page: HashMap<String, String>,
+    /// The last tab a page opened itself, and when.
+    last_popup: Option<(String, Instant)>,
     /// The last URL each tab's page committed in this run: a discarded tab reopens there.
     committed: HashMap<String, String>,
     /// Tabs whose browser died without the app closing it: no new webview until a user action
@@ -286,6 +288,7 @@ impl Browser {
             discard_after: discard_threshold(std::env::var_os("SUVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
+            last_popup: None,
             committed: HashMap::new(),
             dead: HashSet::new(),
             fullscreen: HashSet::new(),
@@ -846,6 +849,7 @@ impl Browser {
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page
                                 .insert(new_id.clone(), tab_id.to_owned());
+                            self.last_popup = Some((new_id.clone(), Instant::now()));
                             if !focus_rests {
                                 self.focus_tab(&new_id, window, cx);
                             }
@@ -991,6 +995,27 @@ impl Browser {
                 {
                     return;
                 }
+            }
+            Event::NotificationClicked(page_url) => {
+                // A renderer says so (`notification_click.rs`): only a site that may show
+                // notifications can bring its tab to the front.
+                let origin = suvo_model::origin(page_url);
+                if self.state.site_notifications(tab_id, &origin) != Some(true) {
+                    return;
+                }
+                // The page's answer to the click can be a new tab: that one stays in front.
+                let opened = self.last_popup.as_ref().is_some_and(|(id, at)| {
+                    at.elapsed() < Duration::from_secs(1)
+                        && self.state_active(id)
+                        && self.opened_by_page.get(id).is_some_and(|by| by == tab_id)
+                });
+                if !opened {
+                    let tab_id = tab_id.to_owned();
+                    self.on_command(Command::ActivateTab { tab_id }, window, cx);
+                    self.focus_active(window, cx);
+                }
+                window.activate_window();
+                return;
             }
             Event::DeviceRequest(request) => {
                 let known = self.state.site_devices(tab_id, &request.origin);

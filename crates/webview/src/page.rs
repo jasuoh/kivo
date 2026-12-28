@@ -22,6 +22,7 @@ use crate::hints::Hint;
 use crate::keys;
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
+use crate::notification_click;
 use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
 use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
@@ -123,6 +124,8 @@ pub enum Event {
     DropRefused(DropRefused),
     /// The page asks to show notifications.
     NotificationRequest(NotificationRequest),
+    /// The user clicked a notification of the page at this URL (from CEF): show its tab.
+    NotificationClicked(String),
     /// The page uses the camera or the microphone, or stopped.
     DevicesInUse(Devices),
     /// A new document: what the last one asked for, and what it was allowed, is void.
@@ -986,8 +989,9 @@ wrap_client! {
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
             // Trust: no JavaScript-to-native bridge. Every renderer message is dropped unread,
-            // except the argument-free Widevine request (`eme.rs`): only its name is read, only
-            // from the current main frame, once per page load; the URL comes from CEF's frame.
+            // except two without arguments: the Widevine request (`eme.rs`), once per page load, and
+            // the click on a notification (`notification_click.rs`). Only the name is read, only from
+            // the current main frame; the URL comes from CEF's frame.
             let (Some(message), Some(frame)) = (message, frame) else {
                 return 1;
             };
@@ -997,6 +1001,11 @@ wrap_client! {
                 .and_then(|b| b.main_frame())
                 .map(|f| CefString::from(&f.identifier()).to_string())
                 .unwrap_or_default();
+            if notification_click::accept(&name, frame.is_main() == 1, &frame_id, &current) {
+                let page_url = CefString::from(&frame.url()).to_string();
+                self.shared.send(Event::NotificationClicked(page_url));
+                return 1;
+            }
             let load = self.shared.load.load(Ordering::SeqCst);
             let reported = self.shared.eme_reported.load(Ordering::SeqCst);
             if eme::accept(&name, frame.is_main() == 1, &frame_id, &current, load, reported)
