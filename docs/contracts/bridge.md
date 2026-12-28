@@ -188,7 +188,7 @@ the browser.** Therefore:
     before it loads anything (`unwanted_window_client` in `page.rs`).
   - Every other permission (location, clipboard read, screen capture, MIDI, …) is refused without a
     prompt.
-  - Protected content (#89): a page's Widevine request (see the exception above) shows "Play
+  - Protected content (#89): a page's Widevine request (see the first process message above) shows "Play
     protected content on <origin>?" (Allow / Not now) over the active tab's card, with the
     page origin from CEF, at most once per page load, never once protected content is allowed,
     and not again for an origin answered "Not now" until the browser restarts. It is not modal.
@@ -436,7 +436,7 @@ request count from `shield` (`BlockedCount`: distinct URLs on the current page),
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DeviceRequest` (`origin`, `devices`; dropping it refuses), `DevicesInUse` and `DevicesReset` (a new document: open requests and answers are void), `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
-load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `Shortcut`
+load, unique across webviews), `NotificationClicked` (`page_url` from CEF: a click on a notification of the page, see Trust), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `Shortcut`
 (find, reload, zoom, print, back or forward: a shortcut the page did not use), `PrintRequested` (`window.print()` or
 a frame's, only after the user did something in the tab: a click, a key press or an address opened, one
 dialog each, as for a download; also the answer to `Print`. The page's script waits until the app has

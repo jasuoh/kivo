@@ -2003,7 +2003,7 @@ async fn a_page_gets_the_focus_only_after_the_command_bar(cx: &mut TestAppContex
 
 #[gpui::test]
 async fn a_page_does_not_end_the_rest_of_the_focus_behind_the_command_bar(cx: &mut TestAppContext) {
-    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let h = open(state_with_tabs(&["a.example"]), cx).await;
     let page = h.cx.update(|_, cx| cx.focus_handle());
     h.chrome
         .update_in(h.cx, |c, window, cx| c.rest_focus(window, cx));
