@@ -33,13 +33,13 @@ use crate::filters::FilterLists;
 use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
-    Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, devices_in_use,
-    dialog_request, discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
-    images_to_release, navigation_pending, opened_only_to_download, opener_is_open, page_may_close,
-    page_urls, record_page_event, record_shown, reopen_url, retain_open_tabs, revived_tab,
-    session_state, should_discard, show_committed_url, sign_in_outdated, sign_in_request,
-    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
-    visible_tabs,
+    ClickShows, Keep, blocked_storage_notice, changes_storage, close_page_opened_tab,
+    devices_in_use, dialog_request, discard_threshold, discarded_tabs, ends_download_page,
+    fullscreen_on_screen, images_to_release, navigation_pending, notification_click,
+    opened_only_to_download, opener_is_open, page_may_close, page_urls, record_page_event,
+    record_shown, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
+    show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open,
+    tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -101,6 +101,8 @@ pub struct Browser {
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
     /// Values: the tab whose page opened it, shown again when it closes itself.
     opened_by_page: HashMap<String, String>,
+    /// The last tab a page opened itself, and when.
+    last_popup: Option<(String, Instant)>,
     /// The URL of what each tab's page shows ([`page_urls`]).
     shown_urls: HashMap<String, String>,
     /// The last URL each tab's page committed in this run: a discarded tab reopens there.
@@ -305,6 +307,7 @@ impl Browser {
             discard_after: discard_threshold(std::env::var_os("SUVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
+            last_popup: None,
             shown_urls: HashMap::new(),
             committed: HashMap::new(),
             dead: HashSet::new(),
@@ -918,6 +921,7 @@ impl Browser {
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page
                                 .insert(new_id.clone(), tab_id.to_owned());
+                            self.last_popup = Some((new_id.clone(), Instant::now()));
                             if !focus_rests {
                                 self.focus_tab(&new_id, window, cx);
                             }
@@ -1063,6 +1067,30 @@ impl Browser {
                 {
                     return;
                 }
+            }
+            Event::NotificationClicked(page_url) => {
+                let allowed = self
+                    .state
+                    .site_notifications(tab_id, &suvo_model::origin(page_url));
+                let sign_in = self.sign_in_focused(window, cx)
+                    || self.chrome.read(cx).is_focus_resting(window);
+                let opened = self.last_popup.as_ref().filter(|(id, _)| {
+                    self.state_active(id)
+                        && self.opened_by_page.get(id).is_some_and(|by| by == tab_id)
+                });
+                let opened = opened.map(|(_, at)| at.elapsed());
+                let shows = notification_click(allowed, sign_in, opened);
+                if shows == ClickShows::Tab {
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.uncover_page(window, cx));
+                    let tab_id = tab_id.to_owned();
+                    self.on_command(Command::ActivateTab { tab_id }, window, cx);
+                    self.focus_active(window, cx);
+                }
+                if shows != ClickShows::Nothing {
+                    window.activate_window();
+                }
+                return;
             }
             Event::DeviceRequest(request) => {
                 let known = self.state.site_devices(tab_id, &request.origin);

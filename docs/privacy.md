@@ -323,7 +323,9 @@ gets "Failed to query location from network service", because Suvo has no Google
 
 A site shows notifications only after you allow it; the settings list these sites too (#150). Your desktop
 shows them, and may keep them in its own history. Push messages, which arrive without an open tab, come
-through Google's servers, so pages do not have them.
+through Google's servers, so pages do not have them. A click on a notification shows the tab of the page
+that made it (#174). CEF does not report that click, so Suvo wraps `Notification` in main frames
+(`crates/webview/src/notification_click.rs`), and a page can tell, as with protected content (above).
 
 A page does not learn which cameras, microphones and speakers you have before it may use them (#173):
 `enumerateDevices()` answers with one of each kind, without a name or an id, whether you have one or
