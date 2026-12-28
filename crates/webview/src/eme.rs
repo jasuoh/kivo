@@ -1,5 +1,5 @@
 //! Notices a page asking for the Widevine key system, so the chrome can offer protected content
-//! (#89). The only signal any page can send to the browser, and it carries nothing:
+//! (#89). One of two signals a page can cause (the other: `notification_click.rs`); it carries nothing:
 //!
 //! - Renderer process, only while protected content is not allowed (without
 //!   [`ALLOWED_SWITCH`]): when a main frame's script context is created, before the page's own
@@ -11,9 +11,9 @@
 //!   nothing a page can enumerate or call directly. Trade-off: a page can tell the method is
 //!   wrapped (`toString()` of a proxy names no function, `===` with a saved reference fails);
 //!   `docs/privacy.md` says so.
-//! - Browser process: `page.rs` accepts this one message name ([`accept`]): only from the
+//! - Browser process: `page.rs` accepts this message name ([`accept`]): only from the
 //!   browser's current main frame, at most once per page load, origin from CEF's frame URL
-//!   (never data from the message). Every other renderer message is dropped unread.
+//!   (never data from the message). Every renderer message but these two is dropped unread.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

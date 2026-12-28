@@ -34,8 +34,11 @@ the browser.** Therefore:
   (`crates/webview/src/notification_click.rs`) and send it when the user clicked a notification of the
   page and the page did not call `preventDefault()`. A click the page made up (`isTrusted`) does not
   count. The app reads only the name, only from the current main frame, and only for a site that the
-  user allowed to show notifications. All it can cause: the window comes to the front with that
-  page's tab, also from another space, or with the tab the page just opened for the click.
+  user allowed to show notifications. All it can cause: the command bar and the settings close, and
+  the window comes to the front with that page's tab, also from another space, which gets the
+  keyboard. If the page just opened a tab for the click, or the user is typing a sign-in, only the
+  window comes to the front and the tab and the focus stay (`notification_click` in
+  `app/src/tabs.rs`).
 - **Vim mode asks the page two things (#135, #136).** Before a key runs a command, the browser asks
   whether a text field has the focus; after `f` or `F` it asks where the links, buttons and fields in
   view are, and once a label is typed, where that one is now. It asks over CEF's in-process DevTools protocol (no port is

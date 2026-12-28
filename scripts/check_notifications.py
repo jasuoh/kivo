@@ -175,7 +175,17 @@ def run(session: Path, bus: Path, log: Path, shots: Path | None) -> None:
     time.sleep(2)
     active = json.loads(session.read_text())["spaces"][0]["activeTabId"]
     check("a tab that the page opens for the click stays in front", active not in ("page", "empty"))
-    key("ctrl+w", 1)
+    key("ctrl+w", 1.5)
+    if json.loads(session.read_text())["spaces"][0]["activeTabId"] != "page":
+        key("ctrl+Tab", 1)
+    for keys, name in [("ctrl+comma", "the settings"), ("ctrl+l", "the command bar")]:
+        clicks, answers = len(said("clicked")), len(said("permission"))
+        key("c")
+        key(keys)
+        wait("the notification was not clicked", lambda: len(said("clicked")) > clicks)
+        time.sleep(1)
+        key("p", 1)
+        check(f"a click on a notification closes {name}", len(said("permission")) > answers)
 
     key("s")
     wait("the button was not pressed", lambda: "pressed settings" in bus.read_text())

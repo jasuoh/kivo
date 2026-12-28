@@ -31,12 +31,13 @@ use crate::filters::FilterLists;
 use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
-    Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, devices_in_use,
-    dialog_request, discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
-    images_to_release, navigation_pending, opened_only_to_download, opener_is_open, page_may_close,
-    record_page_event, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
-    show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open,
-    tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    ClickShows, Keep, blocked_storage_notice, changes_storage, close_page_opened_tab,
+    devices_in_use, dialog_request, discard_threshold, discarded_tabs, ends_download_page,
+    fullscreen_on_screen, images_to_release, navigation_pending, notification_click,
+    opened_only_to_download, opener_is_open, page_may_close, record_page_event, reopen_url,
+    retain_open_tabs, revived_tab, session_state, should_discard, show_committed_url,
+    sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open, tabs_with_new_storage,
+    track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -997,24 +998,27 @@ impl Browser {
                 }
             }
             Event::NotificationClicked(page_url) => {
-                // A renderer says so (`notification_click.rs`): only a site that may show
-                // notifications can bring its tab to the front.
-                let origin = suvo_model::origin(page_url);
-                if self.state.site_notifications(tab_id, &origin) != Some(true) {
-                    return;
-                }
-                // The page's answer to the click can be a new tab: that one stays in front.
-                let opened = self.last_popup.as_ref().is_some_and(|(id, at)| {
-                    at.elapsed() < Duration::from_secs(1)
-                        && self.state_active(id)
+                let allowed = self
+                    .state
+                    .site_notifications(tab_id, &suvo_model::origin(page_url));
+                let sign_in = self.sign_in_focused(window, cx)
+                    || self.chrome.read(cx).is_focus_resting(window);
+                let opened = self.last_popup.as_ref().filter(|(id, _)| {
+                    self.state_active(id)
                         && self.opened_by_page.get(id).is_some_and(|by| by == tab_id)
                 });
-                if !opened {
+                let opened = opened.map(|(_, at)| at.elapsed());
+                let shows = notification_click(allowed, sign_in, opened);
+                if shows == ClickShows::Tab {
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.uncover_page(window, cx));
                     let tab_id = tab_id.to_owned();
                     self.on_command(Command::ActivateTab { tab_id }, window, cx);
                     self.focus_active(window, cx);
                 }
-                window.activate_window();
+                if shows != ClickShows::Nothing {
+                    window.activate_window();
+                }
                 return;
             }
             Event::DeviceRequest(request) => {

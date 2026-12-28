@@ -9,7 +9,8 @@
 //! main frame ([`accept`]), and the app only for a site that may show notifications.
 //!
 //! Not covered: notifications of a service worker (`showNotification`), whose click goes to the
-//! worker, where no script context of ours is. Trade-off, in `docs/privacy.md` too: a page can tell
+//! worker, where no script context of ours is; and cancelling the click in another way than
+//! `event.preventDefault()`, such as `return false`, which still shows the tab. Trade-off, in `docs/privacy.md` too: a page can tell
 //! that `Notification` is wrapped.
 
 use cef::*;
@@ -28,14 +29,17 @@ pub(crate) fn accept(
     name == MESSAGE && from_main_frame && frame_id == current_main_frame_id
 }
 
-/// Runs before the page's own scripts, so none of them has replaced a built-in yet. A message channel
-/// runs the last step after the page's own listeners; a timer would be held back in a hidden tab.
+/// Takes every built-in it needs before the page's own scripts can replace it. Only `Notification`
+/// comes later, and a page of the same site that opened this one could replace it first: it would still
+/// need a real click on something of that site, and never gets hold of `notify`. A message channel runs the last step after the page's own listeners; a timer would be held back in a hidden tab.
 const WRAPPER: &str = r#"(function (notify) {
   'use strict';
   const { apply, construct, defineProperty, getOwnPropertyDescriptor } = Reflect;
   const listen = EventTarget.prototype.addEventListener;
   const prevent = Event.prototype.preventDefault;
   const Channel = MessageChannel;
+  const Wrapped = Proxy;
+  const page = globalThis;
   const port = (name) => getOwnPropertyDescriptor(Channel.prototype, name).get;
   const [port1, port2] = [port('port1'), port('port2')];
   const onmessage = getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage').set;
@@ -65,9 +69,9 @@ const WRAPPER: &str = r#"(function (notify) {
   // node, and the observer runs before the page's first script.
   const observer = new MutationObserver(() => {
     observer.disconnect();
-    const desc = getOwnPropertyDescriptor(globalThis, 'Notification');
+    const desc = getOwnPropertyDescriptor(page, 'Notification');
     if (!desc || typeof desc.value !== 'function') return;
-    desc.value = new Proxy(desc.value, {
+    desc.value = new Wrapped(desc.value, {
       __proto__: null,
       construct(target, args, newTarget) {
         const shown = construct(target, args, newTarget);
@@ -75,7 +79,7 @@ const WRAPPER: &str = r#"(function (notify) {
         return shown;
       },
     });
-    defineProperty(globalThis, 'Notification', desc);
+    defineProperty(page, 'Notification', desc);
     defineProperty(desc.value.prototype, 'constructor', desc);
   });
   observer.observe(document, { childList: true });
