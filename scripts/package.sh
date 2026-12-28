@@ -12,7 +12,8 @@
 #                (default: $CARGO_TARGET_DIR/package, else target/package of this repository)
 # Budgets in MB (MiB), overridable: MAX_UNPACKED_MB, MAX_COMPRESSED_MB. Locales: LOCALES.
 # Filter lists: every *.txt in FILTERS_DIR (default: $DATA_DIR/filters, else data/raw/filters,
-# written by scripts/fetch_filters.py). This script downloads nothing.
+# written by scripts/fetch_filters.py). Their file times are taken as the day they were fetched
+# (CREDITS and DATE): copy them with `cp -p` only. This script downloads nothing.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -59,7 +60,7 @@ ubo="uBlock Origin / uAssets contributors, https://github.com/uBlockOrigin/uAsse
     name=$(basename "$list")
     # The download date; the upstream date too when the header has a real one.
     fetched=$(date -r "$list" +%F)
-    upstream=$(grep -m1 '^! Last modified: .*[0-9]' "$list" | sed 's/^! Last modified: //' || true)
+    upstream=$(grep -m1 '^! Last modified: .*[0-9]' "$list" | sed 's/^! Last modified: //; s/\r$//' || true)
     dates="fetched $fetched${upstream:+, upstream last modified $upstream}"
     case $name in
       easylist.txt | easyprivacy.txt) credit=$easylist ;;
