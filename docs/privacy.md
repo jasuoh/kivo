@@ -342,7 +342,7 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 | `import-copy/` (0700) | copies of the history database of the browser you import from (for Firefox with its bookmarks) | while an import runs, then deleted, also when Suvo quits meanwhile; after a crash at the next start | 2 GB per file |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
-| CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions and other site data of Chromium | by CEF | — |
+| CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions, the zoom of sites you zoomed (by host name) and other site data of Chromium | by CEF | — |
 | (memory only) | **downloads list** of this run: file name, origin, path, progress (#100); the files themselves go to the XDG download folder (`~/Downloads`), with the user's umask and never executable | never written to disk; gone at quit | 50 entries |
 | `chrome_debug.log` | Chromium's own warnings and errors of this run, for bug reports | by CEF, started anew at each start | — |
 

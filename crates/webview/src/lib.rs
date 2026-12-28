@@ -30,6 +30,7 @@ pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use fetch::fetch;
 pub use hints::Hint;
+pub use keys::PageShortcut;
 pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use permission::{DeviceRequest, NotificationRequest};

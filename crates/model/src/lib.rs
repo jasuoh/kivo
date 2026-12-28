@@ -22,5 +22,5 @@ pub use import::{
 pub use input::{SearchEngine, is_web_url, loadable_url, origin, resolve_input};
 pub use protected::ProtectedContentPrompts;
 pub use types::{
-    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
+    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab, Zoom,
 };
