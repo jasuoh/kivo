@@ -1,6 +1,6 @@
 //! Asks Chromium's component updater for the components the user opted in to, and for no other
 //! (#29, #103, decision 0011). The updater's own check names every registered component, so
-//! `kivo_hardening::switches_for` puts it off for good; CEF's on-demand update sends one check
+//! `suvo_hardening::switches_for` puts it off for good; CEF's on-demand update sends one check
 //! per id instead. Chromium verifies and installs what it gets (signed check, CRX3 signature).
 
 use std::sync::Mutex;
@@ -10,7 +10,7 @@ use cef::{
     ImplComponentUpdateCallback, ImplComponentUpdater, ImplTask, Task, ThreadId,
     WrapComponentUpdateCallback, WrapTask, rc::Rc as _, wrap_component_update_callback, wrap_task,
 };
-use kivo_hardening::ComponentOptIns;
+use suvo_hardening::ComponentOptIns;
 
 /// Chromium's own rhythm (`components/component_updater/configurator_impl.cc`): the first check
 /// one minute after the start, when every component is registered, then every five hours.

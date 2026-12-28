@@ -29,7 +29,6 @@ pub use components::set_component_opt_ins;
 pub use download::{DownloadEvent, DownloadEvents, cancel_download, enable_downloads};
 pub use fetch::fetch;
 pub use hints::Hint;
-pub use kivo_hardening::ComponentOptIns;
 pub use menu::{ContextMenu, Edit, MenuTarget};
 pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use permission::{DeviceRequest, NotificationRequest};
@@ -40,5 +39,6 @@ pub use runtime::{
 };
 pub use shield::{set_shield, set_shield_enabled};
 pub use storage::{delete_storage, set_notifications, shared_storage_blocked};
+pub use suvo_hardening::ComponentOptIns;
 pub use view::WebView;
 pub use vim::{VimAction, VimMode};

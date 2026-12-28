@@ -1,4 +1,4 @@
-//! The chrome against an in-memory `State`, no CEF: `cargo run -p kivo-chrome --example demo`.
+//! The chrome against an in-memory `State`, no CEF: `cargo run -p suvo-chrome --example demo`.
 //!
 //! `--reduce-motion` turns off animations; `--empty` starts without tabs; `--compact` starts in
 //! compact mode; `--split` starts with the active tab split with the next one.
@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
-use kivo_chrome::{Assets, Chrome, Theme, in_memory};
-use kivo_model::{Command, State};
+use suvo_chrome::{Assets, Chrome, Theme, in_memory};
+use suvo_model::{Command, State};
 
 fn demo_state() -> State {
     let mut state = State::default();
@@ -49,7 +49,7 @@ fn demo_state() -> State {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#5b8def".into(),
-            icon: kivo_model::Icon::Work,
+            icon: suvo_model::Icon::Work,
             isolated: false,
         })
         .unwrap();
@@ -57,7 +57,7 @@ fn demo_state() -> State {
         .apply(Command::NewSpace {
             name: "Reading".into(),
             color: "#c46b8f".into(),
-            icon: kivo_model::Icon::Book,
+            icon: suvo_model::Icon::Book,
             isolated: false,
         })
         .unwrap();
@@ -80,7 +80,7 @@ fn main() {
     if args.iter().any(|a| a == "--split") {
         let space = &initial.spaces[0];
         if let (Some(left), Some(right)) = (space.tabs.first(), space.tabs.get(1)) {
-            let split = kivo_model::Split {
+            let split = suvo_model::Split {
                 left: left.id.clone(),
                 right: right.id.clone(),
                 ratio: 0.5,
@@ -92,7 +92,7 @@ fn main() {
     }
 
     application().with_assets(Assets).run(move |cx: &mut App| {
-        kivo_chrome::init(cx);
+        suvo_chrome::init(cx);
         cx.set_reduce_motion(reduce_motion);
         let state = Rc::new(RefCell::new(initial.clone()));
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);

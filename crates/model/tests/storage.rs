@@ -1,6 +1,6 @@
 //! Which storage (cookies, site data) each space uses (#10).
 
-use kivo_model::{Command, Icon, State};
+use suvo_model::{Command, Icon, State};
 
 fn new_space(state: &mut State, isolated: bool) -> String {
     state
@@ -90,7 +90,7 @@ fn a_damaged_storage_id_is_replaced_and_never_becomes_shared() {
     state.spaces[3].storage = state.spaces[2].storage.clone();
     state.shared_storage = Some(String::new());
     let kept = state.spaces[2].storage.clone();
-    let path = std::env::temp_dir().join(format!("kivo-storage-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("suvo-storage-{}.json", std::process::id()));
     state.save(&path).unwrap();
     let loaded = State::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();

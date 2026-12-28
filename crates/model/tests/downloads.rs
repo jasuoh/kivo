@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kivo_model::downloads::{
+use suvo_model::downloads::{
     Download, DownloadState, Downloads, GESTURE_WINDOW, GestureGate, can_open, download_dir,
     is_dangerous, safe_file_name, unique_file_name,
 };
@@ -196,7 +196,7 @@ fn download_dir_follows_xdg_user_dirs() {
 
 #[test]
 fn status_text_shows_progress_and_end_state() {
-    use kivo_model::downloads::status_text;
+    use suvo_model::downloads::status_text;
     let s = |state| status_text(&state);
     assert_eq!(
         s(DownloadState::InProgress {
@@ -226,7 +226,7 @@ fn status_text_shows_progress_and_end_state() {
 
 #[test]
 fn running_downloads_write_to_a_part_file_next_to_the_final_name() {
-    use kivo_model::downloads::part_path;
+    use suvo_model::downloads::part_path;
     assert_eq!(
         part_path(Path::new("/d/report (1).pdf")),
         PathBuf::from("/d/report (1).pdf.part")
@@ -235,7 +235,7 @@ fn running_downloads_write_to_a_part_file_next_to_the_final_name() {
 
 #[test]
 fn a_name_is_taken_when_its_part_file_exists() {
-    use kivo_model::downloads::unique_download_name;
+    use suvo_model::downloads::unique_download_name;
     let taken = ["a.pdf.part", "b.pdf", "b (1).pdf.part"];
     let exists = |n: &str| taken.contains(&n);
     assert_eq!(

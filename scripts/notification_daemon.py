@@ -32,7 +32,7 @@ class Desktop(dbus.service.Object):
 
     @dbus.service.method(NAME, out_signature="ssss")
     def GetServerInformation(self):
-        return "check", "Kivo", "1", "1.2"
+        return "check", "Suvo", "1", "1.2"
 
     @dbus.service.method(NAME, in_signature="u")
     def CloseNotification(self, notification):

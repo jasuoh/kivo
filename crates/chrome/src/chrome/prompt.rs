@@ -282,7 +282,7 @@ impl Chrome {
             Prompt::Devices(DeviceUse { origin, devices }) => (
                 ["devices", "devices-title", "devices-block", "devices-allow"],
                 format!("Let {origin} use your {}?", devices.label()),
-                "Your answer counts until you leave or reload the page, unless Kivo remembers it.",
+                "Your answer counts until you leave or reload the page, unless Suvo remembers it.",
                 "Block",
             ),
             Prompt::Notifications(origin) => (
@@ -293,7 +293,7 @@ impl Chrome {
                     "notifications-allow",
                 ],
                 format!("Let {origin} show notifications?"),
-                "Your desktop shows them, also while you use another program. Kivo remembers your \
+                "Your desktop shows them, also while you use another program. Suvo remembers your \
                  answer; you can remove it in the settings.",
                 "Block",
             ),

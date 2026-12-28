@@ -1,4 +1,4 @@
-use kivo_model::build_outdated;
+use suvo_model::build_outdated;
 
 const DAY: u64 = 86_400;
 /// 2026-12-23.

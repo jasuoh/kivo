@@ -1,9 +1,9 @@
 //! Command bar logic without UI: which suggestions a query produces and which
-//! `kivo_model::Command` each one sends.
+//! `suvo_model::Command` each one sends.
 
 use std::collections::{HashMap, HashSet};
 
-use kivo_model::{Command, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input};
+use suvo_model::{Command, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input};
 
 /// Why the command bar was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,7 +509,7 @@ fn is_bidi_control(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kivo_model::Bookmark;
+    use suvo_model::Bookmark;
 
     fn palette() -> Vec<String> {
         vec!["#4f9d8a".into(), "#d0894b".into()]
@@ -788,7 +788,7 @@ mod tests {
             };
             suggestions(query, BarMode::Navigate, &state, &[], &palette(), 200, 8)[0].kind
         };
-        for engine in kivo_model::SearchEngine::ALL {
+        for engine in suvo_model::SearchEngine::ALL {
             assert_eq!(kind("rust gpui", engine), SuggestionKind::Search);
             // The address of a search is an address.
             assert_eq!(kind(&engine.search_url("a"), engine), SuggestionKind::Open);

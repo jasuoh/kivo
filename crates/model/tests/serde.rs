@@ -1,5 +1,5 @@
-use kivo_model::{Icon, ShieldState, Space, Split, State, Tab};
 use serde_json::{Value, json};
+use suvo_model::{Icon, ShieldState, Space, Split, State, Tab};
 
 fn tab(id: &str, url: &str, title: &str, loading: bool) -> Tab {
     Tab {

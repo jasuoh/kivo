@@ -59,7 +59,7 @@ jobs:
         with:
           name: release-linux
           path: |
-            dist/kivo-linux-x86_64.tar.xz
+            dist/suvo-linux-x86_64.tar.xz
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
@@ -85,5 +85,5 @@ jobs:
         run: |
           # A tag with a suffix (v0.1.0-beta.1) is a pre-release.
           case $TAG in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
-          gh release create "$TAG" kivo-linux-x86_64.tar.xz SHA256SUMS \
+          gh release create "$TAG" suvo-linux-x86_64.tar.xz SHA256SUMS \
             --draft --verify-tag --title "$TAG" --generate-notes $prerelease

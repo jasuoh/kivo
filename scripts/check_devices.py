@@ -4,7 +4,7 @@
 Run under Xvfb with a built binary (needs `xdotool`):
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_devices.py \\
-        target/debug/kivo -- --no-sandbox
+        target/debug/suvo -- --no-sandbox
 
 Two servers on 127.0.0.1 are two sites. The script answers the prompt like a user and checks: Block
 and Escape refuse, and the page cannot ask again until it is reloaded; Allow gives picture and sound,
@@ -114,7 +114,7 @@ class Server(http.server.BaseHTTPRequestHandler):
 
 
 class Stun(socketserver.BaseRequestHandler):
-    """Tells who asks which address it has (RFC 5389). Kivo gives a page no local address, so even a
+    """Tells who asks which address it has (RFC 5389). Suvo gives a page no local address, so even a
     call to itself needs this."""
 
     def handle(self):
@@ -276,12 +276,12 @@ def run(url: str, session: Path, shots: Path | None) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-devices-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-devices-"))
     servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server) for _ in range(2)]
     stun = socketserver.ThreadingUDPServer(("127.0.0.1", 0), Stun)
     Server.stun = f"stun:127.0.0.1:{stun.server_address[1]}"
@@ -291,7 +291,7 @@ def main() -> int:
     log = tmp / "stderr.txt"
     browser = None
     try:
-        profile = tmp / "data" / "kivo"
+        profile = tmp / "data" / "suvo"
         profile.mkdir(parents=True)
         tabs = [{"id": i, "url": u, "title": "", "favicon": None, "loading": False}
                 for i, u in [("page", f"{url}/"), ("empty", "about:blank")]]
@@ -301,7 +301,7 @@ def main() -> int:
         session.write_text(json.dumps(
             {"activeSpaceId": "s", "compact": False, "spaces": [space],
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
-        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), KIVO_DISCARD_AFTER_SECS="1")
+        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), SUVO_DISCARD_AFTER_SECS="1")
         with log.open("wb") as stderr:
             browser = subprocess.Popen(
                 [args.binary, "--use-fake-device-for-media-stream", *args.extra], env=env,

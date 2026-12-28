@@ -3,13 +3,13 @@
 
 Run under Xvfb, with the packaged binary (scripts/package.sh) or a release build:
 
-    xvfb-run -a -s "-screen 0 1280x800x24 -noreset" python3 scripts/measure.py target/package/kivo/kivo
+    xvfb-run -a -s "-screen 0 1280x800x24 -noreset" python3 scripts/measure.py target/package/suvo/suvo
 
 For each tab count (default 1 and 20) the script starts the browser twice, each time with a
 fresh, temporary profile past the first-run screen: "cold" compiles the shield's filter lists
 into the profile's `shield.dat`, "warm" gets the `shield.dat` of the cold start (and nothing else), as on every
 later start. `DATA_DIR` is dropped from the environment, so the lists are the ones the binary
-finds by itself (the package's `kivo/filters/`); the table says whether any were loaded.
+finds by itself (the package's `suvo/filters/`); the table says whether any were loaded.
 Each start opens that many pages, each from its own local HTTP server on 127.0.0.N (a separate
 site per tab, as with real browsing; the browser loads only http(s) URLs). Tabs from the command line
 load only when shown, so the script then shows every tab once (Ctrl+Tab, needs `xdotool`) and
@@ -21,7 +21,7 @@ returns to the first. It reports:
   PSS splits them; PSS is the honest total.
 
 With --discard-after N, every tab count gets a third, warm start with the browser's discard
-threshold set to N seconds (`KIVO_DISCARD_AFTER_SECS`): after the tabs were shown it waits
+threshold set to N seconds (`SUVO_DISCARD_AFTER_SECS`): after the tabs were shown it waits
 until every hidden tab has been discarded (N seconds plus one check period) and then measures.
 
 Arguments after `--` go to the browser (containers running as root need `-- --no-sandbox`).
@@ -146,14 +146,14 @@ def measure(
                 target = data / cached.relative_to(shield)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(cached, target)
-        (data / "kivo").mkdir(parents=True, exist_ok=True)
-        (data / "kivo" / "session.json").write_text(json.dumps(SESSION))
+        (data / "suvo").mkdir(parents=True, exist_ok=True)
+        (data / "suvo" / "session.json").write_text(json.dumps(SESSION))
         env = dict(os.environ, XDG_DATA_HOME=str(data))
         env.pop("DATA_DIR", None)  # lists only from where the binary finds them itself
         # Without --discard-after, the browser's default (600 s) never triggers in a run.
-        env.pop("KIVO_DISCARD_AFTER_SECS", None)
+        env.pop("SUVO_DISCARD_AFTER_SECS", None)
         if discard is not None:
-            env["KIVO_DISCARD_AFTER_SECS"] = str(discard)
+            env["SUVO_DISCARD_AFTER_SECS"] = str(discard)
         log = Path(tmp, "stderr.log")
         start = time.monotonic()
         with log.open("w") as stderr:  # the browser keeps its own copy of the descriptor
@@ -209,7 +209,7 @@ def main() -> None:
         at = args.index("--")
         args, extra = args[:at], args[at + 1 :]
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("binary", help="kivo executable")
+    parser.add_argument("binary", help="suvo executable")
     parser.add_argument("--tabs", type=int, nargs="+", default=[1, 20])
     parser.add_argument("--settle", type=float, default=10.0, help="idle seconds before memory")
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for a paint")
@@ -232,7 +232,7 @@ def main() -> None:
     )
     print("|---|---|---|---|---|---|---|---|")
     for tabs in opts.tabs:
-        with tempfile.TemporaryDirectory(prefix="kivo-shield-") as shield:
+        with tempfile.TemporaryDirectory(prefix="suvo-shield-") as shield:
             for n, discard in enumerate(runs):  # cold, warm, then warm with discarding
                 r = measure(
                     opts.binary,

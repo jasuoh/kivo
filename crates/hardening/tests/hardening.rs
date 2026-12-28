@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use kivo_hardening::{
+use suvo_hardening::{
     ComponentOptIns, GOOGLE_API_KEY_ENV_VARS, Pref, PrefScope, PrefValue, disabled_features, prefs,
     switches, switches_for,
 };

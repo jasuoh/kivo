@@ -21,7 +21,7 @@ use cef::{
     WrapApp, WrapBrowserProcessHandler, api_hash, args::Args, rc::Rc as _, sys, wrap_app,
     wrap_browser_process_handler,
 };
-use kivo_hardening::{PrefScope, PrefValue, Switch};
+use suvo_hardening::{PrefScope, PrefValue, Switch};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
@@ -97,7 +97,7 @@ impl std::error::Error for InitError {}
 /// Removes the variables Chromium reads Google API keys and OAuth clients from: a key the user set
 /// for their own programs (`GOOGLE_API_KEY`) must not turn Google services on.
 fn remove_google_env() {
-    for name in kivo_hardening::GOOGLE_API_KEY_ENV_VARS {
+    for name in suvo_hardening::GOOGLE_API_KEY_ENV_VARS {
         // SAFETY: called first in `main` ([`run_subprocess`]), while the process has one thread.
         #[allow(unsafe_code)]
         unsafe {
@@ -127,14 +127,14 @@ pub fn run_subprocess() -> Option<i32> {
 
 /// Starts CEF in the browser process with off-screen rendering and its own UI thread
 /// (`multi_threaded_message_loop`, Linux and Windows; macOS needs an external message pump,
-/// decision 0002). The profile lives in `$XDG_DATA_HOME/kivo` (mode 0700). The sandbox
+/// decision 0002). The profile lives in `$XDG_DATA_HOME/suvo` (mode 0700). The sandbox
 /// stays on; containers running as root pass `--no-sandbox` on the command line (decision 0001).
 pub fn initialize() -> Result<(), InitError> {
     initialize_with_profile(&profile_root()?)
 }
 
 /// The profile directory of this user, from `XDG_DATA_HOME` or `HOME`. A profile from before the
-/// product was called Kivo is moved there first.
+/// product was called Suvo is moved there first.
 pub fn profile_root() -> Result<PathBuf, InitError> {
     let root =
         profile::root_cache_path(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
@@ -259,7 +259,7 @@ fn apply_switches(command_line: &mut CommandLine) {
     }
     append_switches(
         command_line,
-        kivo_hardening::switches_for(components::opt_ins()),
+        suvo_hardening::switches_for(components::opt_ins()),
     );
 }
 
@@ -392,7 +392,7 @@ fn pref_outcome(
 /// the first browser is created: pages of the shared storage wait for it, and stay closed if a
 /// preference does not hold.
 pub(crate) fn open_shared_storage(profile: Option<cef::RequestContext>) {
-    let hold = set_prefs(profile.as_ref(), kivo_hardening::prefs());
+    let hold = set_prefs(profile.as_ref(), suvo_hardening::prefs());
     // Before the first page: it may start a service worker.
     storage::watch_shared_workers();
     storage::shared_ready(hold);
@@ -401,7 +401,7 @@ pub(crate) fn open_shared_storage(profile: Option<cef::RequestContext>) {
 /// Sets the hardening preferences of a space's own request context (#10); the local state ones
 /// hold for the whole browser already. Returns whether the context has every one of them.
 pub(crate) fn apply_space_prefs(context: &cef::RequestContext) -> bool {
-    let profile = kivo_hardening::prefs()
+    let profile = suvo_hardening::prefs()
         .into_iter()
         .filter(|p| matches!(p.scope, PrefScope::Profile));
     set_prefs(Some(context), profile.collect())
@@ -409,7 +409,7 @@ pub(crate) fn apply_space_prefs(context: &cef::RequestContext) -> bool {
 
 /// Sets each preference and reads it back; returns whether all of them hold.
 #[must_use]
-fn set_prefs(profile: Option<&cef::RequestContext>, prefs: Vec<kivo_hardening::Pref>) -> bool {
+fn set_prefs(profile: Option<&cef::RequestContext>, prefs: Vec<suvo_hardening::Pref>) -> bool {
     let global = cef::preference_manager_get_global();
     let profile = profile.map(cef::PreferenceManager::from);
     let (mut applied, total) = (0, prefs.len());
@@ -527,7 +527,7 @@ wrap_browser_process_handler! {
 mod tests {
     use super::*;
     use cef::ImplCommandLine;
-    use kivo_hardening::ComponentOptIns;
+    use suvo_hardening::ComponentOptIns;
 
     #[test]
     fn the_chromium_release_date_belongs_to_the_pinned_cef() {
@@ -591,7 +591,7 @@ mod tests {
             security_updates: true,
             ..ComponentOptIns::default()
         };
-        append_switches(&mut command_line, kivo_hardening::switches_for(opt_ins));
+        append_switches(&mut command_line, suvo_hardening::switches_for(opt_ins));
         let has = |name: &str| command_line.has_switch(Some(&CefString::from(name))) == 1;
         assert!(!has("disable-component-update"));
         assert!(has("optimization-guide-manifest-override"));

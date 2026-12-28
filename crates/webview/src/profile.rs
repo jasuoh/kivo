@@ -4,12 +4,12 @@
 use std::{ffi::OsString, io, path::Path, path::PathBuf};
 
 /// Directory name of the profile under the XDG data home.
-const PROFILE_DIR: &str = "kivo";
+const PROFILE_DIR: &str = "suvo";
 
-/// Its name before the product was called Kivo (decision 0010).
-const OLD_PROFILE_DIR: &str = "browser-dev";
+/// Its earlier names with the program that used each, newest first (decisions 0010 and 0014).
+const OLD_PROFILES: [(&str, &str); 2] = [("kivo", "kivo"), ("browser-dev", "browser-app")];
 
-/// `$XDG_DATA_HOME/kivo`, falling back to `$HOME/.local/share/kivo`
+/// `$XDG_DATA_HOME/suvo`, falling back to `$HOME/.local/share/suvo`
 /// (XDG Base Directory spec: relative values are ignored).
 pub fn root_cache_path(xdg_data_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     let absolute = |p: Option<OsString>| p.map(PathBuf::from).filter(|p| p.is_absolute());
@@ -18,26 +18,33 @@ pub fn root_cache_path(xdg_data_home: Option<OsString>, home: Option<OsString>) 
         .map(|base| base.join(PROFILE_DIR))
 }
 
-/// Moves a profile from its old name to `root`, once: nothing happens when `root` holds a profile
-/// or there is no old one. An error leaves the old profile as it is; the caller must not start
+/// Moves the newest profile with an old name to `root`, once: nothing happens when `root` holds a
+/// profile or there is no old one. An error leaves the old profile as it is; the caller must not start
 /// on a new, empty one then.
 pub fn migrate(root: &Path) -> io::Result<()> {
-    let old = root.with_file_name(OLD_PROFILE_DIR);
-    // Any other folder at `root`, say with filter lists only, must not hide the old profile.
-    if has_profile(root) || old.symlink_metadata().is_err() {
+    let old = OLD_PROFILES.map(|(dir, binary)| (root.with_file_name(dir), binary));
+    // A folder without a profile, say with filter lists only, must not hide an older profile.
+    let found = old
+        .iter()
+        .find(|(dir, _)| has_profile(dir))
+        .or_else(|| old.iter().find(|(dir, _)| dir.symlink_metadata().is_ok()));
+    let Some((old, binary)) = found else {
+        return Ok(());
+    };
+    if has_profile(root) {
         return Ok(());
     }
-    if in_use(&old, "browser-app") {
+    if in_use(old, binary) {
         return Err(io::Error::other(format!(
             "an older version is still running on {}: close it first",
             old.display()
         )));
     }
-    match std::fs::rename(&old, root) {
+    match std::fs::rename(old, root) {
         // Another launch moved it in the meantime.
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         // Nothing to lose in the old folder.
-        Err(_) if !has_profile(&old) => return Ok(()),
+        Err(_) if !has_profile(old) => return Ok(()),
         // An empty folder at `root` is replaced; one with files in it is not.
         Err(e) => {
             return Err(io::Error::other(format!(
@@ -49,7 +56,7 @@ pub fn migrate(root: &Path) -> io::Result<()> {
         Ok(()) => {}
     }
     eprintln!(
-        "kivo: moved the profile from {} to {}",
+        "suvo: moved the profile from {} to {}",
         old.display(),
         root.display()
     );
@@ -102,13 +109,13 @@ mod tests {
     fn uses_xdg_data_home() {
         assert_eq!(
             root_cache_path(Some("/data".into()), Some("/home/u".into())),
-            Some(PathBuf::from("/data/kivo"))
+            Some(PathBuf::from("/data/suvo"))
         );
     }
 
     #[test]
     fn falls_back_to_home_for_unset_empty_or_relative_xdg() {
-        let expected = Some(PathBuf::from("/home/u/.local/share/kivo"));
+        let expected = Some(PathBuf::from("/home/u/.local/share/suvo"));
         assert_eq!(root_cache_path(None, Some("/home/u".into())), expected);
         assert_eq!(
             root_cache_path(Some("".into()), Some("/home/u".into())),
@@ -128,10 +135,10 @@ mod tests {
 
     /// An empty folder for one test, and the old and new profile paths in it.
     fn migration(name: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("kivo-{name}-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("suvo-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
-        let (old, new) = (base.join("browser-dev"), base.join("kivo"));
+        let (old, new) = (base.join("kivo"), base.join("suvo"));
         (base, old, new)
     }
 
@@ -167,6 +174,27 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
+    #[test]
+    fn a_profile_from_before_kivo_moves_too_but_the_newer_one_wins() {
+        let (base, kivo, new) = migration("older");
+        let older = base.join("browser-dev");
+        std::fs::create_dir_all(&older).unwrap();
+        std::fs::write(older.join("session.json"), "older").unwrap();
+        // A Kivo folder without a profile must not hide the older profile.
+        std::fs::create_dir_all(kivo.join("filters")).unwrap();
+        migrate(&new).unwrap();
+        let read = |root: &Path| std::fs::read_to_string(root.join("session.json")).unwrap();
+        assert_eq!(read(&new), "older");
+        assert!(!older.exists() && kivo.join("filters").exists());
+
+        std::fs::rename(&new, &older).unwrap();
+        std::fs::write(kivo.join("session.json"), "newer").unwrap();
+        migrate(&new).unwrap();
+        assert_eq!(read(&new), "newer");
+        assert!(!kivo.exists() && older.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_old_folder_without_a_profile_does_not_stop_the_start() {
@@ -188,7 +216,7 @@ mod tests {
         // empty profile.
         std::fs::create_dir_all(new.join("filters")).unwrap();
         let refused = migrate(&new).unwrap_err().to_string();
-        assert!(refused.contains("browser-dev"), "{refused}");
+        assert!(refused.contains("kivo"), "{refused}");
         assert!(old.join("session.json").exists() && new.join("filters").exists());
 
         // An empty folder is replaced.
@@ -205,7 +233,8 @@ mod tests {
         let (base, old, new) = migration("in-use");
         std::fs::create_dir_all(&old).unwrap();
         // A running program with the old binary's name holds Chromium's lock.
-        let exe = base.join("browser-app");
+        let exe = base.join("kivo-bin/kivo");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::copy("/bin/sleep", &exe).unwrap();
         let mut running = std::process::Command::new(&exe).arg("60").spawn().unwrap();
         let lock = old.join("SingletonLock");
@@ -232,7 +261,7 @@ mod tests {
     fn profile_dir_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("webview-profile-{}", std::process::id()));
-        let dir = base.join("kivo/profile");
+        let dir = base.join("suvo/profile");
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
 
         create_private_dir(&dir).unwrap();

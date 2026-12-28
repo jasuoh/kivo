@@ -3230,79 +3230,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "kivo"
-version = "0.1.0"
-dependencies = [
- "ashpd 0.13.13",
- "base64 0.22.1",
- "gpui",
- "gpui_platform",
- "kivo-chrome",
- "kivo-model",
- "kivo-shield",
- "kivo-webview",
- "url",
-]
-
-[[package]]
-name = "kivo-chrome"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "gpui",
- "gpui_platform",
- "image",
- "kivo-model",
- "raw-window-handle",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
- "unicode-segmentation",
- "url",
- "x11rb",
-]
-
-[[package]]
-name = "kivo-hardening"
-version = "0.1.0"
-
-[[package]]
-name = "kivo-model"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "kivo-shield"
-version = "0.1.0"
-dependencies = [
- "adblock",
-]
-
-[[package]]
-name = "kivo-webview"
-version = "0.1.0"
-dependencies = [
- "cef",
- "futures",
- "gpui",
- "gpui_platform",
- "image",
- "kivo-chrome",
- "kivo-hardening",
- "kivo-model",
- "kivo-shield",
- "serde",
- "serde_json",
- "smallvec",
- "url",
-]
-
-[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5654,6 +5581,79 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "suvo"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "base64 0.22.1",
+ "gpui",
+ "gpui_platform",
+ "suvo-chrome",
+ "suvo-model",
+ "suvo-shield",
+ "suvo-webview",
+ "url",
+]
+
+[[package]]
+name = "suvo-chrome"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "suvo-model",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-segmentation",
+ "url",
+ "x11rb",
+]
+
+[[package]]
+name = "suvo-hardening"
+version = "0.1.0"
+
+[[package]]
+name = "suvo-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "suvo-shield"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+]
+
+[[package]]
+name = "suvo-webview"
+version = "0.1.0"
+dependencies = [
+ "cef",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "suvo-chrome",
+ "suvo-hardening",
+ "suvo-model",
+ "suvo-shield",
+ "url",
+]
 
 [[package]]
 name = "svg_fmt"

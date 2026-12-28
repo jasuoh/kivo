@@ -1,4 +1,4 @@
-# Kivo for Linux: install and start
+# Suvo for Linux: install and start
 
 This is a beta for x86-64 Linux with an X11 or Wayland desktop (on Wayland it runs through
 XWayland) and glibc 2.35 or newer. It is tested on Ubuntu 24.04. This file is also the `README.md`
@@ -6,13 +6,13 @@ in the archive.
 
 ## Install
 
-Download `kivo-linux-x86_64.tar.xz` and `SHA256SUMS` into one folder, then:
+Download `suvo-linux-x86_64.tar.xz` and `SHA256SUMS` into one folder, then:
 
 ```bash
 sha256sum -c SHA256SUMS                               # must say: OK
-sudo tar -xJf kivo-linux-x86_64.tar.xz -C /opt        # creates /opt/kivo
-sudo chmod 4755 /opt/kivo/chrome-sandbox              # see "The sandbox"
-/opt/kivo/kivo
+sudo tar -xJf suvo-linux-x86_64.tar.xz -C /opt        # creates /opt/suvo
+sudo chmod 4755 /opt/suvo/chrome-sandbox              # see "The sandbox"
+/opt/suvo/suvo
 ```
 
 Start it as your normal user, never with `sudo`.
@@ -25,20 +25,20 @@ most other desktops install it by default.
 Chromium keeps web pages in a sandbox. For it, Linux must either allow unprivileged user
 namespaces, or `chrome-sandbox` must belong to root with mode 4755, as the commands above set it
 up. Ubuntu since 23.10 blocks these namespaces for unknown programs, so there the `chmod` line is
-required: without it Kivo stops at the start and says so in the terminal (`The SUID sandbox helper
+required: without it Suvo stops at the start and says so in the terminal (`The SUID sandbox helper
 binary was found, but is not configured correctly`).
-On most other distributions Kivo also runs from any folder, without `sudo`:
-`tar -xJf kivo-linux-x86_64.tar.xz && kivo/kivo`.
+On most other distributions Suvo also runs from any folder, without `sudo`:
+`tar -xJf suvo-linux-x86_64.tar.xz && suvo/suvo`.
 
-Do not start Kivo with `--no-sandbox`: every page could then reach your files.
+Do not start Suvo with `--no-sandbox`: every page could then reach your files.
 
 ## Update and remove
 
-There is no automatic update. Kivo tells you when its Chromium is older than 60 days. To update,
-delete `/opt/kivo` and install the new archive the same way; your profile stays.
+There is no automatic update. Suvo tells you when its Chromium is older than 60 days. To update,
+delete `/opt/suvo` and install the new archive the same way; your profile stays.
 
-Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To remove Kivo, delete
-`/opt/kivo`, and the profile if you no longer want your tabs, bookmarks and logins.
+Your profile is `~/.local/share/suvo` (`$XDG_DATA_HOME/suvo` if that is set). To remove Suvo, delete
+`/opt/suvo`, and the profile if you no longer want your tabs, bookmarks and logins.
 
 ## Known limits of the beta
 
@@ -46,7 +46,7 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - Location and sharing the screen are refused for every site. Camera and microphone work, but not for a
   call embedded from another site.
 - Notifications come only from sites open in a tab. A click on one does not show its tab, and its button
-  "Settings" does nothing: the sites are in Kivo's own settings.
+  "Settings" does nothing: the sites are in Suvo's own settings.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
 - No extensions, no sync, no import from other browsers.
 - Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only
@@ -57,7 +57,7 @@ Your profile is `~/.local/share/kivo` (`$XDG_DATA_HOME/kivo` if that is set). To
 - Behind the sidebar the desktop shows through; only KDE Plasma blurs it. "Turn off window
   transparency" in the command bar (Ctrl+L) makes the window solid.
 
-Problems: start Kivo from a terminal and attach what it prints. Read it first: Kivo's own warnings
+Problems: start Suvo from a terminal and attach what it prints. Read it first: Suvo's own warnings
 hide the addresses of pages, but Chromium's messages can still name a server a page contacted. If
-the addresses matter for the problem, start Kivo with `KIVO_LOG_ADDRESSES=1`; the output then
+the addresses matter for the problem, start Suvo with `SUVO_LOG_ADDRESSES=1`; the output then
 contains addresses you visited.

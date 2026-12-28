@@ -4,7 +4,7 @@
 Run under Xvfb with a built binary (needs `xdotool`):
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_sign_in.py \\
-        target/debug/kivo -- --no-sandbox
+        target/debug/suvo -- --no-sandbox
 
 Two servers on 127.0.0.1 answer 401 until the right user name and password arrive. The script types
 into the prompt like a user and checks at the servers: a wrong password asks again, the right one
@@ -36,7 +36,7 @@ from pathlib import Path
 from check_filter_update import check, shoot, wait, xdotool
 from check_network import CheckError, session, stop
 
-USER, PASSWORD, WRONG = "kivo-user", "kivo-secret", "kivo-wrong"
+USER, PASSWORD, WRONG = "suvo-user", "suvo-secret", "suvo-wrong"
 BASIC = {f"Basic {base64.b64encode(f'{USER}:{p}'.encode()).decode()}": p for p in [PASSWORD, WRONG]}
 
 
@@ -306,17 +306,17 @@ def leaks(folder: Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-sign-in-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-sign-in-"))
     servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server) for _ in range(2)]
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     url, Server.other = (f"http://127.0.0.1:{s.server_address[1]}" for s in servers)
-    profile = tmp / "data" / "kivo"
+    profile = tmp / "data" / "suvo"
     profile.mkdir(parents=True)
     (profile / "session.json").write_text(json.dumps(session(f"{url}/basic/x")))
     log = tmp / "stderr.txt"
