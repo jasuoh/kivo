@@ -31,8 +31,8 @@ no telemetry.
   space also gets its own cookies and logins, unless you choose to share them.
 - **One bar for everything.** Ctrl+L opens addresses, search, tabs, bookmarks, history and commands.
 - **Split view and pinned tabs.** Two tabs sit side by side; the ones you always need stay on top.
-- **No setup marathon.** The first start asks three things: Everyday or Developer mode, the search
-  engine (DuckDuckGo unless you pick another) and security updates. Ctrl+, changes them later.
+- **No setup marathon.** The first start asks four things: Everyday or Developer mode, the search
+  engine (DuckDuckGo unless you pick another), security updates and news of new versions. Ctrl+, changes them later.
 
 <p align="center">
   <img src="docs/assets/readme/demo.gif" width="720"

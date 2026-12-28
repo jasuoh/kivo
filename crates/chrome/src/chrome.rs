@@ -694,6 +694,8 @@ impl Chrome {
     /// the user dismisses it, for this run.
     pub fn set_build_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
         if self.build_outdated != outdated {
+            // A warning of its own, also after a dismissed notice about a new version.
+            self.build_notice_dismissed &= !outdated;
             self.build_outdated = outdated;
             cx.notify();
         }
@@ -2055,6 +2057,7 @@ impl Chrome {
             "Updates bring security fixes."
         };
         let page = self.new_version.as_ref().map(|(_, page)| page.clone());
+        let page = page.map(|page| (page, self.handle("new-version-page", cx)));
         let t = self.theme.clone();
         let look = self.ground_look();
         let dismiss = self
@@ -2094,17 +2097,22 @@ impl Chrome {
                             .text_color(look.ink_2)
                             .child(text),
                     )
-                    .when_some(page, |d, page| {
+                    .when_some(page, |d, (page, handle)| {
                         d.child(
                             div()
                                 .id("new-version-page")
                                 .debug_selector(|| "new-version-page".into())
+                                .track_focus(&handle)
                                 .role(Role::Link)
                                 .aria_label("Get the new version")
                                 .text_size(px(t.font.small))
                                 .text_color(look.ink)
                                 .underline()
                                 .cursor_pointer()
+                                .rounded(px(t.radius.small))
+                                .border(px(look.ring_width))
+                                .border_color(gpui::transparent_black())
+                                .focus_visible(move |s| s.border_color(look.ring))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let input = Some(page.clone());
                                     this.send(Command::NewTab { input }, cx);

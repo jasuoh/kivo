@@ -346,7 +346,7 @@ impl Chrome {
                     )
                     .when(first_run, |d| {
                         d.child(self.hint(
-                            "Three choices, then you can browse. Change them any time in \
+                            "Four choices, then you can browse. Change them any time in \
                              Settings (Ctrl+,).",
                         ))
                     }),
@@ -537,7 +537,7 @@ impl Chrome {
     /// The "New versions" switch (#191) with what it sends and where.
     fn new_versions(&self, cx: &Context<Self>) -> impl IntoElement {
         const LABEL: &str = "New versions";
-        const TEXT: &str = "Asks GitHub at every start and once a day whether there is a newer \
+        const TEXT: &str = "Asks GitHub at once, at every start and once a day whether there is a newer \
                             Suvo, and tells you in the sidebar; GitHub sees your IP address and \
                             browser version. You install it yourself.";
         let (stop, on) = (Stop::NewVersions, self.state.new_versions);

@@ -55,7 +55,7 @@ jobs:
       - name: Build, package, check the size budget, write SHA256SUMS
         # The one place CI downloads: a release ships the real lists (data/README.md).
         env:
-          SUVO_VERSION: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          SUVO_VERSION: ${{ github.event_name == 'push' && github.ref_name || 'none' }}
         run: scripts/release.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

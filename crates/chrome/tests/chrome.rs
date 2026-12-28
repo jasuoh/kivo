@@ -1630,12 +1630,36 @@ async fn a_new_version_shows_a_notice_with_its_page(cx: &mut TestAppContext) {
     assert!(h.cx.debug_bounds("build-outdated").is_none());
     set_new_version(&mut h, Some("0.3.0"));
     assert!(h.cx.debug_bounds("build-outdated").is_some());
+    // Dismissed news must not hide the warning that comes later.
+    set_build_outdated(&mut h, false);
+    click(&mut h, "build-outdated-dismiss".into());
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("build-outdated").is_some());
     set_build_outdated(&mut h, false);
     set_new_version(&mut h, None);
     assert!(
         h.cx.debug_bounds("build-outdated").is_none(),
         "switched off"
     );
+}
+
+#[gpui::test]
+async fn the_page_of_a_new_version_opens_by_keyboard(cx: &mut TestAppContext) {
+    let opened = [Command::NewTab {
+        input: Some("https://releases.example/0.2.0".into()),
+    }];
+    for tabs in 1..20 {
+        let mut h = open(State::default(), cx).await;
+        set_new_version(&mut h, Some("0.2.0"));
+        h.cx.simulate_keystrokes(&format!("{}enter", "tab ".repeat(tabs)));
+        h.cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        if h.user_commands() == opened {
+            return;
+        }
+    }
+    panic!("Tab never reached the link");
 }
 
 fn set_downloads(

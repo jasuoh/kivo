@@ -14,12 +14,13 @@ struct Release {
 /// The newest version in `releases` (GitHub's JSON, untrusted) that is newer than `ours`. Only
 /// someone who runs a pre-release is told about pre-releases. The error is for the log.
 pub fn newer_version(ours: &str, releases: &[u8]) -> Result<Option<Version>, String> {
-    let ours = version(ours).ok_or_else(|| format!("{ours:?} is not a version"))?;
+    let ours = version(ours.strip_prefix('v').unwrap_or(ours))
+        .ok_or_else(|| format!("{ours:?} is not a version"))?;
     let releases: Vec<Release> = serde_json::from_slice(releases)
         .map_err(|error| format!("not a list of releases: {error}"))?;
     Ok(releases
         .iter()
-        .filter_map(|release| version(&release.tag_name))
+        .filter_map(|release| version(release.tag_name.strip_prefix('v')?))
         .filter(|v| v.pre.is_empty() || !ours.pre.is_empty())
         .filter(|v| v.cmp_precedence(&ours).is_gt())
         .max())
@@ -30,10 +31,8 @@ pub fn release_page(version: &Version) -> String {
     format!("{RELEASES}/tag/v{version}")
 }
 
-/// `v0.1.0-beta.1`, the name of a tag, or the same without the `v`. A longer one than anybody
-/// would publish is refused: it is shown in the sidebar.
-fn version(tag: &str) -> Option<Version> {
-    let version = tag.strip_prefix('v').unwrap_or(tag);
+/// `0.1.0-beta.1`. A longer one than anybody would publish is refused: it is shown in the sidebar.
+fn version(version: &str) -> Option<Version> {
     (version.len() <= 32)
         .then(|| Version::parse(version).ok())
         .flatten()
@@ -80,7 +79,10 @@ mod tests {
     fn tags_that_are_no_version_are_skipped() {
         let long = format!("v9.0.0+{}", "a".repeat(40));
         assert_eq!(
-            newer("v0.1.0", &["nightly", "v9", "v9.0.0/../x", "", &long]),
+            newer(
+                "v0.1.0",
+                &["nightly", "9.0.0", "v9", "v9.0.0/../x", "", &long]
+            ),
             None
         );
     }

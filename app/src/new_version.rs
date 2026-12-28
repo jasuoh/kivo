@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-const RELEASES: &str = "https://api.github.com/repos/jasuoh/suvo/releases?per_page=10";
-/// Ten releases with their notes are far smaller.
+const RELEASES: &str = "https://api.github.com/repos/jasuoh/suvo/releases?per_page=30";
+/// 30 releases with their notes are far smaller.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -25,4 +25,12 @@ pub async fn check() -> Result<Option<(String, String)>, String> {
     let releases = suvo_webview::fetch(url, MAX_BYTES, TIMEOUT).await?;
     let newer = suvo_model::newer_version(VERSION, &releases)?;
     Ok(newer.map(|version| (version.to_string(), suvo_model::release_page(&version))))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn this_build_has_a_version_to_compare() {
+        assert_eq!(suvo_model::newer_version(super::VERSION, b"[]"), Ok(None));
+    }
 }
