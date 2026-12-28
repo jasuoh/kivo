@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -206,7 +207,7 @@ def stop(browser: subprocess.Popen) -> None:
     browser.wait()
 
 
-def session(url: str, extensions: list[Path]) -> dict:
+def session(url: str, extensions: Sequence[Path] = ()) -> dict:
     """Two spaces: a shared one without tabs, and one with its own storage and `url` open."""
     tab = {"id": "tab", "url": url, "title": "", "favicon": None, "loading": False}
 
