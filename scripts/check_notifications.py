@@ -34,7 +34,7 @@ from check_devices import Server, answered, click, key, prompt, prompt_bottom, r
 from check_filter_update import check, shoot, wait, xdotool
 from check_network import CheckError, stop
 
-check_devices.PAGE = """<!doctype html><title>notifications</title><body><script>
+check_devices.PAGE = """<!doctype html><title>notifications</title><body bgcolor=#ccddee><script>
 const say = (what, value = '') => fetch('/say/' + what + '/' + encodeURIComponent(value));
 const act = {
   h: () => say('push', 'PushManager' in window || 'pushManager' in ServiceWorkerRegistration.prototype),

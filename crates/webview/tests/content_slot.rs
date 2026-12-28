@@ -247,9 +247,9 @@ async fn split_view_shows_each_tab_in_its_own_half(cx: &mut TestAppContext) {
         "c is not in the split"
     );
 
-    // Divided like the app divides `ContentBounds`: ratio of the width minus an 8 px gap.
+    // Between the pages: the 8 px gap and the edges of both cards.
     let (x, width) = (f32::from(h.card.origin.x), f32::from(h.card.size.width));
-    let half = (width - 8.0) / 2.0;
+    let half = (width - 10.0) / 2.0;
     assert!((f32::from(left.origin.x) - x).abs() < 0.5, "{left:?}");
     assert!((f32::from(left.size.width) - half).abs() < 0.5, "{left:?}");
     assert!(

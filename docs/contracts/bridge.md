@@ -50,7 +50,11 @@ the browser.** Therefore:
   the dimensions checked before any pixels are allocated. The address shown is always the
   committed URL, never one the page chose. URL user info is never shown: tab labels, letter
   tiles and the placeholder use the parsed host (`https://bank@evil.example/` shows as
-  `https://evil.example/`). A tab drops its favicon when its origin changes (a typed navigation
+  `https://evil.example/`). Every page has its address above it, outside the page, also in full
+  screen; it leaves out `https://`, and `http://` on this computer only, and never cuts the end
+  of the host. It is the address of what is on screen, for an error page the one
+  that failed: a typed address that is still loading, or never commits, is shown there only above a new,
+  empty page, and a popup shows `about:blank` until it commits. A tab drops its favicon when its origin changes (a typed navigation
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts
@@ -100,6 +104,7 @@ the browser.** Therefore:
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
+  That launch then ends with success, so the program that opened a link sees no error.
 - **Pages cannot open windows.** `window.open` and `target=_blank` are allowed only after a
   user gesture. The popup keeps the CEF browser CEF created for it (so `window.opener` and
   `postMessage` keep working) and is shown as a tab in the opener's space; it never gets a
@@ -392,7 +397,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `OpenSettings` | — | the chrome opens its settings page; never reaches the app |
 | `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
 | `Import` | `source_id`, `space_id` | copy the bookmarks and history of another browser's profile on this machine into the space (#101) |
-| `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
+| `ContentBounds` | `x`, `y`, `width`, `height` | the pages' area of the content card, below the bar with the address, in logical pixels relative to the window; in split view it holds both halves and the gap |
 
 Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
 kind }` with `Search { text, forward, step }` (`step`: the next or previous match of the same text;
@@ -410,8 +415,8 @@ those webviews), `GoBack`, `GoForward`, `Reload`, `ReloadUncached`, `Zoom`, `Pri
 state changes, and it tells the chrome when they were last updated with `set_filter_lists`), `Import {
 source_id, space_id }` (below) and `ClearHistory { space_id, range }` (the app
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
-draws the webview of each visible tab in its content card (split view: one per half, sized by
-`ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
+draws the webview of each visible tab in its content card (split view: one card per half, sized by
+`ratio` with an 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
 
 The chrome emits `ListImportSources` when the settings open, and the app answers with
 `Chrome::set_import_sources`. Only then, and for the first-run screen, does it look for other browsers.
@@ -427,7 +432,8 @@ shown) and deletes the storages no space uses any more.
 
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (`FaviconChanged`: the PNG, which the app makes a `data:` URL, and `page_url`, the
-main frame's URL read before the icon's download starts), loading start/stop, blocked
+main frame's URL read before the icon's download starts), loading start/stop, `Shown` (a load ended: the URL on
+screen, for an error page the one that failed; only for the address above the page, never saved), blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DeviceRequest` (`origin`, `devices`; dropping it refuses), `DevicesInUse` and `DevicesReset` (a new document: open requests and answers are void), `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
