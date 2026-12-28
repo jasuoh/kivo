@@ -1,6 +1,6 @@
 //! Remembered answers about camera, microphone and notifications (#150): per site and storage.
 
-use kivo_model::{Command, Devices, Icon, State};
+use suvo_model::{Command, Devices, Icon, State};
 
 const SITE: &str = "https://meet.example";
 const CAMERA: Devices = Devices {
@@ -105,7 +105,7 @@ fn answers_survive_a_restart_and_a_damaged_file_adds_none() {
         bad.origin = origin.into();
         state.site_devices.push(bad.clone());
     }
-    let path = std::env::temp_dir().join(format!("kivo-devices-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("suvo-devices-{}.json", std::process::id()));
     state.save(&path).unwrap();
     let loaded = State::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
@@ -127,7 +127,7 @@ fn notifications_are_answered_per_site_and_storage() {
     assert_eq!(state.site_devices.len(), 1);
     assert_eq!(allowed(&state, &shared), Some(CAMERA));
 
-    let path = std::env::temp_dir().join(format!("kivo-notify-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("suvo-notify-{}.json", std::process::id()));
     state.save(&path).unwrap();
     let mut loaded = State::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();

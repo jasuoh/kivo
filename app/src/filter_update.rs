@@ -54,7 +54,7 @@ fn sources(easylist: &str, uassets: &str) -> Vec<Source> {
 pub async fn update(lists: &FilterLists) -> Result<Loaded, String> {
     // Debug builds only: a local server instead (scripts/check_filter_update.py).
     #[cfg(debug_assertions)]
-    let local = std::env::var("KIVO_FILTERS_URL").ok();
+    let local = std::env::var("SUVO_FILTERS_URL").ok();
     #[cfg(not(debug_assertions))]
     let local: Option<String> = None;
     let sources = match &local {
@@ -62,7 +62,7 @@ pub async fn update(lists: &FilterLists) -> Result<Loaded, String> {
         None => sources(EASYLIST, UASSETS),
     };
     update_from(lists, &sources, &|url: String| async move {
-        kivo_webview::fetch(&url, MAX_FILE_BYTES, FILE_TIMEOUT).await
+        suvo_webview::fetch(&url, MAX_FILE_BYTES, FILE_TIMEOUT).await
     })
     .await
 }
@@ -210,11 +210,11 @@ fn is_list(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kivo_shield::Decision;
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Mutex;
     use std::task::{Context, Poll, Waker};
+    use suvo_shield::Decision;
 
     /// Runs a future whose requests are answered at once.
     fn now<T>(future: impl Future<Output = T>) -> T {

@@ -50,7 +50,7 @@ Untested beliefs the first milestone depends on. Check the riskiest first.
 | CEF windowed + several browser views per window can host a sidebar UI and content side by side on Linux | app spike (#6, decision 0001) | confirmed; superseded by the native Rust chrome |
 | A native Rust UI can draw web content from CEF off-screen rendering at 60 fps with overlays on top | toolkit spike (#25, decision 0002) | confirmed on Linux with GPUI, Slint, Freya and Iced (software rendering); macOS and the GPU zero-copy path open |
 | GPUI stays usable for a browser chrome despite being pre-1.0 | first chrome issue (#5) | confirmed on Linux: the whole chrome is built on it; frame rate on real hardware not measured |
-| `adblock` crate can check every request fast enough in CEF's IO thread | `cargo test --release -p kivo-shield -- --ignored --nocapture` with the full lists | confirmed: about 7 µs per check with the five lists (2026-12-23) |
+| `adblock` crate can check every request fast enough in CEF's IO thread | `cargo test --release -p suvo-shield -- --ignored --nocapture` with the full lists | confirmed: about 7 µs per check with the five lists (2026-12-23) |
 | CEF with our switches makes no request at idle | `scripts/check_network.py` | confirmed; checked with CEF 158.0.7, repeat after every CEF update |
 | CEF exposes full Chromium DevTools (ShowDevTools) | F12 in the app | confirmed |
 

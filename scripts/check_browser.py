@@ -4,7 +4,7 @@
 Run under Xvfb with a built binary (`-noreset`: the checks start the browser several times):
 
     xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- \\
-        python3 scripts/check_browser.py target/debug/kivo -- --no-sandbox
+        python3 scripts/check_browser.py target/debug/suvo -- --no-sandbox
 
 Each check starts the browser with a fresh, temporary profile and drives it with `xdotool`:
 
@@ -161,7 +161,7 @@ class Browser:
         self.site = site
         self.home = tmp / "home"
         self.log = tmp / "stderr.txt"
-        self.session_file = tmp / "data" / "kivo" / "session.json"
+        self.session_file = tmp / "data" / "suvo" / "session.json"
         self.session_file.parent.mkdir(parents=True)
         self.home.mkdir()
         (tmp / "lists" / "filters").mkdir(parents=True)
@@ -214,7 +214,7 @@ class Browser:
 
     def key(self, keys: str) -> None:
         """Presses keys in the browser's window, also while a file dialog has the focus."""
-        xdotool("search", "--onlyvisible", "--name", "^Kivo$", "windowfocus")
+        xdotool("search", "--onlyvisible", "--name", "^Suvo$", "windowfocus")
         time.sleep(0.3)
         xdotool("key", keys)
 
@@ -519,7 +519,7 @@ CHECKS = {
 
 def run(run_check, args) -> bool:
     """Runs one check with its own server, profile and browser; returns whether it passed."""
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-check-browser-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-check-browser-"))
     site = Site()
     browser = None
     try:
@@ -543,7 +543,7 @@ def run(run_check, args) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     names = {c.__name__: c for c in CHECKS}
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--only", choices=names, action="append", help="run only this check")
     parser.add_argument("--need-portal", action="store_true",
                         help="fail instead of skipping `upload` without a portal")

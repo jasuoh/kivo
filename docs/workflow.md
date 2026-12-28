@@ -205,8 +205,8 @@ Releases are built by CI from a tag and stay drafts until a person publishes the
    package with the current filter lists, writes `SHA256SUMS` and creates a **draft** release named after the tag (a tag with a suffix, like
    `v0.1.0-beta.1`, as a pre-release). Watch it under Actions. If GitHub starts no runs, build the
    same files yourself, see below.
-3. Check the draft: download `kivo-linux-x86_64.tar.xz` and `SHA256SUMS`, run
-   `sha256sum -c SHA256SUMS`, unpack it and start `kivo/kivo` on a desktop.
+3. Check the draft: download `suvo-linux-x86_64.tar.xz` and `SHA256SUMS`, run
+   `sha256sum -c SHA256SUMS`, unpack it and start `suvo/suvo` on a desktop.
    Edit the generated notes.
    Users get their instructions from the `README.md` in the archive ([`install.md`](install.md)).
 4. Publish the draft in the GitHub release page. A broken draft is deleted, never published;
@@ -217,7 +217,7 @@ the container sees only this folder):
 
 ```bash
 make release      # Ubuntu 24.04 container, like CI: archive and SHA256SUMS in dist/
-gh release create v0.1.0 dist/kivo-linux-x86_64.tar.xz dist/SHA256SUMS \
+gh release create v0.1.0 dist/suvo-linux-x86_64.tar.xz dist/SHA256SUMS \
   --draft --verify-tag --title v0.1.0 --generate-notes   # a beta also needs --prerelease
 ```
 
@@ -235,13 +235,13 @@ workflows run and put the results into the PR:
 | Change | Run |
 |---|---|
 | Rust code | lint and test commands of `AGENTS.md`, section 2 |
-| Anything that can cause a request, a new switch or preference, startup | `cargo build -p kivo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
-| Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p kivo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
-| Sign-in prompt (HTTP authentication) | `cargo build -p kivo`, then `scripts/check_sign_in.py` |
-| Context menu of a page | `cargo build -p kivo`, then `scripts/check_context_menu.py` |
-| Camera and microphone, prompts of a page | `cargo build -p kivo`, then `scripts/check_devices.py` |
-| Files dropped into a page | `cargo build -p kivo`, then `scripts/check_drop.py` |
-| Notifications | `cargo build -p kivo`, then `scripts/check_notifications.py` (its header has the command) |
+| Anything that can cause a request, a new switch or preference, startup | `cargo build -p suvo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
+| Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p suvo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
+| Sign-in prompt (HTTP authentication) | `cargo build -p suvo`, then `scripts/check_sign_in.py` |
+| Context menu of a page | `cargo build -p suvo`, then `scripts/check_context_menu.py` |
+| Camera and microphone, prompts of a page | `cargo build -p suvo`, then `scripts/check_devices.py` |
+| Files dropped into a page | `cargo build -p suvo`, then `scripts/check_drop.py` |
+| Notifications | `cargo build -p suvo`, then `scripts/check_notifications.py` (its header has the command) |
 | `crates/chrome/src/blur.rs` | `xvfb-run -a cargo test --workspace --lib blur -- --ignored` |
 | Packaging, dependencies, CEF | `make release` in a clean, normal clone (not a worktree); it also checks the size budget |
 | Dependencies | `cargo audit` |

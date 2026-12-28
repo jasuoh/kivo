@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn a_page_gets_all_dropped_files_or_none() {
         use std::os::unix::ffi::OsStringExt as _;
-        let dir = std::env::temp_dir().join(format!("kivo-drop-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("suvo-drop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let bytes = [dir.as_os_str().as_encoded_bytes(), b"/\xff"].concat();
         let odd = PathBuf::from(std::ffi::OsString::from_vec(bytes));

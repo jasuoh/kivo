@@ -1,10 +1,10 @@
-use kivo_model::SearchEngine;
+use suvo_model::SearchEngine;
 
 const DEFAULT_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 
-/// [`kivo_model::resolve_input`] with the default search engine.
+/// [`suvo_model::resolve_input`] with the default search engine.
 fn resolve_input(input: &str) -> String {
-    kivo_model::resolve_input(input, SearchEngine::default())
+    suvo_model::resolve_input(input, SearchEngine::default())
 }
 
 fn search(q: &str) -> String {
@@ -369,7 +369,7 @@ fn http_urls_are_stored_serialized() {
 
 #[test]
 fn origins_ignore_path_and_user_info() {
-    use kivo_model::origin;
+    use suvo_model::origin;
     assert_eq!(origin("https://bank.example/a?b#c"), "https://bank.example");
     assert_eq!(
         origin("https://user:pw@bank.example:8443/"),
@@ -407,10 +407,10 @@ fn a_search_goes_to_the_chosen_engine_and_an_address_does_not() {
     ];
     assert_eq!(expected.map(|(engine, _)| engine), SearchEngine::ALL);
     for (engine, url) in expected {
-        assert_eq!(kivo_model::resolve_input("a&b c", engine), url);
+        assert_eq!(suvo_model::resolve_input("a&b c", engine), url);
         assert_eq!(engine.search_url("a&b c"), url);
         assert_eq!(
-            kivo_model::resolve_input("example.org", engine),
+            suvo_model::resolve_input("example.org", engine),
             "https://example.org/"
         );
     }

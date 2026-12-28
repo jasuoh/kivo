@@ -9,14 +9,14 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext,
     point, px,
 };
-use kivo_chrome::{
+use suvo_chrome::{
     Chrome, DeviceReply, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
     FindAction, FindKind, Hint, NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction,
     PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
-use kivo_model::downloads::{Download, DownloadState};
-use kivo_model::{Command, SearchEngine, State};
-use kivo_model::{DeviceUse, Devices, Split};
+use suvo_model::downloads::{Download, DownloadState};
+use suvo_model::{Command, SearchEngine, State};
+use suvo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
     chrome: Entity<Chrome>,
@@ -26,7 +26,7 @@ struct Harness<'a> {
 }
 
 async fn open(initial: State, cx: &mut TestAppContext) -> Harness<'_> {
-    cx.update(kivo_chrome::init);
+    cx.update(suvo_chrome::init);
     let state = Rc::new(RefCell::new(initial.clone()));
     let sent = Rc::new(RefCell::new(Vec::new()));
     // Subscribe inside the build closure, before the first frame, as the app does.
@@ -160,7 +160,7 @@ async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
             Command::NewSpace {
                 name: "Space 2".into(),
                 color: Theme::default().color.space_palette[1].clone(),
-                icon: kivo_model::Icon::Work,
+                icon: suvo_model::Icon::Work,
                 isolated: true,
             },
             Command::ActivateSpace {
@@ -655,7 +655,7 @@ async fn dropping_a_tab_on_a_space_moves_it_there(cx: &mut TestAppContext) {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#5b8def".into(),
-            icon: kivo_model::Icon::Work,
+            icon: suvo_model::Icon::Work,
             isolated: false,
         })
         .unwrap();
@@ -701,7 +701,7 @@ async fn ask_to_move(cx: &mut TestAppContext) -> (Harness<'_>, Command) {
         .apply(Command::NewSpace {
             name: "Work".into(),
             color: "#5b8def".into(),
-            icon: kivo_model::Icon::Work,
+            icon: suvo_model::Icon::Work,
             isolated: true,
         })
         .unwrap();
@@ -1412,7 +1412,7 @@ async fn command_bar_finds_history_and_opens_it(cx: &mut TestAppContext) {
     let mut initial = state_with_tabs(&["example.com"]);
     let tab = initial.spaces[0].tabs[0].id.clone();
     initial.tab_mut(&tab).unwrap().url = "https://docs.rs/".into();
-    let mut history = kivo_model::History::default();
+    let mut history = suvo_model::History::default();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

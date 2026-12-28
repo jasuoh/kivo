@@ -12,17 +12,17 @@ use gpui::{
     AnyView, App, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Render,
     Subscription, Window, div, prelude::*,
 };
-use kivo_chrome::{
+use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
     FindAction, FindKind, Hint, NotificationReply, PageMenuAction, PageMenuReply,
     ProtectedContentReply, Theme, VimLabel, without_userinfo,
 };
-use kivo_model::downloads::Downloads;
-use kivo_model::{
+use suvo_model::downloads::Downloads;
+use suvo_model::{
     Command, Decision, DevicePrompts, Devices, Effect, History, ProtectedContentPrompts, State,
 };
-use kivo_webview::policy::DropRefused;
-use kivo_webview::{
+use suvo_webview::policy::DropRefused;
+use suvo_webview::{
     ContextMenu, DeviceRequest, DownloadEvent, Edit, Event, FileChooser, JsDialog,
     NotificationRequest, SignIn, VimAction, VimMode, WebView,
 };
@@ -81,7 +81,7 @@ pub struct Browser {
     pages: HashMap<String, Page>,
     /// When each hidden page was hidden.
     hidden_since: HashMap<String, Instant>,
-    /// The `KIVO_DISCARD_AFTER_SECS` setting; zero turns discarding off.
+    /// The `SUVO_DISCARD_AFTER_SECS` setting; zero turns discarding off.
     discard_after: Duration,
     /// Requests the shield blocked on each tab's current page.
     blocked: HashMap<String, u32>,
@@ -224,7 +224,7 @@ impl Browser {
             cx.subscribe(
                 &chrome,
                 |this, _, action: &DownloadAction, _| match *action {
-                    DownloadAction::Cancel(id) => kivo_webview::cancel_download(id),
+                    DownloadAction::Cancel(id) => suvo_webview::cancel_download(id),
                     DownloadAction::Open(id) => this
                         .downloads
                         .get(id)
@@ -276,14 +276,14 @@ impl Browser {
             this.save_now();
             async {}
         });
-        kivo_webview::set_shield_enabled(state.shield.enabled);
+        suvo_webview::set_shield_enabled(state.shield.enabled);
         let mut this = Self {
             shield_enabled: state.shield.enabled,
             state,
             chrome,
             pages: HashMap::new(),
             hidden_since: HashMap::new(),
-            discard_after: discard_threshold(std::env::var_os("KIVO_DISCARD_AFTER_SECS")),
+            discard_after: discard_threshold(std::env::var_os("SUVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
             committed: HashMap::new(),
@@ -336,8 +336,8 @@ impl Browser {
             std::env::var_os("HOME"),
             std::env::var_os("XDG_CONFIG_HOME"),
         );
-        let Some(mut events) = dir.and_then(kivo_webview::enable_downloads) else {
-            eprintln!("kivo: downloads off (no HOME, or enabled twice)");
+        let Some(mut events) = dir.and_then(suvo_webview::enable_downloads) else {
+            eprintln!("suvo: downloads off (no HOME, or enabled twice)");
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -459,7 +459,7 @@ impl Browser {
     /// A later launch on the same profile (#107): its page URLs ([`crate::relaunch_urls`]) open
     /// as tabs in the active space, and the window comes forward even without one.
     fn listen_for_relaunches(&self, window: &Window, cx: &mut Context<Self>) {
-        let mut relaunches = kivo_webview::relaunches();
+        let mut relaunches = suvo_webview::relaunches();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(args) = relaunches.next().await {
                 let urls = crate::relaunch_urls(args);
@@ -506,8 +506,8 @@ impl Browser {
         cx.spawn(async move |this, cx| {
             loop {
                 let checked = this.update(cx, |this, cx| {
-                    let outdated = kivo_model::build_outdated(
-                        kivo_webview::CHROMIUM_RELEASED,
+                    let outdated = suvo_model::build_outdated(
+                        suvo_webview::CHROMIUM_RELEASED,
                         crate::history::now(),
                     );
                     this.chrome
@@ -541,7 +541,7 @@ impl Browser {
                         || self.notification_requests.contains_key(*id),
                     capturing: self.devices_in_use.contains_key(*id),
                     notifies: self.committed.get(*id).is_some_and(|url| {
-                        let origin = kivo_model::origin(url);
+                        let origin = suvo_model::origin(url);
                         self.state.site_notifications(id, &origin) == Some(true)
                     }),
                     typed: page.typed(),
@@ -590,7 +590,7 @@ impl Browser {
         }
         if let Command::ForgetSiteDevices { storage, origin } = &command {
             self.devices.forget_site(origin);
-            kivo_webview::set_notifications(storage.as_deref(), origin, None);
+            suvo_webview::set_notifications(storage.as_deref(), origin, None);
         }
         let before = changes_storage(&command).then(|| self.state.clone());
         let active_before = self.active_tab_id();
@@ -715,7 +715,7 @@ impl Browser {
                     Ok(mut loaded) => {
                         // The user may have turned the shield off.
                         loaded.shield.set_enabled(this.shield_enabled);
-                        kivo_webview::set_shield(loaded.shield);
+                        suvo_webview::set_shield(loaded.shield);
                         this.filters_date = loaded.date;
                         this.notify_user("Filter lists updated.", cx);
                     }
@@ -766,8 +766,8 @@ impl Browser {
             }
         }
         for unused in before.storages().difference(&self.state.storages()) {
-            if let Err(error) = kivo_webview::delete_storage(unused.as_deref()) {
-                eprintln!("kivo: cannot delete site data: {error}");
+            if let Err(error) = suvo_webview::delete_storage(unused.as_deref()) {
+                eprintln!("suvo: cannot delete site data: {error}");
                 let notice = "Some site data could not be deleted.";
                 self.chrome
                     .update(cx, |chrome, cx| chrome.show_error(notice, cx));
@@ -776,7 +776,7 @@ impl Browser {
         tabs
     }
 
-    fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&kivo_webview::Page)) {
+    fn with_page(&self, tab_id: &str, cx: &Context<Self>, f: impl FnOnce(&suvo_webview::Page)) {
         if let Some(page) = self.pages.get(tab_id) {
             f(page.view.read(cx).page());
         }
@@ -928,7 +928,7 @@ impl Browser {
                 return;
             }
             Event::FolderRefused => {
-                let notice = "The page wants a whole folder. Kivo cannot upload folders yet.";
+                let notice = "The page wants a whole folder. Suvo cannot upload folders yet.";
                 return self.notify_user(notice, cx);
             }
             Event::DialogReset => {
@@ -954,7 +954,7 @@ impl Browser {
                     if let Some(tab) = self.state.tab_mut(tab_id) {
                         tab.loading = false;
                     }
-                    let blocked = kivo_webview::shared_storage_blocked();
+                    let blocked = suvo_webview::shared_storage_blocked();
                     if let Some(notice) = blocked_storage_notice(&self.state, tab_id, blocked) {
                         self.notify_user(notice, cx);
                     }
@@ -978,7 +978,7 @@ impl Browser {
                 let url = self.committed.get(tab_id).unwrap_or(&tab.url);
                 let notice = format!(
                     "The page {} crashed. Reload it to go on.",
-                    kivo_model::origin(url)
+                    suvo_model::origin(url)
                 );
                 self.notify_user(notice, cx);
             }
@@ -1097,13 +1097,13 @@ impl Browser {
                     self.protected.navigated(tab_id, url);
                     // A page can ask while its successor loads.
                     let before = self.committed.get(tab_id).map(String::as_str);
-                    if kivo_model::is_web_url(url) {
+                    if suvo_model::is_web_url(url) {
                         // Chromium's copy can be out of step: after a crash, from a version that
                         // refused every site, or after prompts that got no answer.
-                        let origin = kivo_model::origin(url);
+                        let origin = suvo_model::origin(url);
                         let allowed = self.state.site_notifications(tab_id, &origin);
                         let storage = self.state.storage_of_tab(tab_id);
-                        kivo_webview::set_notifications(storage, &origin, allowed);
+                        suvo_webview::set_notifications(storage, &origin, allowed);
                     }
                     if let Some(Dialog::SignIn(open)) = self.dialogs.get(tab_id)
                         && sign_in_outdated(&open[0].url, before, url)
@@ -1288,7 +1288,7 @@ impl Browser {
             return;
         }
         let picked = crate::upload::choose(crate::upload::Request {
-            parent: kivo_chrome::x11_window(window),
+            parent: suvo_chrome::x11_window(window),
             label: upload_label(&chooser.page_url, on_kde()),
             multiple: chooser.multiple,
             accept: chooser.accept.clone(),
@@ -1309,7 +1309,7 @@ impl Browser {
                     (Err(error), _) => {
                         eprintln!("app: no file dialog: {error}");
                         let notice = "The file dialog could not be opened. \
-                                      Kivo needs xdg-desktop-portal for it.";
+                                      Suvo needs xdg-desktop-portal for it.";
                         this.notify_user(notice, cx);
                     }
                     // Cancelled, or the page is gone.
@@ -1574,7 +1574,7 @@ impl Browser {
 
         if self.state.shield.enabled != self.shield_enabled {
             self.shield_enabled = self.state.shield.enabled;
-            kivo_webview::set_shield_enabled(self.shield_enabled);
+            suvo_webview::set_shield_enabled(self.shield_enabled);
         }
         let active = visible.iter().find(|id| self.state_active(id)).cloned();
         self.state.shield.blocked_on_active_tab = active
@@ -1587,7 +1587,7 @@ impl Browser {
             .map(|(id, p)| (id.clone(), p.view.clone().into()))
             .collect();
         // Taking an opt-in back stops its requests now, not only at the next start.
-        kivo_webview::set_component_opt_ins(crate::component_opt_ins(&self.state));
+        suvo_webview::set_component_opt_ins(crate::component_opt_ins(&self.state));
         if self.state.protected_content {
             self.protected.close_all();
         }

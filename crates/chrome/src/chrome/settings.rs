@@ -2,7 +2,7 @@
 //! content card; the first-run screen covers the window and takes every key until it is done.
 
 use super::*;
-use kivo_model::SearchEngine;
+use suvo_model::SearchEngine;
 
 /// The controls in focus order. A group of choices is one stop: the arrow keys choose in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,7 +305,7 @@ impl Chrome {
         let t = &self.theme;
         let look = self.look();
         let (key, title) = if first_run {
-            ("onboarding", "Welcome to Kivo")
+            ("onboarding", "Welcome to Suvo")
         } else {
             ("settings", "Settings")
         };
@@ -638,7 +638,7 @@ impl Chrome {
         });
         self.section("Site permissions")
             .debug_selector(|| "site-devices".into())
-            .child(self.hint("Sites Kivo remembers your answer for. Removed, they ask again."))
+            .child(self.hint("Sites Suvo remembers your answer for. Removed, they ask again."))
             .children(rows.collect::<Vec<_>>())
     }
 

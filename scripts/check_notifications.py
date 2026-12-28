@@ -5,7 +5,7 @@ Run under Xvfb on a session bus of its own, with a built binary (needs `xdotool`
 with its GTK backend, and python3-dbus and python3-gi for `notification_daemon.py`, the desktop here):
 
     xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python3 \\
-        scripts/check_notifications.py target/debug/kivo -- --no-sandbox
+        scripts/check_notifications.py target/debug/suvo -- --no-sandbox
 
 The script answers the prompt like a user and checks: a site an older version refused can ask again;
 Escape refuses until the page is reloaded, however often; Block counts for good, until the site is removed in the
@@ -150,19 +150,19 @@ def run(session: Path, bus: Path, log: Path, shots: Path | None) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to kivo")
+    parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-notifications-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-notifications-"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
     log, bus = tmp / "stderr.txt", tmp / "bus.txt"
     browser = monitor = None
     try:
-        profile = tmp / "data" / "kivo"
+        profile = tmp / "data" / "suvo"
         (profile / "Default").mkdir(parents=True)
         # 2 is "block".
         (profile / "Default" / "Preferences").write_text(json.dumps({"profile": {"content_settings": {
@@ -180,7 +180,7 @@ def main() -> int:
                 [python_with("dbus, gi._gi"), str(Path(__file__).with_name("notification_daemon.py"))],
                 stdout=out)
         wait("the desktop does not start", lambda: "ready" in bus.read_text())
-        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), KIVO_DISCARD_AFTER_SECS="1")
+        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), SUVO_DISCARD_AFTER_SECS="1")
         with log.open("wb") as stderr:
             browser = subprocess.Popen([args.binary, *args.extra], env=env, stdout=stderr,
                                        stderr=stderr, start_new_session=True)

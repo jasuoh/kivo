@@ -1,4 +1,4 @@
-// Runs in Kivo's isolated world of a page (see ask.rs), called with what to ask and a number.
+// Runs in Suvo's isolated world of a page (see ask.rs), called with what to ask and a number.
 // The world has its own built-in functions, which the page cannot replace. But an element named
 // "activeElement" still hides `document.activeElement` here, so everything goes through the
 // prototypes.
@@ -231,7 +231,7 @@
     const row = rowOf(el);
     return JSON.stringify([nameOf(el), shown, row && textOf(row).slice(0, 200)]);
   };
-  const kept = Symbol.for("kivo");
+  const kept = Symbol.for("suvo");
 
   const hints = () => {
     const targets = [];

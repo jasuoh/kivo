@@ -7,8 +7,8 @@
 
 ## Why
 
-Kivo is for web developers (decision 0009), and many of them use Vim keys. Extensions do not load
-yet (decision 0004), so Vimium cannot fill the gap. The mode is a reason to try Kivo for this group
+Suvo is for web developers (decision 0009), and many of them use Vim keys. Extensions do not load
+yet (decision 0004), so Vimium cannot fill the gap. The mode is a reason to try Suvo for this group
 and must cost everyone else nothing.
 
 ## Goals
@@ -28,7 +28,7 @@ overriding JavaScript functions; a reserved shortcut stops working; text typed i
 | | Approach | Trade-off | Decision |
 |---|---|---|---|
 | 1 | Browser keys only | small, no script in pages; no `f`, which Vimium users would miss | first choice, then extended by the owner |
-| **2** | **Built in with link hints** | **complete feel; Kivo has to ask the page where its links are** | **chosen by the owner, 2026-12-23** |
+| **2** | **Built in with link hints** | **complete feel; Suvo has to ask the page where its links are** | **chosen by the owner, 2026-12-23** |
 | 3 | Wait for extensions and load Vimium | little code of ours; depends on the patched CEF (#97) | rejected |
 
 ## Keys (Vimium's defaults)
@@ -64,8 +64,8 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
 
 - Typing narrows the labels down; a complete label clicks. Esc, scrolling, a click or a page change
   removes the labels.
-- Kivo draws the labels over the page. The page is not changed.
-- Before the click Kivo asks again where that same element is. If it is gone or now holds
+- Suvo draws the labels over the page. The page is not changed.
+- Before the click Suvo asks again where that same element is. If it is gone or now holds
   something else, nothing is clicked.
 - The click is an ordinary mouse click at that spot, so all existing rules for clicks (popups,
   downloads, new tabs) apply unchanged.
@@ -82,16 +82,16 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
   commands. That `Esc` is not sent to the page; in normal mode `Esc` is, so sites can still close their
   own dialogs.
 - **When in doubt, the key goes to the page:** if the page does not answer in time, or focus is in
-  a frame from another site, Kivo treats it as typing. The built-in PDF viewer is such a frame.
+  a frame from another site, Suvo treats it as typing. The built-in PDF viewer is such a frame.
 - That `Esc` also takes the focus out of the field, as in Vimium, so the next key is not seen as
   typing. This uses the same isolated script (not part of the throwaway test).
 - Escape leaves fullscreen first, as today, whatever the mode.
-- **Known limit:** something that only looks like a text field but takes no focus is not one for Kivo.
+- **Known limit:** something that only looks like a text field but takes no focus is not one for Suvo.
   The label then says "Normal", and `i` switches by hand.
 - Sites with their own single-key shortcuts (GitHub, Gmail) need `i` first.
 - **Indicator:** a small "Normal" or "Insert" label in the bottom left corner of the page card, also
   in compact mode. Only while the mode is on. No animation.
-- **Find in page** does not exist in Kivo yet, so this work adds it: a small bar with the match
+- **Find in page** does not exist in Suvo yet, so this work adds it: a small bar with the match
   count, Enter and Shift+Enter for the next and previous match, Esc to close. Ctrl+F opens the same
   bar for everyone, with Vim mode off too. The page gets Ctrl+F first, as in every browser, so web
   editors keep their own search; `/` always opens ours.
@@ -109,7 +109,7 @@ Keys match the typed character, not the key position, so `/`, `:` and `?` work o
   and End; find uses CEF's own find. Key-up events of keys the browser used are dropped too.
 - Links and focus: `crates/webview` asks over CEF's in-process DevTools protocol
   (`Page.createIsolatedWorld`, then `Runtime.evaluate`). No port is opened. The script runs in an
-  isolated world the page cannot see or change, and only when Kivo asks. Kivo asks for the focus
+  isolated world the page cannot see or change, and only when Suvo asks. Suvo asks for the focus
   before it acts on a key in normal mode, and keeps later keys in order until the answer is there.
 - `docs/contracts/bridge.md`: add this as a named exception to "no JavaScript-to-native bridge".
   Answers are untrusted data: only positions, "is it a link" and "is a text field focused", with a cap on their
@@ -136,14 +136,14 @@ Not tested: real websites, a busy page, `F` and find in page. The test code was 
 
 | Gap | Answer |
 |---|---|
-| `x` closes a tab with one key and Kivo cannot bring it back | reopen closed tab, `X` and Ctrl+Shift+T for everyone; the list lives in memory only and is emptied with the space's history |
+| `x` closes a tab with one key and Suvo cannot bring it back | reopen closed tab, `X` and Ctrl+Shift+T for everyone; the list lives in memory only and is emptied with the space's history |
 | Reserving Ctrl+F would break search in web editors | the page gets it first (above) |
 | Waiting for the page's answer on every key would slow down typing | in insert mode keys go straight to the page, without asking |
 | A page stopped in the debugger never answers | after a short wait the key goes to the page; the browser never hangs |
 | The search text could follow the user into another space | it belongs to the tab, is never saved and goes away with the tab |
 | After closing the command bar the page must have focus again, or the keys do nothing | part of the live check; #78 covers the known case |
 
-Left out on purpose: `gs` (view source; Kivo allows no `view-source:`), `yf`, `gf`, marks, tab
+Left out on purpose: `gs` (view source; Suvo allows no `view-source:`), `yf`, `gf`, marks, tab
 numbers. They can follow when someone asks.
 
 ## Done when

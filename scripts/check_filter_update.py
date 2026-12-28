@@ -4,7 +4,7 @@
 Run under Xvfb with a built *debug* binary (only those take a local server for the lists):
 
     xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py \\
-        target/debug/kivo -- --no-sandbox
+        target/debug/suvo -- --no-sandbox
 
 The page it opens and its service worker keep asking for `/ad-probe.js`, which only the served
 lists block. The script
@@ -154,7 +154,7 @@ class Browser:
         self.net_log = tmp / f"net-log-{name}.json"
         self.log = tmp / f"stderr-{name}.txt"
         base = url.rstrip("/")
-        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), KIVO_FILTERS_URL=base,
+        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"), SUVO_FILTERS_URL=base,
                    DATA_DIR=str(tmp / "no-lists"))
         with self.log.open("wb") as log:
             self.process = subprocess.Popen(
@@ -238,13 +238,13 @@ def second_run(browser: Browser, idle: float) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("binary", help="path to a debug build of kivo")
+    parser.add_argument("binary", help="path to a debug build of suvo")
     parser.add_argument("--idle", type=float, default=15, help="seconds to idle after the restart")
     parser.add_argument("--screenshots", type=Path, help="existing folder (needs ImageMagick)")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="kivo-filter-update-"))
+    tmp = Path(tempfile.mkdtemp(prefix="suvo-filter-update-"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/"
@@ -254,7 +254,7 @@ def main() -> int:
             browser = Browser(args, tmp, url, name)
             browsers.append(browser)
             if name == "first":
-                first_run(args, browser, tmp / "data" / "kivo" / "updated-filters")
+                first_run(args, browser, tmp / "data" / "suvo" / "updated-filters")
             else:
                 second_run(browser, args.idle)
             stop(browser.process)

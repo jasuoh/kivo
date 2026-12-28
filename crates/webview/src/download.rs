@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use kivo_model::downloads::{
+use suvo_model::downloads::{
     Download, DownloadState, GestureGate, part_path, safe_file_name, unique_download_name,
     unique_file_name,
 };
@@ -99,7 +99,7 @@ fn page_origin(browser: Option<&mut Browser>) -> String {
         .and_then(|b| b.main_frame())
         .map(|f| CefString::from(&f.url()).to_string())
         .unwrap_or_default();
-    kivo_model::origin(&url)
+    suvo_model::origin(&url)
 }
 
 /// A free final path for `name` in `dir`: no file, no `.part` file, not planned by another
@@ -304,7 +304,7 @@ wrap_download_handler! {
             }
             // The file's own origin; the page's for opaque ones (`data:`).
             let url = CefString::from(&item.url()).to_string();
-            let mut origin = kivo_model::origin(&url);
+            let mut origin = suvo_model::origin(&url);
             if origin == url {
                 origin = page_origin(browser);
             }

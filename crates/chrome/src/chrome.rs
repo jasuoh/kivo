@@ -20,8 +20,8 @@ use gpui::{
     WindowBackgroundAppearance, canvas, div, ease_out_quint, img, percentage, point, prelude::*,
     px, relative, svg,
 };
-use kivo_model::downloads::{Download, DownloadState, can_open, status_text};
-use kivo_model::{Command, DeviceUse, History, Icon, Space, Split, State, Tab};
+use suvo_model::downloads::{Download, DownloadState, can_open, status_text};
+use suvo_model::{Command, DeviceUse, History, Icon, Space, Split, State, Tab};
 
 use crate::confirm::{self, Question};
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
@@ -43,7 +43,7 @@ use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
 
 /// The browser chrome. Render it as the window's root view, feed it every new
-/// `kivo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
+/// `suvo_model::State` with [`Chrome::set_state`], and subscribe to the `Command`s it
 /// emits (`cx.subscribe(&chrome, |chrome, command: &Command, cx| ...)`). Subscribe inside the
 /// window's build closure: the first frame already reports `ContentBounds`.
 pub struct Chrome {
@@ -577,7 +577,7 @@ impl Chrome {
         cx.notify();
     }
 
-    /// Shows an error (the `Display` text of a `kivo_model::ModelError`) as a toast.
+    /// Shows an error (the `Display` text of a `suvo_model::ModelError`) as a toast.
     pub fn show_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.toast_generation += 1;
         let generation = self.toast_generation;
@@ -1990,7 +1990,7 @@ impl Chrome {
 
     /// "This version is more than 60 days old" at the bottom of the sidebar (#29).
     fn build_notice(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        const TITLE: &str = "Kivo needs an update";
+        const TITLE: &str = "Suvo needs an update";
         const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
         let t = self.theme.clone();
         let look = self.ground_look();
@@ -3200,7 +3200,7 @@ impl Render for Chrome {
             .key_context("Chrome")
             .track_focus(&self.focus)
             .role(Role::Application)
-            .aria_label("Kivo")
+            .aria_label("Suvo")
             .size_full()
             .flex()
             .font_family(t.font.family.clone())
