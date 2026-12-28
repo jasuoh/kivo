@@ -113,16 +113,17 @@ The plan for the beta and what follows is in [#120](https://github.com/jasuoh/ki
 
 ## Light by design
 
-| | Measured (23 December 2026) | Budget |
+| | Measured (28 December 2026) | Budget |
 |---|---|---|
-| Package, `tar.xz` | 113 MB | 120 MB |
-| Memory, 20 tabs idle | 889–900 MB | 900 MB |
-| First painted page | 0.65–0.88 s | 1 s |
-| First painted page, very first start of a profile | 0.84–1.21 s | 1 s |
+| Package, `tar.xz` | 114 MB | 120 MB |
+| Memory, 20 tabs idle | 722–739 MB | 900 MB |
+| First painted page | 0.36–0.43 s | 1 s |
+| First painted page, very first start of a profile | 0.42–0.50 s | 1 s |
 
-The very first start compiles the filter lists and can miss its budget.
+Measured on a virtual machine without a graphics card. When Chromium is not in the disk cache yet, as
+after switching the computer on, a start took 0.76–0.89 s.
 Tabs hidden for 10 minutes are discarded and reload when you return; with 20 tabs that saved
-about 30 % memory in a run without filter lists on 18 December.
+another 200 MB.
 Numbers and method: [`docs/size.md`](docs/size.md).
 
 ## Build from source

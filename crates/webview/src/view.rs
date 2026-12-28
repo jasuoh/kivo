@@ -434,6 +434,15 @@ impl WebView {
         cx.notify();
     }
 
+    /// Frees the image of a hidden page: CEF's copy, ours and the texture. Until CEF has painted
+    /// again after the page is shown, its ground is empty.
+    pub fn release_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page.release_frame();
+        if let Some(image) = self.image.take() {
+            cx.drop_image(image, Some(window));
+        }
+    }
+
     /// Where a place in the page (logical pixels of the view) is in the window.
     pub fn window_position(&self, x: i32, y: i32) -> Point<Pixels> {
         self.bounds.origin + point(px(x as f32), px(y as f32))

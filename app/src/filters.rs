@@ -16,6 +16,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 use suvo_shield::Shield;
 
@@ -62,6 +63,20 @@ impl FilterLists {
             &lists_dirs(self.exe.as_deref(), self.data_dir.clone(), &self.profile),
             &self.profile.join("shield.dat"),
         )
+    }
+
+    /// [`load`](Self::load) on its own thread: `install` gets the shield as soon as it is ready,
+    /// and the thread ends with the day the lists were downloaded.
+    pub fn load_in_background(
+        &self,
+        install: impl FnOnce(Shield) + Send + 'static,
+    ) -> JoinHandle<Option<String>> {
+        let lists = self.clone();
+        std::thread::spawn(move || {
+            let loaded = lists.load();
+            install(loaded.shield);
+            loaded.date
+        })
     }
 
     /// The date to record for an update made `today`: never before the shipped lists' date, or
@@ -552,6 +567,19 @@ mod tests {
         let loaded = FilterLists::new(Some(package.join("suvo")), None, profile).load();
         assert_eq!(loaded.date.as_deref(), Some("2026-12-20"));
         assert_eq!(loaded.shield.check(AD, PAGE, "script"), Decision::Block);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_background_load_installs_the_shield_before_it_reports_the_date() {
+        let dir = temp("background");
+        dated(&dir.join(UPDATED_DIR), Some("2026-12-20"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loading = FilterLists::new(None, None, dir.clone())
+            .load_in_background(move |shield| tx.send(shield).unwrap());
+        assert_eq!(loading.join().unwrap().as_deref(), Some("2026-12-20"));
+        let shield = rx.try_recv().expect("installed before the load ended");
+        assert_eq!(shield.check(AD, PAGE, "script"), Decision::Block);
         fs::remove_dir_all(&dir).unwrap();
     }
 
