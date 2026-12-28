@@ -21,7 +21,7 @@ use gpui::{
     px, relative, svg,
 };
 use suvo_model::downloads::{Download, DownloadState, can_open, status_text};
-use suvo_model::{Command, DeviceUse, History, Icon, Space, Split, State, Tab};
+use suvo_model::{Command, DeviceUse, History, Icon, Space, Split, State, Tab, Zoom};
 
 use crate::confirm::{self, Question};
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
@@ -286,6 +286,25 @@ const DOWNLOADS_SHOWN: usize = 4;
 impl Focusable for Chrome {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// The command of a shortcut that a focused page gets before the chrome.
+fn page_command(k: &gpui::Keystroke, cx: &App) -> Option<Command> {
+    let m = &k.modifiers;
+    let ctrl = m.secondary(cx);
+    let zoom = |zoom| Some(Command::Zoom { zoom });
+    match (k.key.as_str(), ctrl, m.shift, m.alt) {
+        ("left", false, false, true) => Some(Command::GoBack),
+        ("right", false, false, true) => Some(Command::GoForward),
+        ("r", true, false, false) | ("f5", false, false, false) => Some(Command::Reload),
+        ("r", true, true, false) | ("f5", true, false, false) | ("f5", false, true, false) => {
+            Some(Command::ReloadUncached)
+        }
+        ("+" | "=" | "add", true, _, false) => zoom(Zoom::In),
+        ("-" | "_" | "subtract", true, _, false) => zoom(Zoom::Out),
+        ("0", true, false, false) => zoom(Zoom::Reset),
+        _ => None,
     }
 }
 
@@ -1164,13 +1183,31 @@ impl Chrome {
 
     /// Focus traversal (bubble phase, so a focused page gets Tab first once webviews exist).
     ///
-    /// Ctrl+F too: a focused page gets it first and may use it (web editors have their own search).
-    /// If it does not, the app calls [`Chrome::open_find`].
+    /// Ctrl+F, reload, zoom and back/forward too: a focused page gets them first and may use them
+    /// (web editors have their own search). If it does not, the app carries them out.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &event.keystroke.modifiers;
         if event.keystroke.key == "f" && m.secondary(cx) && !m.alt && !m.shift {
             self.open_find(window, cx);
             cx.stop_propagation();
+        }
+        if self.bar.is_none()
+            && self.settings.is_none()
+            && active_tab(&self.state).is_some()
+            && let Some(command) = page_command(&event.keystroke, cx)
+        {
+            // In split view the find bar or dialog with the focus can be the other tab's.
+            let owner = visible_tab_ids(&self.state).into_iter().find(|id| {
+                self.find_focused(window, cx) == Some(id) || self.is_dialog_focused(id, window, cx)
+            });
+            if let Some(tab_id) = owner
+                && active_tab(&self.state).is_some_and(|active| active.id != tab_id)
+            {
+                self.send(Command::ActivateTab { tab_id }, cx);
+            }
+            self.send(command, cx);
+            cx.stop_propagation();
+            return;
         }
         if self.is_focus_resting(window) && matches!(event.keystroke.key.as_str(), "tab" | "escape")
         {
