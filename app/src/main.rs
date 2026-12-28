@@ -104,8 +104,8 @@ fn main() -> ExitCode {
         .detach();
         cx.activate(true);
     });
-    copies.delete_copies();
     suvo_webview::shutdown();
+    copies.delete_copies();
     ExitCode::SUCCESS
 }
 

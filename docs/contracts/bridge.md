@@ -95,7 +95,7 @@ the browser.** Therefore:
   `.txt` file in the same folder. The requests are `https` only, follow no redirect, use no cache
   and neither send nor store cookies. The files are untrusted: at most 20 MB each, 40 MB and 40
   files together, 60 s per file, no new file after 5 minutes, and each must look like a filter
-  list. If one fails, the lists in use stay. A second update while one runs is refused. If the user clears the history meanwhile, the import adds none.
+  list. If one fails, the lists in use stay. A second update while one runs is refused.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
@@ -414,7 +414,7 @@ The chrome emits `ListImportSources` when the settings open, and the app answers
 `Chrome::set_import_sources`. Only then, and for the first-run screen, does it look for other browsers.
 `Import` names one of those sources. The app reads it on another thread, adds the result with
 `State::import_bookmarks` and `History::import`, and reports with `set_import_status`; a second import
-while one runs is refused.
+while one runs is refused. If the user clears the history meanwhile, the import adds none.
 
 After `MoveTab`, `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace` the app compares the storages before and after:
 it closes the pages of tabs that now use another one (visible tabs open again at once, others when
