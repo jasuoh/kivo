@@ -44,7 +44,7 @@ impl Files {
         if *written == state && !self.partly {
             return true;
         }
-        let result = state.save(&self.path, Some(written).filter(|_| !self.partly));
+        let result = state.save(&self.path, (!self.partly).then_some(written));
         self.partly = result.is_err();
         match result {
             Ok(()) => self.written = Some(state),
