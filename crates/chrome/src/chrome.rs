@@ -736,7 +736,8 @@ impl Chrome {
         }
     }
 
-    /// Whether keyboard focus is on one of the controls of `tab_id`'s dialog.
+    /// Whether keyboard focus is on one of the controls of `tab_id`'s dialog, or goes there when
+    /// the command bar closes.
     pub fn is_dialog_focused(&self, tab_id: &str, window: &Window, cx: &App) -> bool {
         self.dialog_ui.get(tab_id).is_some_and(|ui| {
             [
@@ -747,7 +748,7 @@ impl Chrome {
                 &ui.password.focus_handle(cx),
             ]
             .iter()
-            .any(|h| h.is_focused(window))
+            .any(|h| self.has_focus(h, window))
         })
     }
 
@@ -947,8 +948,11 @@ impl Chrome {
             let target = bar.return_focus.unwrap_or_else(|| self.focus.clone());
             window.focus(&target, cx);
             // Focus goes back to the tab: if the active tab's page waits on a dialog that
-            // never got focus, the dialog takes it (Escape, Enter must reach it).
-            if let Some(tab) = active_tab(&self.state).map(|t| t.id.clone()) {
+            // never got focus, the dialog takes it (Escape, Enter must reach it). Not after a
+            // page ended a sign-in.
+            if target != self.resting
+                && let Some(tab) = active_tab(&self.state).map(|t| t.id.clone())
+            {
                 self.focus_dialog_of(&tab, cx);
             }
             cx.notify();
@@ -960,25 +964,30 @@ impl Chrome {
         self.bar.is_some()
     }
 
-    /// Gives a page's view the keyboard focus, or leaves it for when the open command bar closes.
-    pub fn focus_page(&mut self, page: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+    /// Gives `target` (a page's view, or the chrome if no page is shown) the keyboard focus, or
+    /// leaves it for when the open command bar closes.
+    pub fn give_focus(
+        &mut self,
+        target: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.overlay_has_keys() {
-            window.focus(page, cx);
+            window.focus(target, cx);
             return;
         }
         // Not after a page ended a sign-in: only the user ends that rest.
         if let Some(bar) = &mut self.bar
             && bar.return_focus.as_ref() != Some(&self.resting)
         {
-            bar.return_focus = Some(page.clone());
+            bar.return_focus = Some(target.clone());
         }
     }
 
-    /// Whether closing the command bar gives the focus to `page`.
-    pub fn gives_focus_to(&self, page: &FocusHandle) -> bool {
-        self.bar
-            .as_ref()
-            .is_some_and(|bar| bar.return_focus.as_ref() == Some(page))
+    /// Whether `handle` has the keyboard focus, or gets it when the command bar closes.
+    pub fn has_focus(&self, handle: &FocusHandle, window: &Window) -> bool {
+        let returns = |bar: &Bar| bar.return_focus.as_ref() == Some(handle);
+        handle.is_focused(window) || self.bar.as_ref().is_some_and(returns)
     }
 
     /// Focus is going to `tab_id`'s page (the app calls this when it focuses a page): if the
@@ -1002,12 +1011,13 @@ impl Chrome {
     /// Tab leads nowhere from here (it could reach that page) until Escape, a click or a shortcut.
     pub fn rest_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_focus_from_dialogs();
-        window.focus(&self.resting, cx);
+        self.give_focus(&self.resting.clone(), window, cx);
     }
 
-    /// Whether the focus is where [`Chrome::rest_focus`] put it.
+    /// Whether the focus is where [`Chrome::rest_focus`] put it, or goes back there when the
+    /// command bar closes.
     pub fn is_focus_resting(&self, window: &Window) -> bool {
-        self.resting.is_focused(window)
+        self.has_focus(&self.resting, window)
     }
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -1261,7 +1271,9 @@ impl Chrome {
             cx.stop_propagation();
             return;
         }
-        if self.is_focus_resting(window) && matches!(event.keystroke.key.as_str(), "tab" | "escape")
+        if self.bar.is_none()
+            && self.is_focus_resting(window)
+            && matches!(event.keystroke.key.as_str(), "tab" | "escape")
         {
             if event.keystroke.key == "escape" {
                 window.focus(&self.focus, cx);
@@ -3498,9 +3510,10 @@ impl Render for Chrome {
             .then(|| self.settings_view(cx))
             .flatten();
         let confirm = self.confirm_view(cx);
-        // A page's dialog waits until the question is answered.
+        // A page's dialog waits until the question is answered or the command bar closed.
         if self.confirm.is_none()
             && self.settings.is_none()
+            && !self.overlay_has_keys()
             && let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
             && let Some(target) = self.dialog_focus(&tab_id, cx)

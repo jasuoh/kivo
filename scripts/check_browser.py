@@ -699,11 +699,20 @@ def popup(browser: Browser, site: Site) -> None:
     open_behind_the_bar()
     site.command = "close"
     browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    site.command = ""
     site.hits.clear()
     browser.key("Escape")
     browser.key("F5")
     browser.wait("no shortcut works after the popup closed", lambda: site.count("/late"), 5)
     check("the shortcuts work after a popup closed behind the command bar", True)
+    # And once more, but the user goes on typing.
+    open_behind_the_bar()
+    site.command = "close"
+    browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/typed")
+    browser.key("Return")
+    browser.wait("the command bar lost the keys to the closed popup", lambda: site.count("/typed"), 5)
+    check("the command bar keeps the keys when the popup closes", True)
 
 
 def certificate(browser: Browser, site: Site) -> None:

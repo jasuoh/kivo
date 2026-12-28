@@ -447,8 +447,7 @@ impl Browser {
     fn close_page_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let had_focus = self.pages.get(tab_id).is_some_and(|p| {
             let page = p.view.focus_handle(cx);
-            // Or it would get it from the command bar.
-            page.is_focused(window) || self.chrome.read(cx).gives_focus_to(&page)
+            self.chrome.read(cx).has_focus(&page, window)
         }) || self.chrome.read(cx).is_dialog_focused(tab_id, window, cx);
         // Of this tab, or of one that stops being shown with it.
         let sign_in_had_focus = self.sign_in_focused(window, cx);
@@ -716,8 +715,14 @@ impl Browser {
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.active_tab_id() {
             Some(id) if self.pages.contains_key(&id) => self.focus_tab(&id, window, cx),
-            _ => window.focus(&self.chrome.focus_handle(cx), cx),
+            _ => self.focus_chrome(window, cx),
         }
+    }
+
+    fn focus_chrome(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.chrome.focus_handle(cx);
+        self.chrome
+            .update(cx, |chrome, cx| chrome.give_focus(&own, window, cx));
     }
 
     /// Downloads the filter lists and blocks with them from the next request on, without a
@@ -1478,7 +1483,8 @@ impl Browser {
             .update(cx, |chrome, cx| chrome.rest_focus(window, cx));
     }
 
-    /// Whether the user is typing into a sign-in on screen.
+    /// Whether the user is typing into a sign-in on screen, or comes back to it from the command
+    /// bar.
     fn sign_in_focused(&self, window: &Window, cx: &App) -> bool {
         let visible = visible_tabs(&self.state);
         self.dialogs.iter().any(|(id, dialog)| {
@@ -1539,7 +1545,7 @@ impl Browser {
 
     /// Gives keyboard focus to the tab's webview (after it was opened or loaded), or to its
     /// open dialog. While the command bar is open, it keeps the keys and the tab gets them when
-    /// it closes ([`Chrome::focus_page`]).
+    /// it closes ([`Chrome::give_focus`]).
     fn focus_tab(&self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A page waiting on its dialog: the dialog takes the focus (keys must reach it).
         let id = tab_id.to_owned();
@@ -1554,7 +1560,7 @@ impl Browser {
         if let Some(page) = self.pages.get(tab_id) {
             let page = page.view.focus_handle(cx);
             self.chrome
-                .update(cx, |chrome, cx| chrome.focus_page(&page, window, cx));
+                .update(cx, |chrome, cx| chrome.give_focus(&page, window, cx));
         }
     }
 
@@ -1723,7 +1729,7 @@ impl Browser {
         if hidden_focused || hidden_dialog_focused || find_hidden || help_closed {
             match visible.iter().find(|id| self.state_active(id)) {
                 Some(id) => self.focus_tab(&id.clone(), window, cx),
-                None => window.focus(&self.chrome.focus_handle(cx), cx),
+                None => self.focus_chrome(window, cx),
             }
         }
 
