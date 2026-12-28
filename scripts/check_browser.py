@@ -30,7 +30,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
     printing     Ctrl+P and a click on a page's print button open the system's print dialog, a page
-                 alone does not, and no PDF of the page stays behind
+                 alone does not, for a PDF there is a notice, and no PDF of the page stays behind
 
 `certificate` needs `openssl`. `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
 (xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
@@ -191,6 +191,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/good.svg":
             self.answer("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
                         "image/svg+xml")
+        elif path == "/file.pdf":
+            self.answer("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                        "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                        "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\n"
+                        "trailer<</Root 1 0 R>>\n%%EOF", "application/pdf")
         elif path == "/worker.js":
             self.answer(WORKER, "text/javascript")
         else:
@@ -794,6 +799,15 @@ def printing(browser: Browser, site: Site) -> None:
     check("Ctrl+P prints", True)
     left = list(Path(tempfile.gettempdir()).glob(f"suvo-print-{browser.process.pid}-*"))
     check("no PDF of the page stays behind", not left)
+    browser.key("ctrl+l")
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/file.pdf")
+    browser.key("Return")
+    browser.wait("the PDF never loaded", lambda: site.count("/file.pdf"))
+    time.sleep(3)
+    check("no notice before", not notice_shown())
+    browser.key("ctrl+p")
+    browser.wait("no notice for a PDF", notice_shown, 10)
+    check("a PDF gets a notice and no dialog", not dialogs())
 
 
 def portal_missing() -> str | None:

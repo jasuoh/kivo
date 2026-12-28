@@ -1347,7 +1347,14 @@ impl Browser {
             self.notify_user("Close the open print dialog first.", cx);
             return;
         }
-        if !self.pages.contains_key(tab_id) {
+        let Some(page) = self.pages.get(tab_id) else {
+            return;
+        };
+        if page.view.read(cx).page().is_pdf() {
+            // Chromium would print its viewer around the document, not the document.
+            let notice = "Suvo cannot print PDF files yet. Download it and print it from another \
+                          program.";
+            self.notify_user(notice, cx);
             return;
         }
         self.printing = Some(tab_id.to_owned());

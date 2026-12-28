@@ -51,6 +51,7 @@ Your profile is `~/.local/share/suvo` (`$XDG_DATA_HOME/suvo` if that is set). To
 - No extensions, no sync, no import from other browsers.
 - Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only
   about 40 at once.
+- PDF files that a site shows can be downloaded, but not printed from Suvo.
 - Files whose names are not valid UTF-8 cannot be uploaded.
 - The interface is in English.
 - Closing a tab cancels the downloads it started.
