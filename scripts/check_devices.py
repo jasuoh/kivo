@@ -9,8 +9,9 @@ Run under Xvfb with a built binary (needs `xdotool`):
 Two servers on 127.0.0.1 are two sites. The script answers the prompt like a user and checks: Block
 and Escape refuse, and the page cannot ask again until it is reloaded; Allow gives picture and sound,
 which a call to itself carries; a remembered answer needs no prompt and is in the session file; a
-frame of another site, the screen and the location are refused without a prompt; and a page in the
-background keeps its camera and is not discarded.
+frame of another site, the screen and the location are refused without a prompt; a page gets the names
+of the devices only once it may use them (#173); and a page in the background keeps its camera and is
+not discarded.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
 `--no-sandbox`). Standard library only; never contacts anything but 127.0.0.1.
@@ -41,8 +42,10 @@ SCRIPT = """
 const say = (what, value = '') => fetch('/say/' + what + '/' + encodeURIComponent(value));
 const ask = (what, promise) => promise.then(() => say(what, 'yes'), e => say(what, e.name || e.code));
 const both = {audio: true, video: true};
+const fields = list => JSON.stringify(list.map(d => [d.kind, d.label, d.deviceId, d.groupId]));
+const names = async (what, media = navigator.mediaDevices) => say(what, fields(await media.enumerateDevices()));
 """
-FRAME = f"<!doctype html><script>{SCRIPT} ask('frame', navigator.mediaDevices.getUserMedia(both))</script>"
+FRAME = f"<!doctype html><script>{SCRIPT} names('frame-names'); ask('frame', navigator.mediaDevices.getUserMedia(both))</script>"
 # Keys tell the page what to do: the script needs no places in it.
 PAGE = f"""<!doctype html><title>devices</title><body><script>{SCRIPT}
 let stream;
@@ -74,6 +77,24 @@ const act = {{
     frame.src = OTHER + '/frame';
     document.body.append(frame);
   }},
+  // The names, also the ways around a wrapped method: a new document's own copy of it, and a look at
+  // the list before the wrapper has it.
+  n: () => names('names'),
+  i: () => {{
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    names('names', frame.contentWindow.navigator.mediaDevices);
+  }},
+  t: async () => {{
+    let seen = [];
+    Object.defineProperty(Array.prototype, 'then', {{configurable: true, get() {{
+      if (this[0] instanceof MediaDeviceInfo) seen = [...this];
+    }}}});
+    const list = await navigator.mediaDevices.enumerateDevices();
+    delete Array.prototype.then;
+    say('names', fields(seen.length ? seen : list));
+  }},
+  m: () => ask('both', navigator.mediaDevices.getUserMedia({{audio: true}}).then(s => stream = s)),
   g: () => ask('location', new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, no))),
   r: () => location.reload(),
   s: () => ask('screen', navigator.mediaDevices.getDisplayMedia()),
@@ -148,6 +169,15 @@ def answered(what: str, name: str) -> str:
 
 
 
+def named(listed: str) -> set[str]:
+    """The kinds of device in a page's list that say more than that they exist."""
+    devices = json.loads(listed)
+    kinds = [kind for kind, *_ in devices]
+    if not {"audioinput", "videoinput"} <= set(kinds):
+        raise CheckError(f"the list lacks a kind of device: {listed}")
+    return {kind for kind, *rest in devices if any(rest) or kinds.count(kind) > 1}
+
+
 def prompt_bottom() -> int:
     """Where the prompt ends on the screen, 0 without one. Its left edge has no text."""
     y = 60
@@ -170,10 +200,10 @@ def click(x: int, y: int) -> None:
     time.sleep(0.3)
 
 
-def answer(button: str, remember: bool = False) -> str:
-    """Asks for camera and microphone and answers the prompt; what the page gets."""
+def answer(button: str, remember: bool = False, ask: str = "a") -> str:
+    """Asks with the key `ask` (camera and microphone) and answers the prompt; what the page gets."""
     before = len(said("both"))
-    key("a")
+    key(ask)
     bottom = prompt(True)
     if remember:
         click(572, bottom - 73)
@@ -217,9 +247,15 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     check("a frame of another site is refused", said("frame") == ["NotAllowedError"]
           and not prompt_bottom())
 
+    wait("no names from the frame", lambda: said("frame-names"))
+    check("nor does it get names of devices", not named(said("frame-names")[0]))
+    for how, name in [("", "n"), (" through a new document", "i"), (" through a changed array", "t")]:
+        check(f"no names of devices{how}", not named(answered("names", name)))
+
     check("Block refuses", answer("Block") == "NotAllowedError")
     check("the page cannot ask again", answered("both", "a") == "NotAllowedError"
           and not prompt_bottom())
+    check("and still gets no names", not named(answered("names", "n")))
     reload()
     check("Escape refuses", answer("Escape") == "NotAllowedError")
     reload()
@@ -242,6 +278,8 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     wait("the chrome does not show that the devices are in use", in_use)
     shot("in-use")
     check("and does not ask again", answered("both", "a") == "yes" and not prompt_bottom())
+    check("the page gets the names now",
+          {"audioinput", "videoinput"} <= named(answered("names", "n")))
     check("a call carries picture and sound", answered("call", "c") == "audio,video")
 
     ready = len(said("ready"))
@@ -259,6 +297,12 @@ def run(url: str, session: Path, shots: Path | None) -> None:
     reload()
     wait("the notice stays after a reload", lambda: not in_use())
     check("the notice goes with the page", True)
+
+    check("the names go with the page too", not named(answered("names", "n")))
+    check("the microphone alone", answer("Allow", ask="m") == "yes")
+    check("gives no names of cameras", "audioinput" in (got := named(answered("names", "n")))
+          and "videoinput" not in got)
+    reload()
 
     check("a remembered answer counts", answer("Allow", remember=True) == "yes")
     reload()

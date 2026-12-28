@@ -152,6 +152,9 @@ the browser.** Therefore:
     document, also when the page asks again. With "Remember for this site" it is stored per origin
     and storage (`site_devices`), listed in the settings and removed there, or with that storage's site
     data. Removing it does not stop a page that is using a device.
+  - The names of the devices (#173): before a document got a camera or a microphone,
+    `enumerateDevices()` gives it one nameless device of each kind. The renderer does this by itself
+    (`crates/webview/src/device_names.rs`); it sends the browser process nothing.
   - While a page uses the camera or the microphone (CEF says so), the chrome shows it with the page's
     origin, for tabs of every space: in the sidebar, or over the page in compact mode. Such a page is
     never discarded.

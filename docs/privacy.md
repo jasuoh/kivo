@@ -309,8 +309,21 @@ A site shows notifications only after you allow it; the settings list these site
 shows them, and may keep them in its own history. Push messages, which arrive without an open tab, come
 through Google's servers, so pages do not have them.
 
-Known gap: a page can read the names of the connected cameras, microphones and speakers without a
-permission. Chromium hides them until the user allows a device, CEF does not.
+A page does not learn which cameras, microphones and speakers you have before it may use them (#173):
+`enumerateDevices()` answers with one of each kind, without a name or an id, whether you have one or
+not. Once the page got a camera or a microphone, it sees the names of that kind, until it is reloaded
+or left; the microphone opens the speakers too. A remembered site also sees them only after it asked
+for the device, which then needs no prompt.
+
+Chromium has this built in, but CEF tells it that every page may see the names and has no setting for
+that, so Kivo wraps `enumerateDevices` and `getUserMedia` in every frame
+(`crates/webview/src/device_names.rs`). What that costs:
+
+- A page can tell that the methods are wrapped, as with protected content (above).
+- On a computer without a camera, a page may offer video and get an error when it asks for the camera.
+- A page you gave only the microphone can still read the names of the cameras, and the other way
+  round, if it is built to get around the wrapper.
+- A page that uses the old `navigator.getUserMedia` gets picture and sound, but no names.
 
 ## Local data: what is stored where
 
