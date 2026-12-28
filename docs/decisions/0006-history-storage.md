@@ -1,4 +1,4 @@
-# 0006 – History is stored as JSON lines; bookmarks live in the session
+# 0006 – History is stored as JSON lines; bookmarks in a JSON file
 
 - **Date:** 2026-12-18
 - **Status:** proposed (issue #99, part of #12)
@@ -35,4 +35,5 @@ import can bring thousands of them, the session is written after every change of
 running version did not know used to reset the whole session, bookmarks included. The file is written only
 when bookmarks changed; the last three versions stay as copies, because bookmarks, unlike tabs, cannot be
 found again. A session of an older version is converted at the first start. An older version started later
-does not see the bookmarks but leaves the file alone; those added there are merged at the next start.
+does not see the bookmarks but leaves the file alone. At the next start of this version those added there
+are merged, those of a space deleted there are deleted, and those removed one by one come back.

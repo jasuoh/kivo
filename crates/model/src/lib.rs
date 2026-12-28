@@ -19,7 +19,7 @@ pub use devices::{Decision, DevicePrompts, DeviceUse, Devices, SiteDevices};
 pub use history::{History, HistoryMatch, MAX_HISTORY_AGE_SECS, MAX_HISTORY_VISITS};
 pub use input::{SearchEngine, is_web_url, loadable_url, origin, resolve_input};
 pub use protected::ProtectedContentPrompts;
-pub use session::Loaded;
+pub use session::{Loaded, Repair};
 pub use types::{
     Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab,
 };

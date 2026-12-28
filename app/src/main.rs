@@ -43,7 +43,7 @@ fn main() -> ExitCode {
     };
     // Read before CEF starts: protected content (#89) and security updates (#29) change CEF's
     // switches.
-    let (session, mut state) = Session::open(root.join("session.json"));
+    let (mut session, mut state) = Session::open(root.join("session.json"));
     suvo_webview::set_protected_content(state.protected_content);
     suvo_webview::set_component_opt_ins(component_opt_ins(&state));
     if !state.protected_content {
@@ -53,6 +53,8 @@ fn main() -> ExitCode {
         eprintln!("{error}");
         return ExitCode::FAILURE;
     }
+    // Only now is it sure that no other instance has the profile.
+    session.repair();
     let filter_lists = FilterLists::new(
         std::env::current_exe().ok(),
         std::env::var_os("DATA_DIR"),

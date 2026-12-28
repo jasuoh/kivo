@@ -41,7 +41,7 @@ fn save_then_load_round_trips() {
     let path = dir.join("session.json");
     let state = sample_state();
     state.save(&path, None).unwrap();
-    assert_eq!(State::load(&path).unwrap().state, state);
+    assert_eq!(load(&path), state);
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn the_session_file_is_private_to_the_user() {
 fn missing_file_loads_the_default_state() {
     let dir = temp_dir();
     let path = dir.join("session.json");
-    let state = State::load(&path).unwrap().state;
+    let state = load(&path);
     assert_eq!(state.spaces.len(), 1);
     assert_eq!(state.spaces[0].name, "Personal");
     assert!(!path.exists());
@@ -93,7 +93,7 @@ fn corrupt_file_loads_default_and_is_kept_as_bak() {
     let dir = temp_dir();
     let path = dir.join("session.json");
     fs::write(&path, "{ not json").unwrap();
-    let state = State::load(&path).unwrap().state;
+    let state = load(&path);
     assert_eq!(state.spaces.len(), 1);
     assert_eq!(state.spaces[0].name, "Personal");
     assert_eq!(
@@ -110,7 +110,7 @@ fn a_file_without_spaces_counts_as_corrupt() {
     let mut state = sample_state();
     state.spaces.clear();
     fs::write(&path, serde_json::to_string(&state).unwrap()).unwrap();
-    assert_eq!(State::load(&path).unwrap().state.spaces.len(), 1);
+    assert_eq!(load(&path).spaces.len(), 1);
     assert!(dir.join("session.json.bak").exists());
 }
 
@@ -128,7 +128,7 @@ fn non_utf8_file_counts_as_corrupt() {
     let dir = temp_dir();
     let path = dir.join("session.json");
     fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
-    assert_eq!(State::load(&path).unwrap().state.spaces[0].name, "Personal");
+    assert_eq!(load(&path).spaces[0].name, "Personal");
     assert_eq!(
         fs::read(dir.join("session.json.bak")).unwrap(),
         [0xff, 0xfe, 0x00]
@@ -166,7 +166,7 @@ fn round_trip(state: &State) -> State {
     let dir = temp_dir();
     let path = dir.join("session.json");
     fs::write(&path, serde_json::to_string(state).unwrap()).unwrap();
-    State::load(&path).unwrap().state
+    load(&path)
 }
 
 fn state_with(spaces: Vec<Space>) -> State {
@@ -485,7 +485,7 @@ fn bookmarks_and_the_history_switch_round_trip_and_are_sanitized() {
     let dir = temp_dir();
     let path = dir.join("session.json");
     state.save(&path, None).unwrap();
-    assert_eq!(State::load(&path).unwrap().state, state);
+    assert_eq!(load(&path), state);
 
     let mut bad = state.clone();
     let mut mark = bad.spaces[0].bookmarks[0].clone();
@@ -497,7 +497,7 @@ fn bookmarks_and_the_history_switch_round_trip_and_are_sanitized() {
     mark.url = "about:blank".into();
     bad.spaces[0].bookmarks.push(mark);
     bad.save(&path, None).unwrap();
-    let read = State::load(&path).unwrap().state;
+    let read = load(&path);
     assert_eq!(read.spaces[0].bookmarks, state.spaces[0].bookmarks);
 }
 
@@ -510,7 +510,7 @@ fn an_old_session_without_bookmarks_loads_with_history_on() {
         r##"{"activeSpaceId":"s1","compact":false,"spaces":[{"id":"s1","name":"P","color":"#112233","icon":"home","pinned":[],"tabs":[],"activeTabId":null,"split":null}],"shield":{"enabled":true,"blockedOnActiveTab":0}}"##,
     )
     .unwrap();
-    let state = State::load(&path).unwrap().state;
+    let state = load(&path);
     assert!(state.spaces[0].bookmarks.is_empty());
     assert!(state.spaces[0].history);
 }
@@ -521,11 +521,11 @@ fn only_a_profile_without_a_session_gets_the_onboarding() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("session.json");
-    let mut state = State::load(&path).unwrap().state;
+    let mut state = load(&path);
     assert!(state.onboarding, "first run");
     // Closed before it was finished: it comes back.
     state.save(&path, None).unwrap();
-    assert!(State::load(&path).unwrap().state.onboarding);
+    assert!(load(&path).onboarding);
     state
         .apply(Command::SetSearchEngine {
             engine: SearchEngine::Kagi,
@@ -533,18 +533,18 @@ fn only_a_profile_without_a_session_gets_the_onboarding() {
         .unwrap();
     state.apply(Command::FinishOnboarding).unwrap();
     state.save(&path, None).unwrap();
-    let state = State::load(&path).unwrap().state;
+    let state = load(&path);
     assert!(!state.onboarding);
     assert_eq!(state.search_engine, SearchEngine::Kagi);
     // A corrupt file loses the choices, so it asks again.
     std::fs::write(&path, "{").unwrap();
-    assert!(State::load(&path).unwrap().state.onboarding);
+    assert!(load(&path).onboarding);
     // A session from before the settings existed: no onboarding, the defaults.
     let old = serde_json::to_string(&State::default()).unwrap();
     assert!(!old.contains("onboarding") && !old.contains("developerMode"));
     assert!(!old.contains("searchEngine"));
     std::fs::write(&path, old).unwrap();
-    assert!(!State::load(&path).unwrap().state.onboarding);
+    assert!(!load(&path).onboarding);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -564,4 +564,11 @@ fn closed_tabs_are_not_in_the_session_json() {
             .closed
             .is_empty()
     );
+}
+
+/// Reads the state as a start does.
+fn load(path: &std::path::Path) -> State {
+    let loaded = State::load(path).unwrap();
+    loaded.repair.run(&loaded.state, path).unwrap();
+    loaded.state
 }

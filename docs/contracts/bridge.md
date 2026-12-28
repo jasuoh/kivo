@@ -332,8 +332,9 @@ a bool omitted while not answered; the list is omitted when empty); an entry goe
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
 space's own logins and site data; `None`: it uses `shared_storage`, which is `None` for the
-engine's default storage). `bookmarks`, `history`, `storage` and `shared_storage` are omitted from
-the JSON at their defaults. A storage id that is damaged or used twice is replaced on load. The app owns it; the chrome renders from a read-only
+engine's default storage). `history`, `storage` and `shared_storage` are omitted from
+the JSON at their defaults; `bookmarks` are in `bookmarks.json` instead (decision 0006). A value that
+cannot be read costs only itself: the rest of the session stays. A storage id that is damaged or used twice is replaced on load. The app owns it; the chrome renders from a read-only
 view of it and re-renders after every change. `closed` holds the last 25 tabs the user closed (`http(s)`
 only) for `ReopenTab`: in memory only, never in the session file. A tab a page closed, or that closed for
 its download, is not kept. `ClearHistory` (any range) and `DeleteSpace` drop the space's entries,

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use suvo_model::{Loaded, State};
+use suvo_model::{Loaded, Repair, State};
 
 use crate::tabs::restored;
 
@@ -15,15 +15,24 @@ pub struct Session {
     saved: Option<State>,
     /// The state the next write takes. A write that comes too late finds none.
     next: Arc<Mutex<Option<State>>>,
+    /// What the files need before the first write ([`Session::repair`]).
+    repair: Option<Repair>,
     /// What the user must know about reading the files; shown once.
     notice: Option<&'static str>,
 }
+
+const NOT_READ: &str = "Your tabs and bookmarks could not be read. Nothing is saved until Suvo can read \
+                        them again.";
+const NOT_SAVED: &str =
+    "Suvo cannot write to its profile folder. Tabs and bookmarks are not saved.";
 
 /// Held while the files are written: one write at a time.
 struct Files {
     path: PathBuf,
     /// The state the files hold.
     written: Option<State>,
+    /// A write failed: they may hold a part of it.
+    partly: bool,
 }
 
 impl Files {
@@ -32,17 +41,16 @@ impl Files {
         let Some(written) = &self.written else {
             return false;
         };
-        if *written == state {
+        if *written == state && !self.partly {
             return true;
         }
-        match state.save(&self.path, Some(written)) {
+        let result = state.save(&self.path, Some(written).filter(|_| !self.partly));
+        self.partly = result.is_err();
+        match result {
             Ok(()) => self.written = Some(state),
-            Err(error) => {
-                eprintln!("app: cannot save the session: {error}");
-                return false;
-            }
+            Err(error) => eprintln!("app: cannot save the session: {error}"),
         }
-        true
+        !self.partly
     }
 }
 
@@ -54,7 +62,7 @@ impl Session {
     /// Reads the session at `path`. A missing or corrupt file starts the default state, and what
     /// cannot be read of one is left out (see `State::load`). Any other read error (permissions,
     /// I/O) starts the default state too but keeps the files as they are: nothing is written to
-    /// them in this run.
+    /// them in this run. Only reads: a second launch gets this far too.
     pub fn open(path: PathBuf) -> (Session, State) {
         // A file that is unreadable or corrupt may hold an Allow for protected content (#89):
         // read raw first, so dropping it is never silent.
@@ -70,14 +78,18 @@ impl Session {
     }
 
     fn read(path: PathBuf) -> (Session, State) {
-        let (state, saved, notice) = match State::load(&path) {
-            Ok(Loaded { state, damaged }) => {
+        let (state, saved, repair, notice) = match State::load(&path) {
+            Ok(Loaded {
+                state,
+                damaged,
+                repair,
+            }) => {
                 let state = restored(state);
                 let notice = damaged.then_some(
                     "Some saved tabs, bookmarks or settings could not be read. \
                      The old file is kept in the profile folder.",
                 );
-                (state.clone(), Some(state), notice)
+                (state.clone(), Some(state), Some(repair), notice)
             }
             Err(error) => {
                 eprintln!(
@@ -85,21 +97,39 @@ impl Session {
                      run is not saved",
                     path.display()
                 );
-                let notice = "Your tabs and bookmarks could not be read. Nothing is saved until \
-                              Suvo can read them again.";
-                (State::default(), None, Some(notice))
+                (State::default(), None, None, Some(NOT_READ))
             }
         };
         let session = Session {
             files: Arc::new(Mutex::new(Files {
                 path,
                 written: saved.clone(),
+                partly: false,
             })),
             saved,
             next: Arc::default(),
+            repair,
             notice,
         };
         (session, state)
+    }
+
+    /// Brings the files in order, once this is the browser that has the profile and before the first
+    /// write. If that fails, they stay as they are and nothing is written in this run.
+    pub fn repair(&mut self) {
+        let Some(repair) = self.repair.take() else {
+            return;
+        };
+        let mut files = lock(&self.files);
+        let Some(state) = &files.written else {
+            return;
+        };
+        if let Err(error) = repair.run(state, &files.path) {
+            eprintln!("app: cannot repair the session: {error}; this run is not saved");
+            files.written = None;
+            self.saved = None;
+            self.notice = Some(NOT_SAVED);
+        }
     }
 
     /// What the user must know about reading the files, the first time it is asked.
@@ -247,6 +277,59 @@ mod tests {
         assert!(session.changed(&state));
         fs::create_dir_all(&dir.0).unwrap();
         assert!(session.save_later(&state)().is_some());
+    }
+
+    #[test]
+    fn a_bookmark_removed_after_a_half_failed_write_stays_removed() {
+        let dir = temp("half");
+        let path = dir.0.join("session.json");
+        let (mut session, mut state) = Session::open(path.clone());
+        session.repair();
+        new_tab(&mut state, "https://a.example/");
+        session.save(&state);
+        let before = state.clone();
+        state.apply(Command::ToggleBookmark).unwrap();
+        // The bookmarks are written, the session cannot be.
+        fs::create_dir(dir.0.join("session.json.tmp")).unwrap();
+        session.save(&state);
+        assert!(session.changed(&state));
+        assert!(dir.0.join("bookmarks.json").exists());
+        fs::remove_dir(dir.0.join("session.json.tmp")).unwrap();
+        session.save(&before);
+        let (_, read) = Session::open(path);
+        assert!(read.spaces[0].bookmarks.is_empty());
+    }
+
+    #[test]
+    fn quitting_during_a_write_ends_with_the_newest_state() {
+        let dir = temp("quit");
+        let path = dir.0.join("session.json");
+        let (mut session, mut state) = Session::open(path.clone());
+        for n in 0..50 {
+            new_tab(&mut state, &format!("a{n}.example"));
+            let write = session.save_later(&state);
+            let writing = std::thread::spawn(write);
+            new_tab(&mut state, &format!("b{n}.example"));
+            session.save(&state);
+            writing.join().unwrap();
+            let (_, read) = Session::open(path.clone());
+            assert_eq!(read, state);
+        }
+    }
+
+    #[test]
+    fn a_second_launch_changes_nothing() {
+        let dir = temp("second");
+        let path = dir.0.join("session.json");
+        fs::write(&path, "{ broken").unwrap();
+        drop(Session::open(path.clone()));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+        let (mut session, _) = Session::open(path.clone());
+        session.repair();
+        assert!(!path.exists() && dir.0.join("session.json.bak").exists());
+        // Quit before the first save: the next start still says it.
+        assert!(Session::open(path).0.take_notice().is_some());
     }
 
     #[test]

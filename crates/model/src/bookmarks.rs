@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize as _;
 use serde_json::Value;
 
-use crate::session::{with_suffix, write_atomic};
+use crate::session::{with_suffix, write_atomic, write_temp};
 use crate::types::{Bookmark, State};
 
 /// How many copies of a file are kept, the newest first.
@@ -38,67 +38,90 @@ pub(crate) fn save(state: &State, session: &Path) -> io::Result<()> {
     write_atomic(&path, &serde_json::to_vec(&marks)?)
 }
 
-/// Deletes the copies: a space was deleted, and its bookmarks with it.
-pub(crate) fn forget_copies(session: &Path) -> io::Result<()> {
-    for n in 0..KEPT {
-        match fs::remove_file(copy_path(&file(session), ".copy", n)) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
+/// Deletes the copies and backups that hold bookmarks of a space `state` does not have: with a space
+/// go its bookmarks. One that cannot be read may hold some.
+pub(crate) fn forget_deleted(state: &State, session: &Path) -> io::Result<()> {
+    let path = file(session);
+    let kept = [".copy", ".bak"]
+        .into_iter()
+        .flat_map(|suffix| (0..KEPT).map(move |n| (suffix, n)));
+    for (suffix, n) in kept {
+        let copy = copy_path(&path, suffix, n);
+        let bytes = match fs::read(&copy) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let spaces = serde_json::from_slice::<BTreeMap<String, Value>>(&bytes);
+        if spaces.is_ok_and(|spaces| spaces.keys().all(|id| state.has_space(id))) {
+            continue;
         }
+        fs::remove_file(copy)?;
     }
     Ok(())
 }
 
-/// What [`load`] found.
-#[derive(Default)]
+/// What [`load`] found, and what [`Found::repair`] has to do about it.
+#[derive(Debug, Default)]
 pub(crate) struct Found {
-    /// The file, or a part of it, could not be read.
+    /// The file, or a part of it, could not be read, or it is gone.
     pub damaged: bool,
     /// The bookmarks in the state are not what the file holds.
     pub changed: bool,
+    /// Bookmarks of spaces that were deleted were left out.
+    dropped: bool,
+    /// What the file held, to keep as a copy, or as a backup if it is damaged.
+    keep: Option<Vec<u8>>,
 }
 
-/// Gives the spaces of `state` their bookmarks. Those that the state already has come from a session
-/// of an older version, which kept them there. Bookmarks of a space that is not in the state go to
-/// the first one: the session was lost, not they.
-pub(crate) fn load(state: &mut State, session: &Path) -> io::Result<Found> {
+/// Gives the spaces of `state` their bookmarks; only reads. Those that the state already has come
+/// from a session of an older version, which kept them there. Bookmarks of a space that is not in
+/// the state go to the first one if the session was lost (`session_lost`) or is another one, which
+/// has none of the spaces. Otherwise the space was deleted, by an older version.
+pub(crate) fn load(state: &mut State, session: &Path, session_lost: bool) -> io::Result<Found> {
     let mut found = Found {
         changed: state.spaces.iter().any(|s| !s.bookmarks.is_empty()),
         ..Found::default()
     };
     let path = file(session);
+    let copies = || (0..KEPT).filter_map(|n| fs::read(copy_path(&path, ".copy", n)).ok());
     let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(found),
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Once there are bookmarks the file stays, also when the last one goes.
+            if copies().next().is_none() {
+                return Ok(found);
+            }
+            None
+        }
         Err(e) => return Err(e),
     };
-    let stored = match serde_json::from_slice::<BySpace>(&bytes) {
+    let bytes_or_none = bytes.as_deref().unwrap_or_default();
+    let stored = match serde_json::from_slice::<BySpace>(bytes_or_none) {
         Ok(stored) => {
-            let newest = fs::read(copy_path(&path, ".copy", 0)).ok();
-            if !stored.is_empty() && newest.as_deref() != Some(&bytes) {
-                // The bookmarks are fine: a full disk must not keep the browser from using them.
-                if let Err(error) = keep_copy(&path, ".copy", &bytes) {
-                    eprintln!("model: cannot copy the bookmarks: {error}");
-                }
+            if !stored.is_empty() && copies().next() != bytes {
+                found.keep = bytes;
             }
             stored
         }
         Err(_) => {
             (found.damaged, found.changed) = (true, true);
-            keep_copy(&path, ".bak", &bytes)?;
-            readable(&bytes)
-                .or_else(|| {
-                    (0..KEPT).find_map(|n| {
-                        let copy = fs::read(copy_path(&path, ".copy", n)).ok()?;
-                        serde_json::from_slice(&copy).ok()
-                    })
-                })
-                .unwrap_or_default()
+            let stored = readable(bytes_or_none)
+                .or_else(|| copies().find_map(|copy| serde_json::from_slice(&copy).ok()));
+            found.keep = bytes;
+            stored.unwrap_or_default()
         }
     };
+    let adopt = session_lost || !stored.keys().any(|id| state.has_space(id));
     for (space_id, marks) in stored {
         let index = state.spaces.iter().position(|s| s.id == space_id);
-        found.changed |= index.is_none();
+        if index.is_none() {
+            found.changed = true;
+            if !adopt {
+                found.dropped = true;
+                continue;
+            }
+        }
         let Some(space) = state.spaces.get_mut(index.unwrap_or(0)) else {
             continue;
         };
@@ -110,6 +133,29 @@ pub(crate) fn load(state: &mut State, session: &Path) -> io::Result<Found> {
             .collect();
     }
     Ok(found)
+}
+
+impl Found {
+    /// Makes the files hold the bookmarks of `state`, the state [`load`] filled.
+    pub(crate) fn repair(&self, state: &State, session: &Path) -> io::Result<()> {
+        match &self.keep {
+            Some(bytes) if self.damaged => keep_copy(&file(session), ".bak", bytes)?,
+            // The bookmarks are fine: a full disk must not keep the browser from using them.
+            Some(bytes) => {
+                if let Err(error) = keep_copy(&file(session), ".copy", bytes) {
+                    eprintln!("model: cannot copy the bookmarks: {error}");
+                }
+            }
+            None => {}
+        }
+        if self.changed {
+            save(state, session)?;
+        }
+        if self.dropped {
+            forget_deleted(state, session)?;
+        }
+        Ok(())
+    }
 }
 
 /// The entries that are bookmarks in a file of which some are not; `None` if it has none.
@@ -137,13 +183,16 @@ fn copy_path(path: &Path, suffix: &str, n: usize) -> PathBuf {
     }
 }
 
-/// Keeps `bytes`, what `path` held, as its newest copy; the oldest of [`KEPT`] goes.
+/// Keeps `bytes`, what `path` held, as its newest copy; the oldest of [`KEPT`] goes, but only once
+/// the new one is on the disk.
 pub(crate) fn keep_copy(path: &Path, suffix: &str, bytes: &[u8]) -> io::Result<()> {
+    let newest = copy_path(path, suffix, 0);
+    let temp = write_temp(&newest, bytes)?;
     for n in (1..KEPT).rev() {
         match fs::rename(copy_path(path, suffix, n - 1), copy_path(path, suffix, n)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
     }
-    write_atomic(&copy_path(path, suffix, 0), bytes)
+    fs::rename(temp, newest)
 }

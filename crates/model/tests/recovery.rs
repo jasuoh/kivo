@@ -6,6 +6,11 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use suvo_model::{Bookmark, Command, Icon, Loaded, State};
 
+struct Start {
+    state: State,
+    damaged: bool,
+}
+
 /// A profile folder of its own, removed again on drop.
 struct Profile(PathBuf);
 
@@ -26,8 +31,16 @@ impl Profile {
         self.0.join(name)
     }
 
-    fn load(&self) -> Loaded {
-        State::load(&self.path("session.json")).unwrap()
+    /// Reads the state as a start does; returns also whether something was damaged.
+    fn load(&self) -> Start {
+        let path = self.path("session.json");
+        let Loaded {
+            state,
+            damaged,
+            repair,
+        } = State::load(&path).unwrap();
+        repair.run(&state, &path).unwrap();
+        Start { state, damaged }
     }
 
     fn save(&self, state: &State, written: Option<&State>) {
@@ -267,6 +280,81 @@ fn a_deleted_space_leaves_no_bookmarks_behind() {
         let text = fs::read_to_string(profile.path(&name)).unwrap();
         assert!(!text.contains("b.example"), "{name}: {text}");
     }
+}
+
+#[test]
+fn a_space_deleted_by_an_older_version_does_not_leave_its_bookmarks_to_another() {
+    let profile = Profile::new();
+    let state = two_spaces();
+    profile.save(&state, None);
+    profile.load();
+    profile.edit("session.json", |json| {
+        json["spaces"].as_array_mut().unwrap().pop();
+        json["activeSpaceId"] = json["spaces"][0]["id"].clone();
+    });
+    let read = profile.load().state;
+    assert_eq!(read.spaces, state.spaces[..1]);
+    for name in profile.names() {
+        let text = fs::read_to_string(profile.path(&name)).unwrap();
+        assert!(!text.contains("b.example"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_session_put_back_from_its_backup_keeps_the_bookmarks() {
+    let profile = Profile::new();
+    let state = two_spaces();
+    profile.save(&state, None);
+    let good = fs::read(profile.path("session.json")).unwrap();
+    fs::write(profile.path("session.json"), "{").unwrap();
+    profile.load();
+    fs::write(profile.path("session.json"), good).unwrap();
+    let read = profile.load().state;
+    assert_eq!(read.spaces[0].bookmarks.len(), 2);
+}
+
+#[test]
+fn a_crash_between_the_two_writes_costs_only_the_last_change() {
+    let profile = Profile::new();
+    let mut state = two_spaces();
+    profile.save(&state, None);
+    let old = fs::read(profile.path("session.json")).unwrap();
+    let written = state.clone();
+    state.spaces[0].bookmarks.push(mark("c"));
+    state.compact = true;
+    profile.save(&state, Some(&written));
+    fs::write(profile.path("session.json"), old).unwrap();
+    state.compact = false;
+    assert_eq!(profile.load().state, state);
+}
+
+#[test]
+fn lost_bookmarks_come_back_from_a_copy() {
+    let profile = Profile::new();
+    let state = two_spaces();
+    profile.save(&state, None);
+    profile.load();
+    fs::remove_file(profile.path("bookmarks.json")).unwrap();
+    let read = profile.load();
+    assert!(read.damaged);
+    assert_eq!(read.state, state);
+}
+
+#[test]
+fn a_copy_that_cannot_be_written_costs_no_older_one() {
+    let profile = Profile::new();
+    let mut state = two_spaces();
+    profile.save(&state, None);
+    profile.load();
+    let copy = fs::read(profile.path("bookmarks.json.copy")).unwrap();
+    let written = state.clone();
+    state.spaces[0].bookmarks.push(mark("c"));
+    profile.save(&state, Some(&written));
+    fs::create_dir(profile.path("bookmarks.json.copy.tmp")).unwrap();
+    for _ in 0..3 {
+        assert_eq!(profile.load().state, state);
+    }
+    assert_eq!(fs::read(profile.path("bookmarks.json.copy")).unwrap(), copy);
 }
 
 #[test]

@@ -339,8 +339,8 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 |---|---|---|---|
 | `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, the settings (mode, search engine, security updates), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `bookmarks.json` (0600) | **bookmarks** (URL, title, per space) | with the session, when they changed | — |
-| `bookmarks.json.copy`, `.copy.2`, `.copy.3` (0600) | earlier versions of the bookmarks, for a damaged file | at a start that finds the bookmarks changed | 3 copies; deleted with any space |
-| `session.json.bak`, `bookmarks.json.bak` (and `.bak.2`, `.bak.3`; 0600) | a file that could not be read, or not completely, as it was | at the start that finds it | 3 of each |
+| `bookmarks.json.copy`, `.copy.2`, `.copy.3` (0600) | earlier versions of the bookmarks, for a damaged file | at a start that finds the bookmarks changed | 3 copies; one that names a space goes when that space is deleted |
+| `session.json.bak`, `bookmarks.json.bak` (and `.bak.2`, `.bak.3`; 0600) | a file that could not be read, or not completely, as it was | at the start that finds it | 3 of each; those of the bookmarks go like the copies |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
@@ -389,7 +389,10 @@ What clearing history does not cover:
   touch Chromium's back/forward lists of open tabs, its cache, cookies or other site data.
 - **Copies of the files.** An address in `session.json.bak` or a removed bookmark in
   `bookmarks.json.copy` stays until newer copies replace it or you delete the file. There are no
-  copies of a session that could be read, so closed tabs are not kept.
+  copies of a session that could be read, so closed tabs are not kept. A crash while a file is written can
+  leave its unfinished `.tmp` file until the next write.
+- **The site data of a space whose folder id could not be read.** The space gets a new, empty folder; the
+  old `space-<id>/` stays.
 - **Visits of a space that no longer exists stay until the 90-day prune.** This happens when a
   corrupt `session.json` is reset to the default state (the old file is kept as
   `session.json.bak`, so its space ids may come back), or when writing the file failed while a
