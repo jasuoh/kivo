@@ -17,7 +17,7 @@ sudo chmod 4755 /opt/suvo/chrome-sandbox              # see "The sandbox"
 
 Start it as your normal user, never with `sudo`.
 
-Uploading files needs `xdg-desktop-portal` with the backend of your desktop. GNOME, KDE Plasma and
+Uploading files and printing need `xdg-desktop-portal` with the backend of your desktop. GNOME, KDE Plasma and
 most other desktops install it by default.
 
 ## The sandbox

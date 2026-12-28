@@ -2026,6 +2026,7 @@ async fn page_shortcuts_work_with_chrome_focus(cx: &mut TestAppContext) {
         ("ctrl-add", zoom(Zoom::In)),
         ("ctrl--", zoom(Zoom::Out)),
         ("ctrl-0", zoom(Zoom::Reset)),
+        ("ctrl-p", Command::Print),
     ] {
         h.sent.borrow_mut().clear();
         h.cx.simulate_keystrokes(keys);
