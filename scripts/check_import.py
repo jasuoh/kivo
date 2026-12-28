@@ -68,8 +68,8 @@ def run(profile: Path, databases: tuple[Path, Path], firefox: sqlite3.Connection
     time.sleep(4)
     if shots:
         shoot(shots / "import-first-run.png")
-    # Mode, search engine, security updates, Chrome.
-    xdotool("key", "Tab", "Tab", "Tab", "Return")
+    # Mode, search engine, security updates, new versions, Chrome.
+    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Return")
     wait("nothing was imported from Chrome", lambda: visits(profile))
     chrome = ["https://garden.example/"] * 2 + ["https://news.example/today"]
     check("the first-run screen imports Chrome's history", visits(profile) == chrome)
@@ -83,7 +83,7 @@ def run(profile: Path, databases: tuple[Path, Path], firefox: sqlite3.Connection
 
     xdotool("key", "ctrl+comma")
     time.sleep(2)
-    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Return")
+    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Return")
     both = sorted(chrome + ["https://trains.example/"] * 2 + ["https://maps.example/"])
     wait("nothing was imported from Firefox", lambda: len(visits(profile)) > len(chrome))
     check("the settings import the history of a running Firefox", visits(profile) == both)

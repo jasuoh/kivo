@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, App, ClipboardItem, Context, DispatchPhase, Entity, Focusable as _, IntoElement,
-    MouseButton, MouseUpEvent, Render, Subscription, Window, canvas, div, prelude::*, px,
+    MouseButton, MouseUpEvent, Render, Subscription, Task, Window, canvas, div, prelude::*, px,
 };
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -34,13 +34,13 @@ use crate::import::{Importer, Running};
 use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
-    Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, devices_in_use,
-    dialog_request, discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
-    images_to_release, navigation_pending, opened_only_to_download, opener_is_open, page_may_close,
-    page_urls, record_page_event, record_shown, reopen_url, retain_open_tabs, revived_tab,
-    session_state, should_discard, show_committed_url, sign_in_outdated, sign_in_request,
-    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
-    visible_tabs,
+    ClickShows, Keep, blocked_storage_notice, changes_storage, close_page_opened_tab,
+    devices_in_use, dialog_request, discard_threshold, discarded_tabs, ends_download_page,
+    fullscreen_on_screen, images_to_release, navigation_pending, notification_click,
+    opened_only_to_download, opener_is_open, page_may_close, page_urls, record_page_event,
+    record_shown, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
+    show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open,
+    tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -51,6 +51,10 @@ const DISCARD_CHECK_MAX: Duration = Duration::from_secs(30);
 
 /// How often the age of the running build is checked (#29).
 const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How often to ask for new versions, and how long to wait after a failure (say, no network yet).
+const VERSION_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
+const VERSION_RETRY: Duration = Duration::from_secs(60 * 60);
 
 struct Page {
     view: Entity<WebView>,
@@ -98,6 +102,8 @@ pub struct Browser {
     /// Tabs a page opened (popup or link opened in a new tab): only these may close themselves.
     /// Values: the tab whose page opened it, shown again when it closes itself.
     opened_by_page: HashMap<String, String>,
+    /// The last tab a page opened itself, and when.
+    last_popup: Option<(String, Instant)>,
     /// The URL of what each tab's page shows ([`page_urls`]).
     shown_urls: HashMap<String, String>,
     /// The last URL each tab's page committed in this run: a discarded tab reopens there.
@@ -152,6 +158,8 @@ pub struct Browser {
     import_sources: Vec<suvo_import::Source>,
     /// The import that runs: a second one is refused.
     importing: Option<Running>,
+    /// Asks for new versions while the user wants that; dropping it stops a running request.
+    version_check: Option<Task<()>>,
     _subscriptions: [Subscription; 11],
 }
 
@@ -308,6 +316,7 @@ impl Browser {
             discard_after: discard_threshold(std::env::var_os("SUVO_DISCARD_AFTER_SECS")),
             blocked: HashMap::new(),
             opened_by_page: HashMap::new(),
+            last_popup: None,
             shown_urls: HashMap::new(),
             committed: HashMap::new(),
             dead: HashSet::new(),
@@ -334,6 +343,7 @@ impl Browser {
             importer,
             import_sources: Vec::new(),
             importing: None,
+            version_check: None,
             _subscriptions: [
                 commands,
                 exit_fullscreen,
@@ -551,6 +561,41 @@ impl Browser {
             }
         })
         .detach();
+    }
+
+    /// Follows the "New versions" switch (#191): on asks now and then once a day, off stops at once.
+    fn check_new_versions(&mut self, cx: &mut Context<Self>) {
+        if !self.state.new_versions {
+            if self.version_check.take().is_some() {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_new_version(None, cx));
+            }
+            return;
+        }
+        if self.version_check.is_some() {
+            return;
+        }
+        self.version_check = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let pause = match crate::new_version::check().await {
+                    Ok(new) => {
+                        let told = this.update(cx, |this, cx| {
+                            this.chrome
+                                .update(cx, |chrome, cx| chrome.set_new_version(new, cx));
+                        });
+                        if told.is_err() {
+                            break;
+                        }
+                        VERSION_CHECK
+                    }
+                    Err(error) => {
+                        eprintln!("app: cannot look for a new version: {error}");
+                        VERSION_RETRY
+                    }
+                };
+                cx.background_executor().timer(pause).await;
+            }
+        }));
     }
 
     /// Drops the pages that have been hidden for `discard_after` and that nothing keeps
@@ -982,6 +1027,7 @@ impl Browser {
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page
                                 .insert(new_id.clone(), tab_id.to_owned());
+                            self.last_popup = Some((new_id.clone(), Instant::now()));
                             if !focus_rests {
                                 self.focus_tab(&new_id, window, cx);
                             }
@@ -1127,6 +1173,30 @@ impl Browser {
                 {
                     return;
                 }
+            }
+            Event::NotificationClicked(page_url) => {
+                let allowed = self
+                    .state
+                    .site_notifications(tab_id, &suvo_model::origin(page_url));
+                let sign_in = self.sign_in_focused(window, cx)
+                    || self.chrome.read(cx).is_focus_resting(window);
+                let opened = self.last_popup.as_ref().filter(|(id, _)| {
+                    self.state_active(id)
+                        && self.opened_by_page.get(id).is_some_and(|by| by == tab_id)
+                });
+                let opened = opened.map(|(_, at)| at.elapsed());
+                let shows = notification_click(allowed, sign_in, opened);
+                if shows == ClickShows::Tab {
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.uncover_page(window, cx));
+                    let tab_id = tab_id.to_owned();
+                    self.on_command(Command::ActivateTab { tab_id }, window, cx);
+                    self.focus_active(window, cx);
+                }
+                if shows != ClickShows::Nothing {
+                    window.activate_window();
+                }
+                return;
             }
             Event::DeviceRequest(request) => {
                 let known = self.state.site_devices(tab_id, &request.origin);
@@ -1825,6 +1895,7 @@ impl Browser {
             .collect();
         // Taking an opt-in back stops its requests now, not only at the next start.
         suvo_webview::set_component_opt_ins(crate::component_opt_ins(&self.state));
+        self.check_new_versions(cx);
         if self.state.protected_content {
             self.protected.close_all();
         }

@@ -74,7 +74,9 @@ pub struct Chrome {
     toast: Option<(String, u64)>,
     /// The running build is outdated ([`Chrome::set_build_outdated`]).
     build_outdated: bool,
-    /// The user closed that notice; it stays away until the browser restarts.
+    /// A newer version and its page ([`Chrome::set_new_version`]).
+    new_version: Option<(String, String)>,
+    /// The user closed the notice about either; it stays away until the browser restarts.
     build_notice_dismissed: bool,
     toast_generation: u64,
     /// Space a keyboard switch (Ctrl+1..9) is heading to: shown without the cross-fade.
@@ -257,7 +259,8 @@ impl Render for NoPreview {
 
 struct Bar {
     mode: BarMode,
-    selected: usize,
+    /// The row Enter runs; none while nothing is typed and no row is chosen.
+    selected: Option<usize>,
     suggestions: Vec<Suggestion>,
     return_focus: Option<FocusHandle>,
 }
@@ -332,7 +335,7 @@ impl Chrome {
                 .key_shortcuts("Ctrl+L")
         });
         let subscription = cx.subscribe(&input, |this: &mut Self, _, _: &Changed, cx| {
-            this.refresh_suggestions(cx);
+            this.suggest(cx);
         });
         // Reserved shortcuts go through a keystroke interceptor: GPUI runs interceptors before
         // key bindings and before any element's key listeners, so nothing inside the window
@@ -390,6 +393,7 @@ impl Chrome {
             },
             toast: None,
             build_outdated: false,
+            new_version: None,
             build_notice_dismissed: false,
             toast_generation: 0,
             instant_switch: None,
@@ -438,12 +442,7 @@ impl Chrome {
     /// that an update is running.
     pub fn set_filter_lists(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
         self.filter_lists = status.into();
-        // The rows stay the same, only the detail changes: so does the selection.
-        let selected = self.bar.as_ref().map_or(0, |bar| bar.selected);
         self.refresh_suggestions(cx);
-        if let Some(bar) = &mut self.bar {
-            bar.selected = selected.min(bar.suggestions.len().saturating_sub(1));
-        }
     }
 
     /// The pages to draw, by tab id. The active tab's view fills the content card; in split
@@ -719,7 +718,19 @@ impl Chrome {
     /// the user dismisses it, for this run.
     pub fn set_build_outdated(&mut self, outdated: bool, cx: &mut Context<Self>) {
         if self.build_outdated != outdated {
+            // A warning of its own, also after a dismissed notice about a new version.
+            self.build_notice_dismissed &= !outdated;
             self.build_outdated = outdated;
+            cx.notify();
+        }
+    }
+
+    /// A published version newer than this one and the address of its page (#191), for the same
+    /// notice. One the user has not been told about yet shows it again.
+    pub fn set_new_version(&mut self, new: Option<(String, String)>, cx: &mut Context<Self>) {
+        if self.new_version != new {
+            self.build_notice_dismissed &= new.is_none();
+            self.new_version = new;
             cx.notify();
         }
     }
@@ -937,12 +948,12 @@ impl Chrome {
         };
         self.bar = Some(Bar {
             mode,
-            selected: 0,
+            selected: None,
             suggestions: Vec::new(),
             return_focus,
         });
         self.input.update(cx, |input, cx| input.set_text(text, cx));
-        self.refresh_suggestions(cx);
+        self.suggest(cx);
         window.focus(&self.input.focus_handle(cx), cx);
         cx.notify();
     }
@@ -989,8 +1000,20 @@ impl Chrome {
         self.resting.is_focused(window)
     }
 
+    /// The query changed: new rows, and the first one is what Enter runs, if anything is typed.
+    fn suggest(&mut self, cx: &mut Context<Self>) {
+        self.refresh_suggestions(cx);
+        let typed = !self.input.read(cx).text().trim().is_empty();
+        if let Some(bar) = &mut self.bar {
+            bar.selected = typed.then_some(0);
+        }
+    }
+
+    /// New rows for the same query. The chosen one stays chosen wherever it is now: a page that
+    /// changes its title must not change what Enter does.
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let Some(bar) = &mut self.bar else { return };
+        let chosen = bar.selected.and_then(|i| bar.suggestions.get(i)).cloned();
         let query = self.input.read(cx).text().to_owned();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1013,7 +1036,8 @@ impl Chrome {
             self.theme.size.title_max_chars,
             self.theme.size.command_bar_rows,
         );
-        bar.selected = 0;
+        bar.selected =
+            chosen.and_then(|c| bar.suggestions.iter().position(|s| s.command == c.command));
         cx.notify();
     }
 
@@ -1267,23 +1291,24 @@ impl Chrome {
             return false;
         };
         let count = bar.suggestions.len();
+        let next = bar.selected.map_or(0, |row| (row + 1) % count.max(1));
+        let previous = bar
+            .selected
+            .filter(|row| *row > 0)
+            .unwrap_or(count)
+            .saturating_sub(1);
         match key {
             "escape" => self.close_command_bar(window, cx),
             "enter" => {
-                let selected = bar.selected;
-                self.execute(selected, window, cx);
-            }
-            "down" if count > 0 => bar.selected = (bar.selected + 1) % count,
-            "up" if count > 0 => bar.selected = (bar.selected + count - 1) % count,
-            // Tab never leaves the bar, even without rows: focus must not move behind it.
-            "tab" if count == 0 => {}
-            "tab" => {
-                bar.selected = if shift {
-                    (bar.selected + count - 1) % count
-                } else {
-                    (bar.selected + 1) % count
+                if let Some(selected) = bar.selected {
+                    self.execute(selected, window, cx);
                 }
             }
+            "down" if count > 0 => bar.selected = Some(next),
+            "up" if count > 0 => bar.selected = Some(previous),
+            // Tab never leaves the bar, even without rows: focus must not move behind it.
+            "tab" if count == 0 => {}
+            "tab" => bar.selected = Some(if shift { previous } else { next }),
             _ => return false,
         }
         cx.notify();
@@ -2019,10 +2044,13 @@ impl Chrome {
                         .child(self.devices_in_use_list(cx))
                 },
             )
-            .when(self.build_outdated && !self.build_notice_dismissed, |d| {
-                d.child(div().h(px(1.)).bg(look.line))
-                    .child(self.build_notice(cx))
-            })
+            .when(
+                (self.build_outdated || self.new_version.is_some()) && !self.build_notice_dismissed,
+                |d| {
+                    d.child(div().h(px(1.)).bg(look.line))
+                        .child(self.build_notice(cx))
+                },
+            )
             .child(div().h(px(1.)).bg(look.line))
             .child(switcher)
             .children(pin_zone)
@@ -2208,10 +2236,20 @@ impl Chrome {
             .children((!tiny).then_some(shield))
     }
 
-    /// "This version is more than 60 days old" at the bottom of the sidebar (#29).
+    /// "This version is more than 60 days old" (#29) or "Suvo 0.2.0 is out" (#191) at the bottom of
+    /// the sidebar.
     fn build_notice(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        const TITLE: &str = "Suvo needs an update";
-        const TEXT: &str = "This version is more than 60 days old and is missing security fixes.";
+        let title: SharedString = match &self.new_version {
+            Some((version, _)) => format!("Suvo {version} is out").into(),
+            None => "Suvo needs an update".into(),
+        };
+        let text = if self.build_outdated {
+            "This version is more than 60 days old and is missing security fixes."
+        } else {
+            "Updates bring security fixes."
+        };
+        let page = self.new_version.as_ref().map(|(_, page)| page.clone());
+        let page = page.map(|page| (page, self.handle("new-version-page", cx)));
         let t = self.theme.clone();
         let look = self.ground_look();
         let dismiss = self
@@ -2225,7 +2263,7 @@ impl Chrome {
             .id("build-outdated")
             .debug_selector(|| "build-outdated".into())
             .role(Role::Status)
-            .aria_label(format!("{TITLE}. {TEXT}"))
+            .aria_label(format!("{title}. {text}"))
             .pl(px(t.size.sidebar_padding))
             .flex()
             .items_start()
@@ -2243,14 +2281,39 @@ impl Chrome {
                             .text_size(px(t.font.caption))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(look.ink)
-                            .child(TITLE),
+                            .child(title),
                     )
                     .child(
                         div()
                             .text_size(px(t.font.small))
                             .text_color(look.ink_2)
-                            .child(TEXT),
-                    ),
+                            .child(text),
+                    )
+                    .when_some(page, |d, (page, handle)| {
+                        d.child(
+                            div()
+                                .id("new-version-page")
+                                .debug_selector(|| "new-version-page".into())
+                                .track_focus(&handle)
+                                .role(Role::Link)
+                                .aria_label("Get the new version")
+                                .text_size(px(t.font.small))
+                                .text_color(look.ink)
+                                .underline()
+                                .cursor_pointer()
+                                .rounded(px(t.radius.small))
+                                // The ring sits outside the text column.
+                                .mx(px(-look.ring_width))
+                                .border(px(look.ring_width))
+                                .border_color(gpui::transparent_black())
+                                .focus_visible(move |s| s.border_color(look.ring))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let input = Some(page.clone());
+                                    this.send(Command::NewTab { input }, cx);
+                                }))
+                                .child("Get the new version"),
+                        )
+                    }),
             )
             .child(dismiss)
     }
@@ -2934,7 +2997,7 @@ impl Chrome {
             .gap(px(2.))
             .p(px(6.));
         for (i, s) in bar.suggestions.iter().enumerate() {
-            let selected = i == bar.selected;
+            let selected = bar.selected == Some(i);
             let icon = match s.kind {
                 SuggestionKind::Open => "icons/globe.svg",
                 SuggestionKind::Search => "icons/search.svg",
@@ -3673,7 +3736,7 @@ mod tests {
         chrome.read_with(cx, |chrome, _| {
             let bar = chrome.bar.as_ref().expect("bar open");
             assert_eq!(bar.suggestions[1].detail, "Last updated 2026-12-23");
-            assert_eq!(bar.selected, 1);
+            assert_eq!(bar.selected, Some(1));
         });
     }
 

@@ -31,8 +31,8 @@ no telemetry.
   space also gets its own cookies and logins, unless you choose to share them.
 - **One bar for everything.** Ctrl+L opens addresses, search, tabs, bookmarks, history and commands.
 - **Split view and pinned tabs.** Two tabs sit side by side; the ones you always need stay on top.
-- **No setup marathon.** The first start asks three things: Everyday or Developer mode, the search
-  engine (DuckDuckGo unless you pick another) and security updates. Ctrl+, changes them later.
+- **No setup marathon.** The first start asks four things: Everyday or Developer mode, the search
+  engine (DuckDuckGo unless you pick another), security updates and news of new versions. Ctrl+, changes them later.
 - **Bring your bookmarks and history.** Suvo copies them from Chrome, Chromium, Brave or Firefox on the
   same computer, into the space you choose.
 
@@ -82,12 +82,13 @@ Suvo does not contact anyone on its own. [`scripts/check_network.py`](scripts/ch
 that: it starts a fresh profile, types into a local page, waits two minutes and fails if Chromium's
 network log names any outside host. You can run it against your own build.
 
-Three things can go online besides the pages you open, and only after you ask for them:
+Four things can go online besides the pages you open, and only after you ask for them:
 
 | What | When | Who is contacted |
 |---|---|---|
 | Newer filter lists | Each time you run "Update filter lists" in the command bar | GitHub |
 | Security updates: revoked and trusted certificates | While the switch in the settings is on | Google |
+| Whether there is a new version of Suvo | While the switch in the settings is on | GitHub |
 | Widevine, for streaming with DRM, and revoked certificates | After you allow protected content | Google |
 
 [`docs/privacy.md`](docs/privacy.md) lists what each of them sends and every Chromium switch behind

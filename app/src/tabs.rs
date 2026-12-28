@@ -205,6 +205,34 @@ pub fn opener_is_open(state: &State, opener: &str) -> bool {
     state.space_of(opener).is_some()
 }
 
+/// What a click on a notification of a page brings to the front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickShows {
+    Nothing,
+    /// Only the window, with the tab it shows.
+    Window,
+    /// The window with the page's tab, which gets the keyboard.
+    Tab,
+}
+
+/// A renderer says that the user clicked a notification of its page. `allowed` is whether the site
+/// may show any (Trust: no other site can move a tab). `sign_in`: the user is typing one, or a page
+/// just ended one, and the rest of the password must not go to this page. `opened`: how long ago this
+/// page opened the active tab, if it did; just now means for this click, so that tab stays.
+pub fn notification_click(
+    allowed: Option<bool>,
+    sign_in: bool,
+    opened: Option<Duration>,
+) -> ClickShows {
+    if allowed != Some(true) {
+        ClickShows::Nothing
+    } else if sign_in || opened.is_some_and(|ago| ago < Duration::from_secs(1)) {
+        ClickShows::Window
+    } else {
+        ClickShows::Tab
+    }
+}
+
 /// Whether an event of a page kept without a tab for its download ends that page: it does more
 /// than download (its opener navigated it, or it opens something), which belongs in a tab.
 /// Loading and an empty title do not: those of its first navigation, the one that became the
@@ -1578,6 +1606,24 @@ mod tests {
         let saved = session_state(&state, &HashMap::new());
         assert_eq!(saved.spaces[0].tabs[0].title, "Opener");
         assert_eq!(saved.spaces[0].tabs[1].title, "");
+    }
+
+    #[test]
+    fn a_click_on_a_notification_shows_its_tab_only_for_an_allowed_site() {
+        let yes = Some(true);
+        assert_eq!(notification_click(yes, false, None), ClickShows::Tab);
+        for allowed in [None, Some(false)] {
+            assert_eq!(
+                notification_click(allowed, false, None),
+                ClickShows::Nothing
+            );
+        }
+        // The rest of a password must not go to the page.
+        assert_eq!(notification_click(yes, true, None), ClickShows::Window);
+        // The page opened a tab for the click; one from before the click gives way.
+        let ago = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(notification_click(yes, false, ago(50)), ClickShows::Window);
+        assert_eq!(notification_click(yes, false, ago(5000)), ClickShows::Tab);
     }
 
     #[test]
