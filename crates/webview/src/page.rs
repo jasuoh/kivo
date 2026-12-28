@@ -5,9 +5,10 @@
 //! Page data (URL, title, favicon, tooltip, status, dialogs, popups) only leaves through
 //! [`Event`]s, cleaned by [`crate::policy`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
 use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -27,7 +28,7 @@ use crate::policy::{
     TITLE_MAX_CHARS,
 };
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
-use crate::shield;
+use crate::shield::{self, COLLAPSE_LISTENS};
 use crate::vim::{VimAction, VimMode};
 use suvo_model::Devices;
 use suvo_model::downloads::GestureGate;
@@ -186,9 +187,12 @@ struct Blocked {
     /// Blocked since the last main-frame request started: the new page's count once it commits.
     /// Requests the old page makes meanwhile land here too (they cannot be told apart).
     next: Option<HashSet<String>>,
-    /// Blocked URLs whose elements were collapsed, by frame id, for the frames' current
-    /// documents (at most [`BLOCKED_MAX`]).
-    collapsed: HashSet<(String, String)>,
+    /// URLs whose elements are being collapsed, by frame id, for the frames' current documents,
+    /// and since when (at most [`BLOCKED_MAX`]).
+    collapsed: HashMap<(String, String), Instant>,
+    /// The URL first asked for, which is the one the element has, of requests being redirected
+    /// right now, by frame and request id (at most [`BLOCKED_MAX`]).
+    redirected: HashMap<(String, u64), String>,
 }
 
 impl Blocked {
@@ -220,16 +224,42 @@ impl Blocked {
         self.count()
     }
 
-    /// Whether the elements loading `url` in `frame` still need collapsing: once per frame
-    /// document and URL (Chromium asks again for a blocked image), up to [`BLOCKED_MAX`].
-    fn collapse(&mut self, frame: &str, url: &str) -> bool {
-        self.collapsed.len() < BLOCKED_MAX
-            && self.collapsed.insert((frame.to_owned(), url.to_owned()))
+    /// Whether the elements loading `url` in `frame` need a (new) collapse script. The last one
+    /// for the same frame document still listens for a while, and Chromium asks again for a
+    /// blocked image: so only once in half of that time, and up to [`BLOCKED_MAX`] at a time.
+    fn collapse(&mut self, frame: &str, url: &str, now: Instant) -> bool {
+        let listens = |since: &Instant| now.duration_since(*since) < COLLAPSE_LISTENS / 2;
+        let key = (frame.to_owned(), url.to_owned());
+        if self.collapsed.get(&key).is_some_and(listens) {
+            return false;
+        }
+        if self.collapsed.len() >= BLOCKED_MAX {
+            self.collapsed.retain(|_, since| listens(since));
+        }
+        let room = self.collapsed.len() < BLOCKED_MAX;
+        if room {
+            self.collapsed.insert(key, now);
+        }
+        room
+    }
+
+    /// A request goes on to another URL: CEF asks about that one with a new handler.
+    fn redirect(&mut self, frame: &str, request: u64, first_url: String) {
+        if self.redirected.len() >= BLOCKED_MAX {
+            self.redirected.clear();
+        }
+        self.redirected
+            .insert((frame.to_owned(), request), first_url);
+    }
+
+    /// The URL first asked for by a request that a redirect led here.
+    fn first_url(&mut self, frame: &str, request: u64) -> Option<String> {
+        self.redirected.remove(&(frame.to_owned(), request))
     }
 
     /// A subframe committed a new document: its elements need collapsing again.
     fn frame_committed(&mut self, frame: &str) {
-        self.collapsed.retain(|(f, _)| f != frame);
+        self.collapsed.retain(|(f, _), _| f != frame);
     }
 
     fn count(&self) -> u32 {
@@ -1195,8 +1225,8 @@ wrap_display_handler! {
                 return;
             };
             let Some(browser) = browser else { return };
-            // The page the icon belongs to: a download that finishes after the tab moved on to
-            // another site must not label it.
+            // The page the icon belongs to, read before the download starts: one that finishes
+            // after the tab moved on to another site must not label it.
             let page_url = browser
                 .main_frame()
                 .map(|f| CefString::from(&f.url()).to_string())
@@ -1421,7 +1451,11 @@ wrap_request_handler! {
             request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut i32>,
         ) -> Option<ResourceRequestHandler> {
-            Some(PageResources::new(self.shared.clone(), text(request_initiator)))
+            Some(PageResources::new(
+                self.shared.clone(),
+                text(request_initiator),
+                OnceLock::new(),
+            ))
         }
 
         fn auth_credentials(
@@ -1499,11 +1533,17 @@ wrap_request_handler! {
     }
 }
 
+fn frame_id(frame: &Frame) -> String {
+    CefString::from(&frame.identifier()).to_string()
+}
+
 wrap_resource_request_handler! {
     struct PageResources {
         shared: Arc<Shared>,
         // Origin of the page that makes the request; empty for a navigation from the chrome.
         initiator: String,
+        // The URL first asked for, before any redirect ([`Blocked::first_url`]).
+        first_url: OnceLock<String>,
     }
 
     impl ResourceRequestHandler {
@@ -1521,6 +1561,12 @@ wrap_resource_request_handler! {
             let kind = request.resource_type();
             let url = CefString::from(&request.url()).to_string();
             let shared = &self.shared;
+            let first_url = self.first_url.get_or_init(|| {
+                let redirected = frame.as_ref().and_then(|f| {
+                    lock(&shared.blocked).first_url(&frame_id(f), request.identifier())
+                });
+                redirected.unwrap_or_else(|| url.clone())
+            });
             if kind == ResourceType::MAIN_FRAME {
                 lock(&shared.blocked).navigation_started();
                 // Also for each redirect: the last address is the one that may ask.
@@ -1546,9 +1592,9 @@ wrap_resource_request_handler! {
                     };
                     let mut blocked = lock(&shared.blocked);
                     if let Some(holder) = holder.filter(|_| shield::collapsible(kind)) {
-                        let id = CefString::from(&holder.identifier()).to_string();
-                        if blocked.collapse(&id, &url) {
-                            let script = shield::collapse_script(&url);
+                        let id = frame_id(&holder);
+                        if blocked.collapse(&id, first_url, Instant::now()) {
+                            let script = shield::collapse_script(first_url);
                             holder.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
                         }
                     }
@@ -1558,6 +1604,26 @@ wrap_resource_request_handler! {
                     }
                     ReturnValue::CANCEL
                 }
+            }
+        }
+
+        fn on_resource_redirect(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _response: Option<&mut Response>,
+            _new_url: Option<&mut CefString>,
+        ) {
+            if let (Some(frame), Some(request), Some(first_url)) =
+                (frame, request, self.first_url.get())
+                && shield::collapsible(request.resource_type())
+            {
+                lock(&self.shared.blocked).redirect(
+                    &frame_id(frame),
+                    request.identifier(),
+                    first_url.clone(),
+                );
             }
         }
 
@@ -2025,32 +2091,55 @@ mod tests {
     }
 
     #[test]
-    fn blocked_elements_are_collapsed_once_per_frame_document() {
+    fn a_redirected_request_keeps_the_url_its_element_has() {
+        let mut blocked = Blocked::default();
+        assert_eq!(blocked.first_url("main", 1), None);
+        blocked.redirect("main", 1, "https://site.example/go".into());
+        assert_eq!(blocked.first_url("child", 1), None, "ids can repeat");
+        let first = blocked.first_url("main", 1);
+        assert_eq!(first.as_deref(), Some("https://site.example/go"));
+        assert_eq!(
+            blocked.first_url("main", 1),
+            None,
+            "asked once per redirect"
+        );
+        for i in 0..=BLOCKED_MAX as u64 {
+            blocked.redirect("main", i, String::new());
+        }
+        assert!(blocked.redirected.len() <= BLOCKED_MAX);
+    }
+
+    #[test]
+    fn blocked_elements_are_collapsed_once_at_a_time_per_frame_document() {
         let mut blocked = Blocked::default();
         let ad = "https://ads.example/a.png";
-        assert!(blocked.collapse("main", ad));
-        assert!(!blocked.collapse("main", ad), "Chromium asks again");
+        let now = Instant::now();
+        assert!(blocked.collapse("main", ad, now));
+        assert!(!blocked.collapse("main", ad, now), "Chromium asks again");
         assert!(
-            blocked.collapse("child", ad),
+            blocked.collapse("child", ad, now),
             "another frame has its own element"
         );
         // The child loads a new document: its elements are new.
         blocked.frame_committed("child");
-        assert!(blocked.collapse("child", ad));
-        assert!(!blocked.collapse("main", ad));
+        assert!(blocked.collapse("child", ad, now));
+        assert!(!blocked.collapse("main", ad, now));
         // A new page: every frame starts over, already when its request starts (its blocked
         // subresources can reach the IO thread before the commit is reported).
         blocked.navigation_started();
-        assert!(blocked.collapse("main", ad), "reload of the same page");
+        assert!(blocked.collapse("main", ad, now), "reload of the same page");
         blocked.committed();
-        assert!(blocked.collapse("main", ad));
+        assert!(blocked.collapse("main", ad, now));
+        // The script stops listening after a while: an element added later needs a new one.
+        let later = now + COLLAPSE_LISTENS;
+        assert!(blocked.collapse("main", ad, later));
+        assert!(!blocked.collapse("main", ad, later));
         for i in 0..BLOCKED_MAX {
-            blocked.collapse("main", &format!("https://ads.example/{i}"));
+            blocked.collapse("main", &format!("https://ads.example/{i}"), later);
         }
-        assert!(
-            !blocked.collapse("main", "https://ads.example/more"),
-            "capped"
-        );
+        let more = "https://ads.example/more";
+        assert!(!blocked.collapse("main", more, later), "capped");
+        assert!(blocked.collapse("main", more, later + COLLAPSE_LISTENS));
     }
 
     #[test]

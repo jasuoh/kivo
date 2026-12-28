@@ -3,6 +3,7 @@
 //! on load.
 
 use std::sync::RwLock;
+use std::time::Duration;
 
 use cef::*;
 use suvo_shield::{Decision, Shield};
@@ -119,24 +120,37 @@ pub(crate) fn collapsible(kind: ResourceType) -> bool {
     )
 }
 
+/// How long the listener of a [`collapse_script`] stays. The load fails within milliseconds; the
+/// rest is for elements that ask for the same URL meanwhile or are added to the page late.
+pub(crate) const COLLAPSE_LISTENS: Duration = Duration::from_secs(4);
+
 /// JavaScript that collapses the elements of a frame that load `url`, which the shield just
-/// blocked, as uBlock Origin does: no broken-image icon and no empty frame where an ad was.
-/// It hides the matching elements now and every later one whose load fails with that URL
-/// (the blocked request may fail before or after the script runs). Run in the frame that
-/// holds the element: the requesting frame, or the parent of a blocked `<iframe>`.
+/// blocked or which led to a blocked URL, as uBlock Origin does: no broken-image icon and no
+/// empty frame where an ad was.
+/// It hides the matching elements now, every later one whose load fails with that URL (the
+/// blocked request may fail before or after the script runs), and at the end those that were not
+/// in the page when their load failed. Run in the frame that holds the element: the requesting
+/// frame, or the parent of a blocked `<iframe>`.
 /// Each call adds its own listener, with the URL in its closure: the URL may come from another
 /// origin (a blocked frame that navigated itself), so it must never sit where the page can read
-/// it, such as a set shared through the document.
-/// App-to-page only, in the page's main world like [`cosmetic_script`]; the page learns
-/// nothing it could not see from the failed load.
+/// it, such as a set shared through the document. The listener goes after [`COLLAPSE_LISTENS`],
+/// or every failed load of a long page would run all of them.
+/// `<img>`, `<video>` and `<audio>` that did load are left alone, and images that still load or
+/// wait to (`loading=lazy`) until they fail: `url` can be one that only sometimes leads to an ad.
+/// The other elements do not tell whether they loaded, so all of them with that URL are hidden.
+/// App-to-page only, in the page's main world like [`cosmetic_script`]; the page cannot
+/// read the URL, only find out whether one it guessed in full is right.
 pub(crate) fn collapse_script(url: &str) -> String {
     format!(
         "(()=>{{'use strict';const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
-         const f=e=>{{if(!(e instanceof Element)||!e.matches(q))return;\
+         const f=e=>{{if(!(e instanceof Element)||!e.matches(q)||e.naturalWidth||e.readyState)return;\
          for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&v.split('#')[0]===u)\
          return e.style.setProperty('display','none','important');}};\
-         document.querySelectorAll(q).forEach(f);addEventListener('error',x=>f(x.target),true);}})();",
-        js_string(url)
+         const all=()=>document.querySelectorAll(q).forEach(e=>e.complete===false||f(e)),l=x=>f(x.target);\
+         all();addEventListener('error',l,true);\
+         setTimeout(()=>{{removeEventListener('error',l,true);all();}},{});}})();",
+        js_string(url),
+        COLLAPSE_LISTENS.as_millis()
     )
 }
 
@@ -278,6 +292,11 @@ mod tests {
         );
         assert!(script.contains("'display','none','important'"), "{script}");
         assert!(script.contains("addEventListener('error'"), "{script}");
+        assert!(
+            script.contains("removeEventListener('error',l,true);all();},4000)"),
+            "{script}"
+        );
+        assert!(script.contains("||e.naturalWidth||e.readyState)return"));
         // A URL cannot break out of the string literal.
         // The URL can be another origin's secret (a blocked frame that navigated itself): it
         // stays in the closure, where the page cannot read it. Nothing is kept on the document,
