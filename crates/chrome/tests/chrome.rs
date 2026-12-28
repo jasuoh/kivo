@@ -1483,6 +1483,13 @@ async fn a_narrow_half_keeps_room_for_its_address(cx: &mut TestAppContext) {
     assert!(h.bounds("address-host").size.width > px(40.));
     assert!(h.cx.debug_bounds("reload").is_some() && h.cx.debug_bounds("shield").is_some());
     assert!(h.cx.debug_bounds("back").is_none() && h.cx.debug_bounds("bookmark").is_none());
+    // In a very small window the address stays alone.
+    h.cx.simulate_resize(gpui::size(px(800.), px(600.)));
+    h.cx.run_until_parked();
+    assert!(h.bounds("address").size.width > px(60.));
+    assert!(h.cx.debug_bounds("reload").is_none() && h.cx.debug_bounds("shield").is_none());
+    h.cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    h.cx.run_until_parked();
     // The wide half has all of them.
     assert!(h.cx.debug_bounds("back-other").is_some());
     // The active page asks: the prompt lies over that page, not over its neighbour.

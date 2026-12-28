@@ -417,7 +417,8 @@ shown) and deletes the storages no space uses any more.
 
 From CEF callbacks, applied to the tab with `State::tab_mut`: address change (committed URL),
 title change, favicon (`FaviconChanged`: the PNG, which the app makes a `data:` URL, and `page_url`, the
-main frame's URL read before the icon's download starts), loading start/stop, blocked
+main frame's URL read before the icon's download starts), loading start/stop, `Shown` (a load ended: the URL on
+screen, for an error page the one that failed; only for the address above the page, never saved), blocked
 request count from `shield` (`BlockedCount`: distinct URLs on the current page), popup
 requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame), links opened in a new tab, fullscreen changes, JS dialogs, `DeviceRequest` (`origin`, `devices`; dropping it refuses), `DevicesInUse` and `DevicesReset` (a new document: open requests and answers are void), `ContextMenu` (what is under the pointer) and `ContextMenuReset` (a new document), `DialogReset` (CEF
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses

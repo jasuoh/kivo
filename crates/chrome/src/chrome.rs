@@ -3760,6 +3760,15 @@ mod tests {
             let tab = find_tab(&chrome.state, &nested).unwrap();
             assert_eq!(chrome.shown_url(tab), origin);
         });
+        // It stays while a typed address loads: the opener's page is still on screen.
+        let on_screen: HashMap<_, _> = [(popup.clone(), "about:blank".to_owned())].into();
+        state.tab_mut(&popup).unwrap().url = "https://typed.example/".into();
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_page_urls(on_screen, cx);
+            chrome.set_state(state.clone(), cx);
+            assert_eq!(chrome.openers.get(&popup), Some(&origin));
+            chrome.set_page_urls(HashMap::new(), cx);
+        });
         // ... and drops it once the popup commits another URL, for good.
         let tab = state.tab_mut(&popup).unwrap();
         tab.url = "https://elsewhere.example/".into();

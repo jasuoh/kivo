@@ -38,7 +38,7 @@ use suvo_shield::Decision;
 /// cleaned: text is plain and capped, URLs passed the page-URL rule.
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// The main frame committed a new URL (the only address the chrome may show).
+    /// The main frame committed a new URL.
     AddressChanged(String),
     /// A load ended: the URL of what is on screen now. For an error or warning page, which reports
     /// no `AddressChanged`, that is the URL that failed; after a download or a 204 the old page's.
