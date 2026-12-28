@@ -131,13 +131,21 @@ fn remove_widevine_cdm(root: &std::path::Path) {
     }
 }
 
-/// Arguments that open as tabs: not switches (`--...`) and valid UTF-8. Anything else is
-/// skipped, never a panic (`std::env::args` panics on a non-UTF-8 argument).
+/// Arguments that open as tabs: not switches (`--...`), not local files and valid UTF-8. The
+/// desktop hands files to its default browser, and as typed input their path would go to the
+/// search engine. Anything else is skipped, never a panic (`std::env::args` panics on a non-UTF-8 argument).
 fn typed_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
     args.into_iter()
         .filter_map(|a| a.into_string().ok())
         .filter(|a| !a.starts_with("--"))
+        .filter(|a| !is_local_file(a))
         .collect()
+}
+
+/// An absolute path or a `file:` address.
+fn is_local_file(arg: &str) -> bool {
+    let scheme = arg.trim_start().get(..5);
+    arg.trim_start().starts_with('/') || scheme.is_some_and(|s| s.eq_ignore_ascii_case("file:"))
 }
 
 /// The pages a later launch on the same profile hands to the running instance (#107): its
@@ -178,6 +186,22 @@ mod tests {
         remove_widevine_cdm(&root);
         assert!(root.join("session.json").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_local_file_is_never_searched_for() {
+        let args = [
+            "/home/a/private.html",
+            "file:///home/a/private.html",
+            "FILE:/home/a/private.html",
+            " /home/a/private.html",
+            "https://example.org/a",
+            "rust lang",
+        ];
+        assert_eq!(
+            typed_args(args.map(OsString::from)),
+            ["https://example.org/a", "rust lang"]
+        );
     }
 
     #[test]

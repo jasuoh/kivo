@@ -4,7 +4,16 @@
 # again after moving the folder. Needs no root and downloads nothing.
 set -eu
 
-data=${XDG_DATA_HOME:-$HOME/.local/share}
+if [ -n "${SUDO_USER:-}" ]; then
+  echo "run this without sudo: the entry goes into your own app menu" >&2
+  exit 1
+fi
+
+# As the specification says, a relative XDG_DATA_HOME does not count.
+case ${XDG_DATA_HOME:-} in
+  /*) data=$XDG_DATA_HOME ;;
+  *) data=$HOME/.local/share ;;
+esac
 entry=$data/applications/suvo.desktop
 icon=$data/icons/hicolor/scalable/apps/suvo.svg
 
@@ -29,7 +38,7 @@ case ${1:-} in
     ;;
 esac
 
-dir=$(cd "$(dirname "$0")" && pwd)
+dir=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
 [ -x "$dir/suvo" ] || {
   echo "no suvo in $dir" >&2
   exit 1

@@ -12,7 +12,7 @@ Download `suvo-linux-x86_64.tar.xz` and `SHA256SUMS` into one folder, then:
 sha256sum -c SHA256SUMS                               # must say: OK
 sudo tar -xJf suvo-linux-x86_64.tar.xz -C /opt        # creates /opt/suvo
 sudo chmod 4755 /opt/suvo/chrome-sandbox              # see "The sandbox"
-/opt/suvo/menu-entry.sh                               # optional: into your app menu
+/opt/suvo/menu-entry.sh                               # optional, without sudo: into your app menu
 /opt/suvo/suvo
 ```
 
@@ -26,7 +26,8 @@ most other desktops install it by default.
 `menu-entry.sh` adds Suvo with its icon to your app menu. After that you can choose it as your default
 browser in the settings of your desktop, or with
 `xdg-settings set default-web-browser suvo.desktop`. Links from other programs then open in the running
-window. Run the script again if you move the folder.
+window. Suvo opens no local files: a double click on an HTML file only starts it. Run the script again if
+you move the folder.
 
 ## The sandbox
 
