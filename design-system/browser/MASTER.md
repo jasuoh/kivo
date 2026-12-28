@@ -92,7 +92,8 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   (`small`, `ink_2`). The address is the host (`row`, medium, `ink`) and the path (`ink_3`), without
   `https://`; `http://` stays, except on this computer. Too little room cuts the path first, then
   the start of the host, never its end. A click opens the command bar. In split view both halves have
-  one, and a button means the page below it.
+  one, and a button means the page below it. Narrower than `page_bar_narrow` (320 px) it leaves out back,
+  forward and the star, so the address stays readable.
 - Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 12 (cards, pinned
   tiles), `overlay` 12 (command bar, toast).
 - Pinned tabs: a `pinned_columns` (4) column grid of `pinned_tile_height` 44 px tiles,
@@ -118,7 +119,7 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   a `line` edge, `radius.overlay` and the card's shadow. Entries are `icon_button` high (`row`), without
   icons; a `line` separates link, image, text, navigation and "Inspect element" (Developer mode only).
   Pointer and arrow keys share one `fill_active` highlight. No animation.
-- Prompt of a page (camera and microphone, notifications, protected content): at the top of the card, 16 px from its edge,
+- Prompt of a page (camera and microphone, notifications, protected content): at the top of the page it belongs to, 16 px from its edge,
   three quarters of `command_bar_width` wide, on `overlay` with a `line` edge, `radius.overlay` and a shadow:
   a question with the origin (`input`, medium, `ink`), one sentence (`row`, `ink_2`), a check box if the
   answer can be remembered, and two buttons, the one that allows on `fill_active`. No animation.

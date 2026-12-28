@@ -79,6 +79,7 @@ pub struct Sizes {
     pub focus_ring: f32,
     pub compact_edge: f32,
     pub page_bar_height: f32,
+    pub page_bar_narrow: f32,
     pub title_max_chars: usize,
 }
 
@@ -170,6 +171,7 @@ impl Theme {
         }
         let r = &self.radius;
         let non_negative = [
+            ("size.page_bar_narrow", s.page_bar_narrow),
             ("size.sidebar_padding", s.sidebar_padding),
             ("size.row_gap", s.row_gap),
             ("size.card_margin", s.card_margin),

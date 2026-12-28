@@ -52,7 +52,8 @@ the browser.** Therefore:
   tiles and the placeholder use the parsed host (`https://bank@evil.example/` shows as
   `https://evil.example/`). Every page has its address above it, outside the page, also in full
   screen; it leaves out `https://`, and `http://` on this computer only, and never cuts the end
-  of the host. A tab drops its favicon when its origin changes (a typed navigation
+  of the host. A typed address that is still loading, or never commits, is not shown there, and a popup
+  shows `about:blank` until it commits. A tab drops its favicon when its origin changes (a typed navigation
   or a commit), and a favicon download that finishes after the tab moved on to another origin
   is dropped.
 - **The chrome sees input first.** Keys go to the chrome before the page. Reserved shortcuts

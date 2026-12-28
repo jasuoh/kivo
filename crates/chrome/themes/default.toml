@@ -76,6 +76,8 @@ focus_ring = 2.0
 compact_edge = 8.0
 # The bar with the address on top of each page.
 page_bar_height = 42.0
+# A narrower one (split view) has room for the address, reload and blocking only.
+page_bar_narrow = 320.0
 title_max_chars = 200
 
 [radius]

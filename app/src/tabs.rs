@@ -446,6 +446,27 @@ pub fn session_state(state: &State, committed: &HashMap<String, String>) -> Stat
     saved
 }
 
+/// The URL of the document each of the `pages` (tab ids) shows: the last one it committed. A tab a
+/// page opened shows `about:blank` until then: its opener can write that document, under any URL
+/// it asked for (bridge.md, Trust: Spoofing). Any other page that committed nothing is empty and
+/// has no entry.
+pub fn page_urls<'a>(
+    pages: impl Iterator<Item = &'a String>,
+    committed: &HashMap<String, String>,
+    opened_by_page: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    pages
+        .filter_map(|id| {
+            let opened = || {
+                opened_by_page
+                    .contains_key(id)
+                    .then(|| "about:blank".into())
+            };
+            Some((id.clone(), committed.get(id).cloned().or_else(opened)?))
+        })
+        .collect()
+}
+
 /// Whether the tab shows a URL its page has not committed: a typed navigation that is still
 /// loading (or never commits), or a page opened in this run (`has_page`) that has committed
 /// nothing yet. A restored tab without a page shows its saved, committed URL. A bookmark is
@@ -556,6 +577,21 @@ pub fn changes_storage(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_named_by_what_it_committed() {
+        let ids = ["shown", "popup", "typed"].map(String::from);
+        let url = "https://a.example/".to_owned();
+        let committed = HashMap::from([(ids[0].clone(), url.clone())]);
+        let by_page = HashMap::from([(ids[1].clone(), ids[0].clone())]);
+        assert_eq!(
+            page_urls(ids.iter(), &committed, &by_page),
+            HashMap::from([
+                (ids[0].clone(), url),
+                (ids[1].clone(), "about:blank".to_owned()),
+            ])
+        );
+    }
     use suvo_model::Split;
 
     fn with_tabs(urls: &[&str]) -> (State, Vec<String>) {

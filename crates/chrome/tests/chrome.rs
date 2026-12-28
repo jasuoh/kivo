@@ -839,7 +839,12 @@ async fn a_fullscreen_page_gets_a_notice(cx: &mut TestAppContext) {
     h.chrome
         .update(h.cx, |chrome, cx| chrome.set_fullscreen(true, cx));
     h.cx.run_until_parked();
-    assert!(h.cx.debug_bounds("fullscreen-notice").is_some());
+    let notice = h.cx.debug_bounds("fullscreen-notice").unwrap();
+    let address = h.cx.debug_bounds("address").unwrap();
+    assert!(
+        notice.top() >= address.bottom(),
+        "the address stays visible"
+    );
     h.chrome
         .update(h.cx, |chrome, cx| chrome.set_fullscreen(false, cx));
     h.cx.run_until_parked();
@@ -1462,6 +1467,38 @@ async fn in_split_view_each_page_has_its_own_bar(cx: &mut TestAppContext) {
             Command::GoBack
         ]
     );
+}
+
+#[gpui::test]
+async fn a_narrow_half_keeps_room_for_its_address(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.2)).unwrap();
+    state.apply(activate(&ids[0])).unwrap();
+    let mut h = open(state, cx).await;
+    h.cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+    h.cx.run_until_parked();
+    let address = h.bounds("address");
+    assert!(address.size.width > px(100.), "{address:?}");
+    assert!(h.bounds("address-host").size.width > px(40.));
+    assert!(h.cx.debug_bounds("reload").is_some() && h.cx.debug_bounds("shield").is_some());
+    assert!(h.cx.debug_bounds("back").is_none() && h.cx.debug_bounds("bookmark").is_none());
+    // The wide half has all of them.
+    assert!(h.cx.debug_bounds("back-other").is_some());
+    // The active page asks: the prompt lies over that page, not over its neighbour.
+    show_device_prompt(&mut h, &ids[0], CAMERA);
+    let (prompt, page) = (h.bounds("devices"), h.bounds("split-left"));
+    assert!(page.contains(&prompt.origin) && prompt.right() <= page.right());
+}
+
+#[gpui::test]
+async fn closing_the_bar_after_a_click_on_the_address_leaves_the_focus(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let focused = h.cx.update(|window, cx| window.focused(cx));
+    click(&mut h, "address".into());
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open());
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), focused);
 }
 
 #[gpui::test]

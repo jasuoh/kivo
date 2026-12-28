@@ -814,7 +814,7 @@ fn browser_settings() -> BrowserSettings {
     BrowserSettings {
         windowless_frame_rate: 60,
         // Opaque white, as in Chrome. The default 0 means a transparent page off-screen: black
-        // text of a page without a background would sit on our dark card.
+        // text of a page without a background would sit on the colour of our card.
         background_color: 0xffff_ffff,
         ..Default::default()
     }

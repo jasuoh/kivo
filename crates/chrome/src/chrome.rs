@@ -59,6 +59,10 @@ pub struct Chrome {
     content_bounds: Option<Bounds<Pixels>>,
     /// The pages (`crates/webview` views) by tab id; only the visible tabs' views are drawn.
     views: HashMap<String, AnyView>,
+    /// The address of the page each tab really shows ([`Chrome::set_page_urls`]).
+    page_urls: HashMap<String, String>,
+    /// The width of the content card, or of both cards of a split view with their gap.
+    card_width: f32,
     /// Tabs without a loaded page (discarded, or restored and not shown yet): drawn dimmed.
     discarded: HashSet<String>,
     /// The active page is fullscreen: Escape asks to leave it ([`ExitFullscreen`]).
@@ -347,6 +351,8 @@ impl Chrome {
             bar: None,
             handles: HashMap::new(),
             content_bounds: None,
+            page_urls: HashMap::new(),
+            card_width: 0.0,
             views: HashMap::new(),
             discarded: HashSet::new(),
             fullscreen: false,
@@ -421,6 +427,15 @@ impl Chrome {
     pub fn set_views(&mut self, views: HashMap<String, AnyView>, cx: &mut Context<Self>) {
         self.views = views;
         cx.notify();
+    }
+
+    /// The URL of the document in each tab with a page: what the bar above it shows. `Tab::url` is
+    /// not that while a typed address loads or if it never commits (a download, "Stay").
+    pub fn set_page_urls(&mut self, urls: HashMap<String, String>, cx: &mut Context<Self>) {
+        if self.page_urls != urls {
+            self.page_urls = urls;
+            cx.notify();
+        }
     }
 
     /// The tabs whose page is not loaded (discarded, or restored and not shown yet). Their
@@ -1294,15 +1309,15 @@ fn neighbour_tab(state: &State, step: isize) -> Option<String> {
     Some(order[next as usize].id.clone())
 }
 
-/// The site and the rest of a shown address. The scheme is left out where it says nothing: https,
-/// and http on this computer. Without a host the whole address is the rest.
-fn address_parts(url: &str) -> (&str, &str) {
+/// The scheme, the host and the rest of a shown address. The scheme is empty where it says
+/// nothing: https, and http on this computer. Without a host the whole address is the rest.
+fn address_parts(url: &str) -> (&str, &str, &str) {
     let Some((scheme, after)) = url.split_once("://").filter(|(scheme, _)| {
         scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-')
     }) else {
-        return ("", url);
+        return ("", "", url);
     };
     let (host, rest) = after.split_at(after.find(['/', '?', '#']).unwrap_or(after.len()));
     let name = match host.split_once(']') {
@@ -1314,14 +1329,15 @@ fn address_parts(url: &str) -> (&str, &str) {
         || name == "[::1"
         || name.starts_with("127.") && name.parse::<std::net::Ipv4Addr>().is_ok();
     if host.is_empty() {
-        return ("", url);
+        return ("", "", url);
     }
-    let site = if scheme == "https" || scheme == "http" && own {
-        host
+    let silent = scheme == "https" || scheme == "http" && own;
+    let scheme = if silent {
+        ""
     } else {
-        &url[..url.len() - rest.len()]
+        &url[..scheme.len() + "://".len()]
     };
-    (site, if rest == "/" { "" } else { rest })
+    (scheme, host, if rest == "/" { "" } else { rest })
 }
 
 fn input_colors(theme: &Theme, space_color: &str) -> InputColors {
@@ -1998,9 +2014,16 @@ impl Chrome {
     }
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
-    /// pages only) and blocking.
-    fn page_bar(&mut self, tab: &Tab, cx: &mut Context<Self>) -> Div {
+    /// pages only) and blocking. A bar narrower than `page_bar_narrow` leaves out back, forward
+    /// and the star: the address needs their room.
+    fn page_bar(&mut self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
+        let mut tab = tab.clone();
+        if let Some(url) = self.page_urls.get(&tab.id) {
+            tab.url.clone_from(url);
+        }
+        let tab = &tab;
+        let narrow = width < t.size.page_bar_narrow;
         let look = self.look();
         let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
         let mut nav = div().flex().flex_none().gap(px(2.));
@@ -2014,6 +2037,9 @@ impl Chrome {
             ),
             ("reload", "icons/reload.svg", "Reload", Command::Reload),
         ] {
+            if narrow && key != "reload" {
+                continue;
+            }
             let id = tab.id.clone();
             nav = nav.child(self.page_button(tab, key, icon, label, cx).on_click(
                 cx.listener(move |this, _, _, cx| this.send_to_page(&id, command.clone(), cx)),
@@ -2021,7 +2047,7 @@ impl Chrome {
         }
         // Bookmark indicator: only for web pages; filled while the page is bookmarked.
         let web = tab.url.starts_with("https://") || tab.url.starts_with("http://");
-        let bookmark = web.then(|| {
+        let bookmark = (web && !narrow).then(|| {
             let space_id = &self.state.active_space_id;
             let (icon, label) = if self.state.is_bookmarked(space_id, &tab.url) {
                 ("icons/star-filled.svg", "Remove bookmark (Ctrl+D)")
@@ -2061,7 +2087,7 @@ impl Chrome {
                 this.send(Command::SetShield { enabled: !enabled }, cx)
             }));
         let address = self.shown_url(tab);
-        let (host, rest) = address_parts(&address);
+        let (scheme, host, rest) = address_parts(&address);
         let rest = plain(rest, t.size.title_max_chars);
         let handle = self.handle(format!("address:{}", tab.id), cx);
         let id = tab.id.clone();
@@ -2072,6 +2098,8 @@ impl Chrome {
             .role(Role::Button)
             .aria_label(format!("Address: {}", plain(&address, usize::MAX)))
             .aria_keyshortcuts("Ctrl+L")
+            // The focus stays where it is: closing the command bar gives it back to the page.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .flex_1()
             .min_w_0()
             .h(px(t.size.icon_button))
@@ -2090,7 +2118,13 @@ impl Chrome {
                     this.open_command_bar(BarMode::Navigate, window, cx)
                 });
             }))
-            // The host gives way last and loses its start: its end is what tells sites apart.
+            // The path gives way first, then the start of the host: its end tells sites apart.
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(look.ink_3)
+                    .child(plain(scheme, t.size.title_max_chars)),
+            )
             .child(
                 div()
                     .debug_selector(move || {
@@ -2372,19 +2406,27 @@ impl Chrome {
 
     /// Two cards side by side, each with its page's bar: the left one gets `ratio` of the width
     /// minus the gap. The active one has a ring in the space colour.
-    fn split_view(&mut self, split: &Split, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The `prompt` of the active tab's page lies over that page.
+    fn split_view(
+        &mut self,
+        split: &Split,
+        mut prompt: Option<gpui::AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = self.theme.clone();
         let look = self.look();
-        let mut bar = |id: &str| {
+        let both = self.card_width - SPLIT_GAP;
+        let width = both * split.ratio as f32;
+        let mut bar = |id: &str, width: f32| {
             let tab = find_tab(&self.state, id).cloned()?;
-            Some(self.page_bar(&tab, cx))
+            Some(self.page_bar(&tab, width, cx))
         };
-        let (left_bar, right_bar) = (bar(&split.left), bar(&split.right));
+        let (left_bar, right_bar) = (bar(&split.left, width), bar(&split.right, both - width));
         let space = active_space(&self.state);
         let find = |id: &str| space.pinned.iter().chain(&space.tabs).find(|t| t.id == id);
         let active = space.active_tab_id.clone();
         let ratio = split.ratio as f32;
-        let slot = |side: &'static str, tab_id: &str, grow: f32, bar: Option<Div>| {
+        let mut slot = |side: &'static str, tab_id: &str, grow: f32, bar: Option<Div>| {
             let tab = find(tab_id).cloned();
             let id = tab_id.to_owned();
             let is_active = active.as_deref() == Some(tab_id);
@@ -2407,7 +2449,8 @@ impl Chrome {
                 .children(self.hints_view(tab_id))
                 .children(self.vim_label_view(tab_id))
                 .children(self.find_overlay(tab_id, cx))
-                .children(self.dialog_overlay(tab_id, cx));
+                .children(self.dialog_overlay(tab_id, cx))
+                .children(prompt.take_if(|_| is_active));
             // Settings cover both cards; a ring would stick out around them.
             self.card_box(is_active && self.settings.is_none())
                 .id(side)
@@ -2601,7 +2644,7 @@ impl Chrome {
                         .left(px(CARD_EDGE))
                         .right(px(CARD_EDGE)),
                 )
-                .child(self.split_view(split, cx)),
+                .child(self.split_view(split, prompt, cx)),
             None => {
                 let page = div()
                     .relative()
@@ -2623,8 +2666,9 @@ impl Chrome {
                     .children(hints)
                     .children(vim)
                     .children(find)
-                    .children(dialog);
-                let bar = tab.map(|tab| self.page_bar(tab, cx));
+                    .children(dialog)
+                    .children(prompt);
+                let bar = tab.map(|tab| self.page_bar(tab, self.card_width, cx));
                 self.card_box(false).children(bar).child(page)
             }
         };
@@ -2642,15 +2686,6 @@ impl Chrome {
                     .id("content")
                     .relative()
                     .size_full()
-                    // Below the bars: a page's prompt never covers an address.
-                    .children(prompt.map(|prompt| {
-                        div()
-                            .absolute()
-                            .top(px(bar_height))
-                            .left_0()
-                            .right_0()
-                            .child(prompt)
-                    }))
                     .children(settings)
                     .when(self.state.compact, |d| {
                         d.children(self.devices_in_use_overlay(cx))
@@ -2777,9 +2812,10 @@ impl Chrome {
     fn fullscreen_notice_view(&self) -> impl IntoElement {
         let t = &self.theme;
         let look = self.look();
+        // Below the bar: it never covers the address of the page.
         div()
             .absolute()
-            .top(px(16.))
+            .top(px(t.size.page_bar_height + 16.))
             .left_0()
             .right_0()
             .flex()
@@ -3361,6 +3397,13 @@ impl Render for Chrome {
             #[cfg(target_os = "linux")]
             crate::blur::set(window, self.state.glass);
         }
+        let size = &self.theme.size;
+        let beside = if self.state.compact {
+            size.card_margin
+        } else {
+            size.sidebar_width
+        };
+        self.card_width = f32::from(window.viewport_size().width) - beside - size.card_margin;
         let overlay = self.sidebar_overlay(window, cx);
         self.release_hidden_find(window, cx);
         self.close_stale_page_menu(cx);
@@ -3475,44 +3518,58 @@ mod tests {
 
     #[test]
     fn an_address_leaves_out_only_what_says_nothing() {
-        for (url, site, rest) in [
-            ("https://a.example/", "a.example", ""),
-            ("https://a.example:8443/b?c#d", "a.example:8443", "/b?c#d"),
+        for (url, scheme, host, rest) in [
+            ("https://a.example/", "", "a.example", ""),
+            (
+                "https://a.example:8443/b?c#d",
+                "",
+                "a.example:8443",
+                "/b?c#d",
+            ),
             (
                 "https://a.example/?q=http://b.example/",
+                "",
                 "a.example",
                 "/?q=http://b.example/",
             ),
             // Not encrypted: said, unless it never leaves this computer.
-            ("http://a.example/b", "http://a.example", "/b"),
-            ("http://localhost:3000/b", "localhost:3000", "/b"),
-            ("http://app.localhost/", "app.localhost", ""),
-            ("http://127.0.0.1:80/", "127.0.0.1:80", ""),
-            ("http://[::1]:3000/", "[::1]:3000", ""),
-            ("http://[::1]/", "[::1]", ""),
+            ("http://a.example/b", "http://", "a.example", "/b"),
+            ("http://localhost:3000/b", "", "localhost:3000", "/b"),
+            ("http://app.localhost/", "", "app.localhost", ""),
+            ("http://127.0.0.1:80/", "", "127.0.0.1:80", ""),
+            ("http://[::1]:3000/", "", "[::1]:3000", ""),
+            ("http://[::1]/", "", "[::1]", ""),
             (
                 "http://127.0.0.1.evil.example/",
-                "http://127.0.0.1.evil.example",
+                "http://",
+                "127.0.0.1.evil.example",
                 "",
             ),
             (
                 "http://localhost.evil.example/",
-                "http://localhost.evil.example",
+                "http://",
+                "localhost.evil.example",
                 "",
             ),
             // An opener's origin.
-            ("https://a.example", "a.example", ""),
-            ("file:///home/a.html", "", "file:///home/a.html"),
-            ("chrome://gpu/", "chrome://gpu", ""),
-            ("about:blank", "", "about:blank"),
+            ("https://a.example", "", "a.example", ""),
+            ("file:///home/a.html", "", "", "file:///home/a.html"),
+            ("chrome://gpu/", "chrome://", "gpu", ""),
+            ("about:blank", "", "", "about:blank"),
             (
                 "data:text/html,https://a.example/",
                 "",
+                "",
                 "data:text/html,https://a.example/",
             ),
-            ("blob:https://a.example/1", "", "blob:https://a.example/1"),
+            (
+                "blob:https://a.example/1",
+                "",
+                "",
+                "blob:https://a.example/1",
+            ),
         ] {
-            assert_eq!(address_parts(url), (site, rest), "{url}");
+            assert_eq!(address_parts(url), (scheme, host, rest), "{url}");
         }
     }
 

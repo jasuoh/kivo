@@ -34,9 +34,9 @@ use crate::tabs::{
     Keep, blocked_storage_notice, changes_storage, close_page_opened_tab, devices_in_use,
     dialog_request, discard_threshold, discarded_tabs, ends_download_page, fullscreen_on_screen,
     images_to_release, navigation_pending, opened_only_to_download, opener_is_open, page_may_close,
-    record_page_event, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
-    show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open,
-    tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    page_urls, record_page_event, reopen_url, retain_open_tabs, revived_tab, session_state,
+    should_discard, show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage,
+    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -1610,9 +1610,11 @@ impl Browser {
             .collect();
         let devices_in_use = devices_in_use(&self.state, &self.committed, &self.devices_in_use);
         let discarded = discarded_tabs(&self.state, |id| self.pages.contains_key(id), &self.dead);
+        let urls = page_urls(self.pages.keys(), &self.committed, &self.opened_by_page);
         let state = self.state.clone();
         self.chrome.update(cx, |chrome, cx| {
             chrome.set_views(views, cx);
+            chrome.set_page_urls(urls, cx);
             chrome.set_discarded(discarded, cx);
             chrome.set_protected_content_prompts(prompts, cx);
             chrome.set_device_prompts(device_prompts, cx);
