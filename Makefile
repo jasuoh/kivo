@@ -127,7 +127,7 @@ build: prepare ## Release build of suvo (binary in the cache: target/release)
 	$(CONTAINER) $(IMAGE) cargo build --release -p suvo
 
 release: prepare ## Release archive with SHA256SUMS in dist/ (current commit; downloads the filter lists)
-	$(CONTAINER) $(IMAGE) scripts/release.sh dist
+	$(CONTAINER) -e SUVO_VERSION $(IMAGE) scripts/release.sh dist
 
 shell: prepare ## Interactive shell in the container
 	$(CONTAINER) $(IMAGE) bash

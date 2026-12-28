@@ -104,7 +104,9 @@ the browser.** Therefore:
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
 - **Stored rows only navigate.** Bookmark and history rows in the command bar open only their
-  stored URL, through `resolve_input`. A page title is a plain-text label, never a command.
+  stored URL, through `resolve_input`. A page title is a plain-text label, never a command. It can put
+  its open tab before the search row, if it starts with what the user types, but only when the
+  user types: a title that changes later never changes the row that Enter runs.
 - **Settings are the chrome's own (#11).** The settings page and the first-run screen are drawn by
   the chrome, never a web page: no URL opens them, and a page can neither read nor change a
   setting. The first-run screen covers the window and takes every key until the user is done. The
@@ -116,6 +118,11 @@ the browser.** Therefore:
   and neither send nor store cookies. The files are untrusted: at most 20 MB each, 40 MB and 40
   files together, 60 s per file, no new file after 5 minutes, and each must look like a filter
   list. If one fails, the lists in use stay. A second update while one runs is refused.
+- **New versions are asked for only while the user wants it (#191).** While `new_versions` is on, the
+  app asks one fixed address (`app/src/new_version.rs`) at the start and once a day, an hour after a
+  failure; off cancels a running request. The rules for requests are those of the filter lists. The
+  answer is untrusted: at most 4 MB, and only version numbers are taken from it; the address of the
+  page the notice opens is built in the app. Nothing is downloaded or installed.
 - **A second launch hands over only page URLs.** Its arguments are untrusted: the running
   instance keeps only `http:`, `https:` and `about:blank` arguments, opens each as a tab in the
   active space and never applies a switch from it; Chromium never opens its own window for it.
@@ -346,7 +353,7 @@ the browser.** Therefore:
 ## State (model → chrome)
 
 `suvo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
-`shield` (`enabled`, `blocked_on_active_tab`), `protected_content` and `security_updates`
+`shield` (`enabled`, `blocked_on_active_tab`), `protected_content`, `new_versions` and `security_updates`
 (bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
@@ -407,6 +414,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `ForgetSiteDevices` | `storage`, `origin` | Removes the remembered answers about camera, microphone and notifications for the site; its open pages have to ask again |
 | `SetGlass` | `enabled` | see-through window ground for the whole browser; takes effect at once |
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
+| `SetNewVersions` | `enabled` | opt-in to asking GitHub for new versions (#191); takes effect at once |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
 | `ChooseExtension` | — | the app shows the folder dialog and sends `AddExtension` |
 | `AddExtension` | `folder`, `info` | from the app only; loads at the next start; `ExtensionFolder` for a path that is not absolute or has a comma, `ExtensionKnown` for one in the list |

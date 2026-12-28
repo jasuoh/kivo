@@ -53,14 +53,14 @@ def opened(browser: Browser, site: Site, page: str) -> None:
     browser.wait(f"{page} never opened", lambda: site.count("/beat" + page), 60)
 
 
-def restart(browser: Browser, args, tmp: Path, change) -> None:
+def restart(browser: Browser, args, change) -> None:
     """Quits, changes the saved session and starts again."""
     stop(browser.process)
     state = json.loads(browser.session_file.read_text())
     change(state)
     browser.session_file.write_text(json.dumps(state))
     browser.site.hits.clear()
-    browser.start(args, tmp)
+    browser.start(args)
 
 
 def everyday(args, tmp: Path, extension: Path) -> None:
@@ -110,7 +110,7 @@ def developer(args, tmp: Path, extension: Path) -> None:
         check("shield: a request of its DevTools page to a tracker is blocked",
               not site.count("/tracker.js"))
 
-        restart(browser, args, tmp, lambda state: state.pop("extensions"))
+        restart(browser, args, lambda state: state.pop("extensions"))
         browser.wait("removed: no page opened", lambda: site.count("/beat"), 60)
         time.sleep(1.5)
         check("removed: the next start is without the extension", not site.count("/ext"))
@@ -119,7 +119,7 @@ def developer(args, tmp: Path, extension: Path) -> None:
         manifest = extension / "manifest.json"
         broken = json.loads(manifest.read_text()) | {"icons": {"48": "missing.png"}}
         manifest.write_text(json.dumps(broken))
-        restart(browser, args, tmp, lambda state: state.update(
+        restart(browser, args, lambda state: state.update(
             extensions=[{"folder": str(extension)}, {"folder": str(tmp / "gone")}]))
         browser.wait("broken: no page opened", lambda: site.count("/beat"), 60)
         time.sleep(1.5)

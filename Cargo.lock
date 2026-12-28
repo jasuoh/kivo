@@ -5624,6 +5624,7 @@ version = "0.1.0"
 name = "suvo-model"
 version = "0.1.0"
 dependencies = [
+ "semver",
  "serde",
  "serde_json",
  "url",

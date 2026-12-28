@@ -12,6 +12,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     session      the session is saved while a page changes its title ten times a second
     keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
     link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
+    version      GitHub (here the check's server) is asked for new versions only while the switch in
+                 the settings is on
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -204,6 +206,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", "/tracker.js?redirected")
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif path == "/releases":
+            site.asked = dict(self.headers)
+            self.answer('[{"tag_name": "v99.0.0"}]', "application/json")
         elif path == "/good.svg":
             self.answer("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
                         "image/svg+xml")
@@ -257,6 +262,7 @@ class Site(http.server.ThreadingHTTPServer):
         self.files = 0
         self.cut = 0
         self.finish = threading.Event()
+        self.asked: dict[str, str] = {}
         self.scheme = "http"
         if certificate:
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
@@ -282,6 +288,7 @@ class Browser:
                  state: dict = {}):
         """`state` adds to the session."""
         self.site = site
+        self.args = args
         self.home = tmp / "home"
         self.log = tmp / "stderr.txt"
         self.session_file = tmp / "data" / "suvo" / "session.json"
@@ -305,15 +312,15 @@ class Browser:
         self.session_file.write_text(json.dumps(
             {"activeSpaceId": "space", "compact": False, "spaces": spaces,
              "shield": {"enabled": True, "blockedOnActiveTab": 0}} | state))
-        self.start(args, tmp)
-
-    def start(self, args, tmp: Path) -> None:
-        """Starts the browser; again on the same profile after `stop`."""
         env = self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
-                   GOOGLE_API_KEY="check-browser")
-        with self.log.open("wb") as log:
-            self.process = subprocess.Popen([args.binary, *args.extra], env=env, stdout=log,
+                   GOOGLE_API_KEY="check-browser", SUVO_RELEASES_URL=f"{base}/releases")
+        self.start(args)
+
+    def start(self, args) -> None:
+        """Starts the browser; again on the same profile after `stop`."""
+        with self.log.open("ab") as log:
+            self.process = subprocess.Popen([args.binary, *args.extra], env=self.env, stdout=log,
                                             stderr=log, start_new_session=True)
 
     def wait(self, what: str, done, timeout: float = 30) -> None:
@@ -524,6 +531,43 @@ def link(browser: Browser, site: Site) -> None:
     browser.wait("the link opens in the running window", lambda: site.count("/color?123456&b=1"))
     run_tool(package / "menu-entry.sh", "--remove")
     check("the entry is gone", not entry.exists())
+
+
+# What the question for new versions sends (docs/privacy.md).
+VERSION_HEADERS = {"Host", "Connection", "Accept-Language", "User-Agent", "Sec-Fetch-Site",
+                   "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Accept-Encoding"}
+
+
+def version(browser: Browser, site: Site) -> None:
+    def switch() -> None:
+        # The first control has the focus; "New versions" is the fourth.
+        browser.key("ctrl+comma")
+        time.sleep(0.5)
+        for key in ["Tab", "Tab", "Tab", "space"]:
+            xdotool("key", key)
+            time.sleep(0.1)
+        xdotool("key", "Escape")
+
+    def is_on() -> bool:
+        return json.loads(browser.session_file.read_text()).get("newVersions", False)
+
+    browser.wait("the page is on screen", lambda: site.count("/beat/plain?visible"))
+    time.sleep(3)
+    check("no question while the switch is off", not site.count("/releases"))
+    switch()
+    browser.wait("the switch is on", is_on)
+    browser.wait("the question for new versions", lambda: site.count("/releases"))
+    check("one question, without cookies or the version of Suvo",
+          site.count("/releases") == 1
+          and site.asked.keys() <= VERSION_HEADERS and "uvo" not in str(site.asked))
+    stop(browser.process)
+    site.hits.clear()
+    browser.start(browser.args)
+    browser.wait("a question at the start", lambda: site.count("/releases"))
+    browser.wait("the page is on screen", lambda: site.count("/beat/plain?visible"))
+    switch()
+    browser.wait("the switch is off again", lambda: not is_on())
+    check("one question there too", site.count("/releases") == 1)
 
 
 def complete_files(browser: Browser) -> int:
@@ -903,6 +947,7 @@ CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
     link: ["/plain"],
+    version: ["/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
     keys: ["/keys?first", "/keys?use"],
     download: ["/link"],

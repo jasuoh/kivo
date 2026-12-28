@@ -138,6 +138,7 @@ impl Default for State {
             protected_content: false,
             glass: true,
             security_updates: false,
+            new_versions: false,
             shared_storage: None,
             onboarding: false,
             developer_mode: false,
@@ -463,6 +464,10 @@ impl State {
             }
             Command::SetSecurityUpdates { enabled } => {
                 self.security_updates = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::SetNewVersions { enabled } => {
+                self.new_versions = enabled;
                 Ok(Effect::SendState)
             }
             Command::UpdateFilterLists => Ok(Effect::UpdateFilterLists),

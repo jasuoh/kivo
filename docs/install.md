@@ -59,7 +59,8 @@ popups do not exist in Suvo. Removing one takes effect at the next start too.
 
 ## Update and remove
 
-There is no automatic update. Suvo tells you when its Chromium is older than 60 days. To update,
+There is no automatic update. Suvo tells you when its Chromium is older than 60 days, and when there
+is a new version if you turn on "New versions" in the settings. To update,
 delete `/opt/suvo` and install the new archive the same way; your profile stays.
 
 Your profile is `~/.local/share/suvo` (`$XDG_DATA_HOME/suvo` if that is set). To remove Suvo, run

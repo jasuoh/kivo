@@ -14,6 +14,7 @@ mod filter_update;
 mod filters;
 mod history;
 mod menu;
+mod new_version;
 mod print;
 mod session;
 mod tabs;
