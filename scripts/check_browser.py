@@ -16,12 +16,15 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     closed       and when its opener's tab closes
     crash        a killed renderer shows the notice, and a reload brings the page back
     worker       the shield blocks a service worker in a space with its own storage
+    written      a tab whose empty page its opener wrote into stays when it starts a download
+    certificate  the warning page about a certificate does not offer "enhanced protection"
+    framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
 
-`upload` needs xdg-desktop-portal with a GTK file dialog (xdg-desktop-portal-gtk) on the session
-bus, which `dbus-run-session` provides. Without it the check is skipped with a message, or fails
-with --need-portal (CI).
+`certificate` needs `openssl`. `framed` and `upload` need xdg-desktop-portal with a GTK file dialog
+(xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
+skipped with a message, or fail with --need-portal (CI).
 
 Exits 1 when a check fails, after running the others. Arguments after `--` go to the browser
 (containers running as root need `--no-sandbox`). Standard library only; never contacts anything
@@ -35,6 +38,7 @@ import json
 import os
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -50,6 +54,9 @@ FILE_SIZE = 2_000_000
 # `danger` in crates/chrome/themes/default.toml: the dot in the chrome's notices. No page here
 # uses it.
 NOTICE_COLOR = 0xF0766A
+
+# Of the warning page: the box about "enhanced protection", and the button "Back to safety".
+ENHANCED_COLOR, BACK_COLOR = 0xF8F9FA, 0x1A73E8
 
 # Every page reports five times a second whether it is on screen, and gets the check's current
 # command back. `act` is what the page does with it.
@@ -73,6 +80,13 @@ PAGES = {
         <script>let w; const act = command => {{
           if (command) document.title = command;
           if (command == 'navigate') w.location = '/plain';
+        }}</script>""" + BEAT,
+    "/writer": f"""<title>writer</title><div {FILL} onclick="const w = window.open('about:blank');
+        w.document.body.append('written'); w.location = '/file.bin'">write</div>
+        <script>const act = () => {{}}</script>""" + BEAT,
+    "/frame": f"""<title>frame</title><iframe src="/upload?frame" {FILL}></iframe><script>
+        const act = command => {{
+          if (command == 'navigate frame') document.querySelector('iframe').src = '/upload?later';
         }}</script>""" + BEAT,
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
@@ -138,13 +152,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Site(http.server.ThreadingHTTPServer):
     """The local server of one check, and what it saw."""
 
-    def __init__(self):
+    def __init__(self, certificate: Path | None = None):
+        """With `certificate`, a file to write one to that no browser trusts, it speaks HTTPS."""
         super().__init__(("127.0.0.1", 0), Handler)
         self.hits: list[str] = []
         self.command = ""
         self.files = 0
         self.cut = 0
         self.finish = threading.Event()
+        self.scheme = "http"
+        if certificate:
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                            "-subj", "/CN=localhost", "-keyout", certificate, "-out", certificate],
+                           check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(certificate)
+            self.socket = context.wrap_socket(self.socket, server_side=True)
+            self.scheme = "https"
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def handle_error(self, request, client_address):
@@ -166,7 +190,7 @@ class Browser:
         self.home.mkdir()
         (tmp / "lists" / "filters").mkdir(parents=True)
         (tmp / "lists" / "filters" / "test.txt").write_text("! Title: test\n/tracker.js\n")
-        base = f"http://127.0.0.1:{site.server_address[1]}"
+        base = f"{site.scheme}://127.0.0.1:{site.server_address[1]}"
         tabs = [{"id": page, "url": base + page, "title": "", "favicon": None, "loading": False}
                 for page in pages]
         space = {"id": "space", "name": "space", "color": "#4f9d8a", "icon": "home",
@@ -368,6 +392,24 @@ def closed(browser: Browser, site: Site) -> None:
     kept_page_ended(browser, site, "/beat/kept")
 
 
+def written(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/writer?visible"), 60)
+    browser.click_until("the click never started the download", lambda: site.files)
+    site.finish.set()
+    browser.wait("the download did not complete", lambda: complete_files(browser) == site.files)
+    time.sleep(2)  # the session is saved
+    check("the tab its opener wrote into stays", len(browser.space()["tabs"]) == 1 + site.files)
+
+
+def certificate(browser: Browser, site: Site) -> None:
+    area = (250, 10, 1020, 780)
+    browser.wait("no warning about the certificate", lambda: screen_has(BACK_COLOR, *area), 60)
+    time.sleep(1)
+    check("the warning page does not offer enhanced protection",
+          screen_has(BACK_COLOR, *area) and not screen_has(ENHANCED_COLOR, *area))
+    check("the page behind it did not load", not site.hits)
+
+
 def crash(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
     check("no notice before the crash", not notice_shown())
@@ -492,6 +534,23 @@ def upload(browser: Browser, site: Site) -> None:
           site.count("/got") == 3 and got("second") == 1)
 
 
+def framed(browser: Browser, site: Site) -> None:
+    stale, file = browser.home / "stale.txt", browser.home / "hello.txt"
+    stale.write_text("STALE")
+    file.write_text("HELLO")
+    browser.wait("the frame never opened", lambda: site.count("/ready?frame"), 60)
+    open_dialog(browser)
+    site.command = "navigate frame"
+    browser.wait("the frame did not navigate", lambda: site.count("/ready?later"))
+    site.command = ""
+    answer_dialog(browser, stale)
+    # The next choice arrives after anything the answer to the old page did.
+    open_dialog(browser)
+    answer_dialog(browser, file)
+    browser.wait("the new page cannot get a file", lambda: site.count("/got?later=hello.txt"))
+    check("choose after a frame navigated: nothing arrives", site.count("/got") == 1)
+
+
 def portal_missing() -> str | None:
     """Why there is no file dialog, if so. Asking starts the portal."""
     if not shutil.which("dbus-send"):
@@ -511,8 +570,11 @@ CHECKS = {
     download: ["/link"],
     navigated: ["/opener", "/plain"],
     closed: ["/opener", "/plain"],
+    written: ["/writer"],
+    certificate: ["/plain"],
     crash: ["/plain"],
     worker: ["/worker"],
+    framed: ["/frame"],
     upload: ["/upload?first", "/upload?second"],
 }
 
@@ -520,7 +582,7 @@ CHECKS = {
 def run(run_check, args) -> bool:
     """Runs one check with its own server, profile and browser; returns whether it passed."""
     tmp = Path(tempfile.mkdtemp(prefix="suvo-check-browser-"))
-    site = Site()
+    site = Site(tmp / "certificate.pem" if run_check is certificate else None)
     browser = None
     try:
         storage = str(uuid.uuid4()) if run_check is worker else None
@@ -546,17 +608,18 @@ def main() -> int:
     parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--only", choices=names, action="append", help="run only this check")
     parser.add_argument("--need-portal", action="store_true",
-                        help="fail instead of skipping `upload` without a portal")
+                        help="fail instead of skipping `framed` and `upload` without a portal")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
-    if not shutil.which("xdotool"):
-        print("FAIL  xdotool is not installed")
-        return 1
+    for tool in ["xdotool", "openssl"]:
+        if not shutil.which(tool):
+            print(f"FAIL  {tool} is not installed")
+            return 1
 
     failed, skipped = [], []
     for name in args.only or names:
         print(f"== {name}", flush=True)
-        if name == "upload" and (missing := portal_missing()):
+        if name in ("framed", "upload") and (missing := portal_missing()):
             print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
             (failed if args.need_portal else skipped).append(name)
         elif not run(names[name], args):

@@ -4,8 +4,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cef::*;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -102,12 +103,17 @@ fn page_origin(browser: Option<&mut Browser>) -> String {
     suvo_model::origin(&url)
 }
 
+/// Whether one of the running downloads writes to `path`, now or when it is complete.
+fn is_planned(path: &Path, targets: &HashMap<u32, PathBuf>) -> bool {
+    targets.values().any(|t| t == path || part_path(t) == path)
+}
+
 /// A free final path for `name` in `dir`: no file, no `.part` file, not planned by another
 /// running download.
 fn free_path(dir: &Path, name: &str, targets: &HashMap<u32, PathBuf>) -> Option<PathBuf> {
     let name = unique_download_name(name, |n| {
         let p = dir.join(n);
-        targets.values().any(|t| *t == p) || p.symlink_metadata().is_ok()
+        is_planned(&p, targets) || p.symlink_metadata().is_ok()
     })?;
     Some(dir.join(name))
 }
@@ -162,7 +168,7 @@ fn move_part(
         let free = unique_file_name(&name, |n| {
             let p = dir.join(n);
             p.symlink_metadata().is_ok()
-                || others.values().any(|o| *o == p)
+                || is_planned(&p, others)
                 || (p != target && part_path(&p).symlink_metadata().is_ok())
         });
         let dest = dir.join(free.ok_or_else(|| Error::from(ErrorKind::AlreadyExists))?);
@@ -186,14 +192,22 @@ fn move_part(
     Err(Error::from(ErrorKind::AlreadyExists))
 }
 
-/// Cancels every running download and deletes its `.part` file; call before CEF shuts down.
-pub(crate) fn cancel_all_downloads() {
+/// Cancels every running download and deletes its `.part` file; call before CEF shuts down. Returns
+/// those files, to delete again after it: until then one can still come ([`delete_late_part`]).
+pub(crate) fn cancel_all_downloads() -> Vec<PathBuf> {
     let running: Vec<DownloadItemCallback> = lock(&RUNNING).drain().map(|(_, c)| c).collect();
     for callback in running {
         callback.cancel();
     }
-    for (_, target) in lock(&TARGETS).drain() {
-        let _ = std::fs::remove_file(part_path(&target));
+    let targets = std::mem::take(&mut *lock(&TARGETS));
+    let parts: Vec<PathBuf> = targets.values().map(|target| part_path(target)).collect();
+    delete_files(&parts);
+    parts
+}
+
+pub(crate) fn delete_files(files: &[PathBuf]) {
+    for file in files {
+        let _ = std::fs::remove_file(file);
     }
 }
 
@@ -211,12 +225,30 @@ pub(crate) fn browser_closed(browser: i32) {
         .collect();
     for id in ended {
         lock(&RUNNING).remove(&id);
-        // Take the entry first: the guard must not live while `finish` runs.
-        let target = lock(&TARGETS).remove(&id);
+        let target = lock(&TARGETS).get(&id).cloned();
         if let Some(target) = target {
             finish(&target, DownloadState::Cancelled, &HashMap::new());
             let state = DownloadState::Cancelled;
             send(DownloadEvent::Updated { id, state });
+            std::thread::spawn(move || delete_late_part(id, &target));
+        }
+    }
+}
+
+/// Chromium can still be giving a small, complete download its `.part` name when the browser
+/// closes, and says nothing about it: deletes that file when it comes. The name stays taken in
+/// [`TARGETS`] meanwhile, so no other download's file is deleted, and quitting deletes it too.
+fn delete_late_part(id: u32, target: &Path) {
+    const LAST: u64 = 2000;
+    for wait in [50, 200, 750, LAST] {
+        std::thread::sleep(Duration::from_millis(wait));
+        let mut targets = lock(&TARGETS);
+        if targets.get(&id).is_none_or(|t| t != target) {
+            return;
+        }
+        let _ = std::fs::remove_file(part_path(target));
+        if wait == LAST {
+            targets.remove(&id);
         }
     }
 }
@@ -284,6 +316,10 @@ wrap_download_handler! {
             else {
                 return 0;
             };
+            // Nobody would delete its `.part` file.
+            if crate::runtime::SHUTTING_DOWN.load(Ordering::SeqCst) {
+                return 0;
+            }
             let suggested = suggested_name.map(|s| s.to_string()).unwrap_or_default();
             if let Err(e) = std::fs::create_dir_all(&enabled.dir) {
                 eprintln!("webview: no download folder {}: {e}", enabled.dir.display());
@@ -426,7 +462,11 @@ mod tests {
         assert!(!is_downloading(71));
         assert!(is_downloading(72));
         assert_eq!(names(&dir), ["other.bin.part"]);
-        assert!(!lock(&TARGETS).contains_key(&901), "its name is free again");
+        assert_eq!(
+            lock(&TARGETS).get(&901),
+            Some(&mine),
+            "see delete_late_part"
+        );
         browser_closed(72);
     }
 
@@ -440,5 +480,46 @@ mod tests {
             assert_eq!(state, end);
             assert!(names(&dir).is_empty());
         }
+    }
+
+    #[test]
+    fn a_part_file_that_comes_after_its_browser_closed_is_deleted_too() {
+        let dir = temp_dir("late-part");
+        let (target, id) = (dir.join("a.bin"), u32::MAX);
+        lock(&TARGETS).insert(id, target.clone());
+        lock(&OWNERS).insert(id, i32::MAX);
+        browser_closed(i32::MAX);
+        let part = part_path(&target);
+        std::fs::write(&part, "all of it").unwrap();
+        let start = Instant::now();
+        while part.exists() && start.elapsed().as_secs() < 5 {
+            // Until then no other download gets the name: its file would be deleted.
+            assert_ne!(
+                free_path(&dir, "a.bin", &lock(&TARGETS)),
+                Some(target.clone())
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!part.exists());
+        while lock(&TARGETS).contains_key(&id) {
+            assert!(start.elapsed().as_secs() < 10, "its name is free again");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_part_name_of_a_running_download_is_taken_too() {
+        let dir = temp_dir("part-name");
+        let targets = HashMap::from([(1, dir.join("a.bin"))]);
+        let free = free_path(&dir, "a.bin.part", &targets).unwrap();
+        assert_ne!(free, dir.join("a.bin.part"));
+        // Nor when it finishes under a name that was free when it started.
+        let target = dir.join("a.bin.part");
+        std::fs::write(part_path(&target), "x").unwrap();
+        let (state, path) = finish(&target, DownloadState::Complete, &targets);
+        assert_eq!(state, DownloadState::Complete);
+        assert_ne!(path, target);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
