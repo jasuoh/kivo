@@ -3525,7 +3525,7 @@ async fn the_settings_import_from_a_found_browser(cx: &mut TestAppContext) {
     // One space: nothing to choose.
     assert!(shown(&mut h, "import-1") && !shown(&mut h, "import-space-0"));
     click(&mut h, "import-1".into());
-    // By keyboard: mode, engine, security updates, then the first source.
+    // By keyboard: mode, engine, security updates, new versions, then the first source.
     h.cx.simulate_keystrokes("shift-tab enter");
     let space = h.state.borrow().active_space_id.clone();
     assert_eq!(
