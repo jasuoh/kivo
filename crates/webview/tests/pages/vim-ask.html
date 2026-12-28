@@ -33,7 +33,8 @@
 <iframe id="scaled" srcdoc="<a href=#s>in a scaled frame</a>" height="40" style="transform:scale(.5)"></iframe>
 <script>
   slotted.attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>";
-  item.attachShadow({ mode: "open" }).innerHTML = "<li><slot name=title></slot> <slot></slot></li>";
+  const styles = `<style>${"b { color: red }".repeat(40)}</style>`;
+  item.attachShadow({ mode: "open" }).innerHTML = "<li>" + styles + "<slot name=title></slot> <slot></slot></li>";
   inrow.attachShadow({ mode: "open" }).innerHTML = "<button>in a row</button>";
   other.src = `http://localhost:${location.port}/close-on-load.html?${Math.random()}`;
   for (const [id, mode] of [["closed", "closed"], ["closedtab", "closed"], ["open", "open"]]) {

@@ -218,9 +218,10 @@
       const slotted = nameOf(parent) === "slot" ? assigned(parent, { flatten: true }) : [];
       const root = shadowOf(parent) ?? parent;
       for (const node of slotted.length ? slotted : childrenOf(root)) {
-        if (++nodes > 200) return;
-        if (nodeType(node) === 3) shown.push(textOf(node).trim().slice(0, 200));
-        if (nodeType(node) !== 1) continue;
+        if (++nodes > (fully ? 200 : 1000)) return;
+        const text = nodeType(node) === 3 && textOf(node).trim().slice(0, 200);
+        if (text) shown.push(text);
+        if (nodeType(node) !== 1 || matches(node, "style, script, template")) continue;
         if (fully) {
           // An icon may be nothing but a class.
           const icon = matches(node, "i, span, svg, use") && attribute(node, "class");
