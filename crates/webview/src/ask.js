@@ -12,7 +12,6 @@
     return (of, ...args) => f.apply(of, args);
   };
   const parentOf = getter(Node, "parentNode");
-  const rootOf = method(Node, "getRootNode");
   const connected = getter(Node, "isConnected");
   const textOf = getter(Node, "textContent");
   const nameOf = getter(Element, "localName");
@@ -204,12 +203,12 @@
   ];
   const says = (el) => SAYS.map((name) => attribute(el, name)?.slice(0, 200));
   const ROW = "li, tr, article, [role=row i], [role=listitem i]";
-  // The row an element is in, also from inside shadow roots, where `closest` stops.
+  // The row an element is in on screen: through slots and out of shadow roots, where `closest` stops.
   const rowOf = (el) => {
-    const row = closest(el, ROW);
-    if (row) return row;
-    const root = rootOf(el);
-    return nodeType(root) === 11 ? rowOf(hostOf(root)) : null;
+    for (let node = el; node; node = up(node)) {
+      if (nodeType(node) === 1 && matches(node, ROW)) return node;
+    }
+    return null;
   };
   const identity = (el) => {
     const shown = [says(el)];
@@ -228,8 +227,8 @@
       }
     };
     read(el);
-    const row = rowOf(el);
-    return JSON.stringify([nameOf(el), shown, row && textOf(row).slice(0, 200)]);
+    const rows = [closest(el, ROW), rowOf(el)].map((row) => row && textOf(row).slice(0, 200));
+    return JSON.stringify([nameOf(el), shown, rows]);
   };
   const kept = Symbol.for("suvo");
 

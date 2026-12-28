@@ -14,8 +14,9 @@ pub const COMMAND: u32 = 1 << 7;
 pub const PRECISE_SCROLL: u32 = 1 << 14;
 
 /// Shortcuts the chrome owns (Trust: "the chrome sees input first"): command bar, new / close /
-/// reopen / switch tab, bookmark, compact mode, settings, DevTools. `ctrl` means Control, or Command on macOS. The chrome's
-/// keystroke interceptor catches them first; the webview refuses them again as a second line.
+/// reopen / switch tab, bookmark, compact mode, settings, DevTools. `ctrl` means Control, or
+/// Command on macOS. The chrome's keystroke interceptor catches them first; the webview refuses
+/// them again as a second line.
 pub const RESERVED: &[&str] = &[
     "ctrl-l",
     "ctrl-t",
