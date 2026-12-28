@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, App, ClipboardItem, Context, DispatchPhase, Entity, Focusable as _, IntoElement,
-    MouseButton, MouseUpEvent, Render, Subscription, Window, canvas, div, prelude::*,
+    MouseButton, MouseUpEvent, Render, Subscription, Window, canvas, div, prelude::*, px,
 };
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -795,6 +795,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let radius = px(self.chrome.read(cx).inner_radius());
+        view.update(cx, |view, _| view.set_bottom_radius(radius));
         let id = tab_id.to_owned();
         let events = cx.subscribe_in(&view, window, move |this, _, event: &Event, window, cx| {
             this.on_page_event(&id, event, window, cx)

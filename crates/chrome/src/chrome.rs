@@ -54,7 +54,7 @@ pub struct Chrome {
     resting: FocusHandle,
     input: Entity<TextInput>,
     bar: Option<Bar>,
-    /// Focus handles of the focusable controls, by a stable key ("tab:<id>", "back", ...).
+    /// Focus handles of the focusable controls, by a stable key ("tab:<id>", "new-tab", ...).
     handles: HashMap<String, FocusHandle>,
     content_bounds: Option<Bounds<Pixels>>,
     /// The pages (`crates/webview` views) by tab id; only the visible tabs' views are drawn.
@@ -154,9 +154,16 @@ struct DialogUi {
     block: bool,
 }
 
-/// Gap between the two pages in split view; the app divides `ContentBounds` the same way
-/// (`docs/contracts/bridge.md`, `ContentBounds`).
+/// Gap between the two cards in split view.
 const SPLIT_GAP: f32 = 8.0;
+
+/// The hairline edge of a card; the page lies inside it.
+const CARD_EDGE: f32 = 1.0;
+
+/// The controls each tab has: its row, and those in its page's bar.
+const TAB_KEYS: [&str; 7] = [
+    "tab", "back", "forward", "reload", "address", "bookmark", "shield",
+];
 
 /// Ratio change per arrow key on the split view divider.
 const SPLIT_STEP: f64 = 0.05;
@@ -562,7 +569,7 @@ impl Chrome {
                     s.pinned
                         .iter()
                         .chain(&s.tabs)
-                        .map(|t| format!("tab:{}", t.id)),
+                        .flat_map(|t| TAB_KEYS.map(|key| format!("{key}:{}", t.id))),
                 )
             })
             .chain(
@@ -823,17 +830,17 @@ impl Chrome {
         );
     }
 
-    /// The divider follows the pointer: its ratio is the pointer's share of the content
-    /// bounds minus the gap, as the app divides them.
+    /// The divider follows the pointer: its ratio is the pointer's share of the width of both
+    /// cards ([`Chrome::split_view`]).
     fn on_divider_drag(&mut self, event: &DragMoveEvent<DraggedDivider>, cx: &mut Context<Self>) {
         let Some(bounds) = self.content_bounds else {
             return;
         };
-        let width = f32::from(bounds.size.width) - SPLIT_GAP;
+        let width = f32::from(bounds.size.width) + 2.0 * CARD_EDGE - SPLIT_GAP;
         if width <= 0.0 {
             return;
         }
-        let x = f32::from(event.event.position.x - bounds.origin.x) - SPLIT_GAP / 2.0;
+        let x = f32::from(event.event.position.x - bounds.origin.x) + CARD_EDGE - SPLIT_GAP / 2.0;
         self.set_split_ratio(f64::from(x / width), cx);
     }
 
@@ -1287,6 +1294,36 @@ fn neighbour_tab(state: &State, step: isize) -> Option<String> {
     Some(order[next as usize].id.clone())
 }
 
+/// The site and the rest of a shown address. The scheme is left out where it says nothing: https,
+/// and http on this computer. Without a host the whole address is the rest.
+fn address_parts(url: &str) -> (&str, &str) {
+    let Some((scheme, after)) = url.split_once("://").filter(|(scheme, _)| {
+        scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }) else {
+        return ("", url);
+    };
+    let (host, rest) = after.split_at(after.find(['/', '?', '#']).unwrap_or(after.len()));
+    let name = match host.split_once(']') {
+        Some((address, _)) => address,
+        None => host.split(':').next().unwrap_or(host),
+    };
+    let own = name == "localhost"
+        || name.ends_with(".localhost")
+        || name == "[::1"
+        || name.starts_with("127.") && name.parse::<std::net::Ipv4Addr>().is_ok();
+    if host.is_empty() {
+        return ("", url);
+    }
+    let site = if scheme == "https" || scheme == "http" && own {
+        host
+    } else {
+        &url[..url.len() - rest.len()]
+    };
+    (site, if rest == "/" { "" } else { rest })
+}
+
 fn input_colors(theme: &Theme, space_color: &str) -> InputColors {
     let mut selection = theme.focus(space_color);
     selection.a = 0.35;
@@ -1351,15 +1388,15 @@ struct Look {
 }
 
 impl Chrome {
-    /// The look of opaque surfaces: card, command bar, dialogs, toast.
+    /// The look of opaque surfaces: card, page bar, command bar, dialogs, toast.
     fn look(&self) -> Look {
         let c = &self.theme.color;
         Look {
             ink: c.ink.into(),
             ink_2: c.ink_2.into(),
             ink_3: c.ink_3.into(),
-            hover: c.fill_hover.into(),
-            active: c.fill_active.into(),
+            hover: c.surface_hover.into(),
+            active: c.surface_active.into(),
             line: c.line.into(),
             ring: self.theme.focus(&active_space(&self.state).color),
             ring_width: self.theme.size.focus_ring,
@@ -1371,9 +1408,12 @@ impl Chrome {
         self.state.glass && !self.state.compact
     }
 
-    /// The look of what sits on the window ground (the sidebar): lighter inks on glass.
+    /// The look of what sits on the window ground (the sidebar): its own fills, and stronger
+    /// inks on glass.
     fn ground_look(&self) -> Look {
         let mut look = self.look();
+        look.hover = self.theme.color.fill_hover.into();
+        look.active = self.theme.color.fill_active.into();
         if self.sidebar_on_glass() {
             look.ink_2 = self.theme.color.glass_ink_2.into();
             look.ink_3 = self.theme.color.glass_ink_3.into();
@@ -1390,16 +1430,7 @@ impl Chrome {
         }
     }
 
-    /// A space's icon on the window ground; on glass the lighter focus colour stays visible.
-    fn space_icon(&self, color: &str) -> Hsla {
-        if self.sidebar_on_glass() {
-            self.theme.focus(color)
-        } else {
-            self.theme.space(color)
-        }
-    }
-
-    /// A square icon-only button with a focus ring, accessible name and hover fill.
+    /// An icon button on the window ground ([`Chrome::icon_button_on`]).
     fn icon_button(
         &mut self,
         key: &'static str,
@@ -1407,10 +1438,21 @@ impl Chrome {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let t = &self.theme;
-        let look = self.ground_look();
-        let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         let handle = self.handle(key, cx);
+        self.icon_button_on(self.ground_look(), handle, key, icon, label)
+    }
+
+    /// A square icon-only button with a focus ring, accessible name and hover fill.
+    fn icon_button_on(
+        &self,
+        look: Look,
+        handle: FocusHandle,
+        key: &'static str,
+        icon: &'static str,
+        label: &'static str,
+    ) -> Stateful<Div> {
+        let t = &self.theme;
+        let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         div()
             .id(key)
             .track_focus(&handle)
@@ -1481,7 +1523,8 @@ impl Chrome {
             .items_center()
             .justify_center()
             .rounded(px(t.radius.small - 2.0))
-            .bg(look.active)
+            // Not the fill of the ground: that is the active row the tile lies on.
+            .bg(self.look().active)
             .text_size(px(t.font.small))
             .font_weight(FontWeight::MEDIUM)
             .text_color(look.ink)
@@ -1704,62 +1747,8 @@ impl Chrome {
         let t = self.theme.clone();
         let look = self.ground_look();
         let space = active_space(&self.state).clone();
-        let shield = self.state.shield.clone();
-
-        let back = self
-            .icon_button("back", "icons/back.svg", "Back", cx)
-            .on_click(cx.listener(|this, _, _, cx| this.send(Command::GoBack, cx)));
-        let forward = self
-            .icon_button("forward", "icons/forward.svg", "Forward", cx)
-            .on_click(cx.listener(|this, _, _, cx| this.send(Command::GoForward, cx)));
-        let reload = self
-            .icon_button("reload", "icons/reload.svg", "Reload", cx)
-            .on_click(cx.listener(|this, _, _, cx| this.send(Command::Reload, cx)));
-        // Bookmark indicator: only for web pages; filled while the page is bookmarked.
-        let page_url = active_tab(&self.state)
-            .map(|t| t.url.clone())
-            .filter(|u| u.starts_with("https://") || u.starts_with("http://"));
-        let bookmark = page_url.map(|url| {
-            let (icon, label) = if self.state.is_bookmarked(&space.id, &url) {
-                ("icons/star-filled.svg", "Remove bookmark (Ctrl+D)")
-            } else {
-                ("icons/star.svg", "Bookmark this tab (Ctrl+D)")
-            };
-            self.icon_button("bookmark", icon, label, cx)
-                .debug_selector(|| "bookmark".into())
-                .on_click(cx.listener(|this, _, _, cx| this.send(Command::ToggleBookmark, cx)))
-        });
-        let shield_icon = if shield.enabled {
-            "icons/shield.svg"
-        } else {
-            "icons/shield-off.svg"
-        };
-        let shield_label = if shield.enabled {
-            "Blocking ads and trackers: on"
-        } else {
-            "Blocking ads and trackers: off"
-        };
-        let enabled = shield.enabled;
-        let shield_button = self
-            .icon_button("shield", shield_icon, shield_label, cx)
-            .w_auto()
-            .px(px(t.radius.small))
-            .gap(px(4.))
-            .when(enabled && shield.blocked_on_active_tab > 0, |d| {
-                d.child(
-                    div()
-                        .text_size(px(t.font.small))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(look.ink_2)
-                        .child(shield.blocked_on_active_tab.to_string()),
-                )
-            })
-            .when(!enabled, |d| d.opacity(0.6))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.send(Command::SetShield { enabled: !enabled }, cx)
-            }));
-        // With nothing pinned, a tab drag shows a pin drop zone over the navigation row (the
-        // row is no drop target), so nothing below it moves under the pointer.
+        // With nothing pinned, a tab drag shows a pin drop zone over the space's name (which is
+        // no drop target), so nothing below it moves under the pointer.
         let pin_zone =
             (space.pinned.is_empty() && self.tab_drag && cx.has_active_drag()).then(|| {
                 let space_id = space.id.clone();
@@ -1767,7 +1756,10 @@ impl Chrome {
                     .id("pin-zone")
                     .debug_selector(|| "pin-zone".into())
                     .absolute()
-                    .inset_0()
+                    .top(px(t.size.sidebar_padding))
+                    .left(px(t.size.sidebar_padding))
+                    .right(px(t.size.sidebar_padding))
+                    .h(px(t.size.icon_button))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1778,26 +1770,13 @@ impl Chrome {
                     .text_size(px(t.font.caption))
                     .text_color(look.ink_3)
                     .drag_over::<DraggedTab>(move |s, _, _, _| {
-                        s.bg(look.active).text_color(look.ink)
+                        s.border_color(look.ring).text_color(look.ink)
                     })
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                         this.drop_tab(dragged, space_id.clone(), 0, true, cx)
                     }))
                     .child("Drop here to pin")
             });
-        let nav = div()
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .child(back)
-            .child(forward)
-            .child(reload)
-            .children(bookmark)
-            .child(div().flex_1())
-            .child(shield_button)
-            .children(pin_zone);
-
         let mut tabs = div()
             .id("tabs")
             .flex()
@@ -1851,7 +1830,7 @@ impl Chrome {
                 svg()
                     .path(icon_path(space.icon))
                     .size(px(t.size.icon - 2.0))
-                    .text_color(self.space_icon(&space.color)),
+                    .text_color(t.focus(&space.color)),
             )
             .child(div().truncate().child(plain(&space.name, 60)));
 
@@ -1905,7 +1884,7 @@ impl Chrome {
                             .path(icon_path(s.icon))
                             .size(px(t.size.icon))
                             .text_color(if active {
-                                self.space_icon(&s.color)
+                                t.focus(&s.color)
                             } else {
                                 look.ink_3
                             }),
@@ -1938,6 +1917,7 @@ impl Chrome {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.close_command_bar(window, cx)),
             )
+            .relative()
             .w(px(t.size.sidebar_width))
             .h_full()
             .flex_none()
@@ -1945,7 +1925,6 @@ impl Chrome {
             .flex_col()
             .gap(px(t.size.sidebar_padding))
             .p(px(t.size.sidebar_padding))
-            .child(nav)
             .when(!space.pinned.is_empty(), |d| {
                 d.child(self.pinned_grid(&space, cx))
             })
@@ -1986,6 +1965,167 @@ impl Chrome {
             })
             .child(div().h(px(1.)).bg(look.line))
             .child(switcher)
+            .children(pin_zone)
+    }
+
+    /// Sends a command about the page of `tab_id`: those commands mean the active tab, so in
+    /// split view a key on the other half's bar activates it first.
+    fn send_to_page(&mut self, tab_id: &str, command: Command, cx: &mut Context<Self>) {
+        self.activate_page(tab_id, cx);
+        self.send(command, cx);
+    }
+
+    fn activate_page(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if active_tab(&self.state).is_none_or(|t| t.id != tab_id) {
+            let tab_id = tab_id.to_owned();
+            self.send(Command::ActivateTab { tab_id }, cx);
+        }
+    }
+
+    /// A button of a page's bar, for the page of `tab`.
+    fn page_button(
+        &mut self,
+        tab: &Tab,
+        key: &'static str,
+        icon: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let handle = self.handle(format!("{key}:{}", tab.id), cx);
+        let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
+        self.icon_button_on(self.look(), handle, key, icon, label)
+            .debug_selector(move || format!("{key}{}", if active { "" } else { "-other" }))
+    }
+
+    /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
+    /// pages only) and blocking.
+    fn page_bar(&mut self, tab: &Tab, cx: &mut Context<Self>) -> Div {
+        let t = self.theme.clone();
+        let look = self.look();
+        let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
+        let mut nav = div().flex().flex_none().gap(px(2.));
+        for (key, icon, label, command) in [
+            ("back", "icons/back.svg", "Back", Command::GoBack),
+            (
+                "forward",
+                "icons/forward.svg",
+                "Forward",
+                Command::GoForward,
+            ),
+            ("reload", "icons/reload.svg", "Reload", Command::Reload),
+        ] {
+            let id = tab.id.clone();
+            nav = nav.child(self.page_button(tab, key, icon, label, cx).on_click(
+                cx.listener(move |this, _, _, cx| this.send_to_page(&id, command.clone(), cx)),
+            ));
+        }
+        // Bookmark indicator: only for web pages; filled while the page is bookmarked.
+        let web = tab.url.starts_with("https://") || tab.url.starts_with("http://");
+        let bookmark = web.then(|| {
+            let space_id = &self.state.active_space_id;
+            let (icon, label) = if self.state.is_bookmarked(space_id, &tab.url) {
+                ("icons/star-filled.svg", "Remove bookmark (Ctrl+D)")
+            } else {
+                ("icons/star.svg", "Bookmark this tab (Ctrl+D)")
+            };
+            let id = tab.id.clone();
+            self.page_button(tab, "bookmark", icon, label, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send_to_page(&id, Command::ToggleBookmark, cx)
+                }))
+        });
+        let enabled = self.state.shield.enabled;
+        let (icon, label) = if enabled {
+            ("icons/shield.svg", "Blocking ads and trackers: on")
+        } else {
+            ("icons/shield-off.svg", "Blocking ads and trackers: off")
+        };
+        // The count is the active tab's.
+        let blocked = Some(self.state.shield.blocked_on_active_tab)
+            .filter(|count| enabled && active && *count > 0);
+        let shield = self
+            .page_button(tab, "shield", icon, label, cx)
+            .w_auto()
+            .min_w(px(t.size.icon_button))
+            .px(px(t.radius.small - look.ring_width))
+            .gap(px(4.))
+            .children(blocked.map(|count| {
+                div()
+                    .text_size(px(t.font.small))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.ink_2)
+                    .child(count.to_string())
+            }))
+            .when(!enabled, |d| d.opacity(0.6))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.send(Command::SetShield { enabled: !enabled }, cx)
+            }));
+        let address = self.shown_url(tab);
+        let (host, rest) = address_parts(&address);
+        let rest = plain(rest, t.size.title_max_chars);
+        let handle = self.handle(format!("address:{}", tab.id), cx);
+        let id = tab.id.clone();
+        let address = div()
+            .id("address")
+            .debug_selector(move || format!("address{}", if active { "" } else { "-other" }))
+            .track_focus(&handle)
+            .role(Role::Button)
+            .aria_label(format!("Address: {}", plain(&address, usize::MAX)))
+            .aria_keyshortcuts("Ctrl+L")
+            .flex_1()
+            .min_w_0()
+            .h(px(t.size.icon_button))
+            .px(px(t.size.sidebar_padding))
+            .flex()
+            .items_center()
+            .rounded(px(t.radius.small))
+            .hover(move |s| s.bg(look.hover))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.activate_page(&id, cx);
+                // After the tab is the active one: the command bar starts with its address.
+                cx.defer_in(window, |this, window, cx| {
+                    this.open_command_bar(BarMode::Navigate, window, cx)
+                });
+            }))
+            // The host gives way last and loses its start: its end is what tells sites apart.
+            .child(
+                div()
+                    .debug_selector(move || {
+                        format!("address-host{}", if active { "" } else { "-other" })
+                    })
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_start()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(look.ink)
+                    .child(plain(host, usize::MAX)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(look.ink_3)
+                    .child(rest),
+            );
+        div()
+            .flex_none()
+            .w_full()
+            .h(px(t.size.page_bar_height))
+            .px(px(t.size.sidebar_padding))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .border_b_1()
+            .border_color(look.line)
+            .child(nav)
+            .child(address)
+            .children(bookmark)
+            .child(shield)
     }
 
     /// "This version is more than 60 days old" at the bottom of the sidebar (#29).
@@ -2230,38 +2370,33 @@ impl Chrome {
         }
     }
 
-    /// Two content slots side by side, divided like the app divides `ContentBounds`: the
-    /// left one gets `ratio` of the width minus the gap.
+    /// Two cards side by side, each with its page's bar: the left one gets `ratio` of the width
+    /// minus the gap. The active one has a ring in the space colour.
     fn split_view(&mut self, split: &Split, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
         let look = self.look();
+        let mut bar = |id: &str| {
+            let tab = find_tab(&self.state, id).cloned()?;
+            Some(self.page_bar(&tab, cx))
+        };
+        let (left_bar, right_bar) = (bar(&split.left), bar(&split.right));
         let space = active_space(&self.state);
         let find = |id: &str| space.pinned.iter().chain(&space.tabs).find(|t| t.id == id);
         let active = space.active_tab_id.clone();
         let ratio = split.ratio as f32;
-        let slot = |side: &'static str, tab_id: &str, grow: f32| {
+        let slot = |side: &'static str, tab_id: &str, grow: f32, bar: Option<Div>| {
             let tab = find(tab_id).cloned();
             let id = tab_id.to_owned();
             let is_active = active.as_deref() == Some(tab_id);
-            div()
-                .id(side)
+            let page = div()
                 .debug_selector(move || side.into())
-                .flex_grow(grow)
-                .flex_shrink_0()
-                .flex_basis(px(0.))
-                .min_w_0()
-                .h_full()
+                .w_full()
+                .flex_1()
+                .min_h_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .relative()
-                // Capture phase: the page in the slot takes the click itself (it stops the
-                // bubble phase), and a click on the inactive side also activates its tab.
-                .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                    if !is_active && e.button == MouseButton::Left {
-                        this.send(Command::ActivateTab { tab_id: id.clone() }, cx)
-                    }
-                }))
                 .map(|d| match self.views.get(tab_id) {
                     Some(view) => d.child(div().absolute().inset_0().child(view.clone())),
                     None => d
@@ -2272,10 +2407,27 @@ impl Chrome {
                 .children(self.hints_view(tab_id))
                 .children(self.vim_label_view(tab_id))
                 .children(self.find_overlay(tab_id, cx))
-                .children(self.dialog_overlay(tab_id, cx))
+                .children(self.dialog_overlay(tab_id, cx));
+            // Settings cover both cards; a ring would stick out around them.
+            self.card_box(is_active && self.settings.is_none())
+                .id(side)
+                .flex_grow(grow)
+                .flex_shrink_0()
+                .flex_basis(px(0.))
+                .min_w_0()
+                .h_full()
+                // Capture phase: the page in the slot takes the click itself (it stops the
+                // bubble phase), and a click on the inactive side also activates its tab.
+                .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if !is_active && e.button == MouseButton::Left {
+                        this.send(Command::ActivateTab { tab_id: id.clone() }, cx)
+                    }
+                }))
+                .children(bar)
+                .child(page)
         };
-        let left = slot("split-left", &split.left, ratio);
-        let right = slot("split-right", &split.right, 1.0 - ratio);
+        let left = slot("split-left", &split.left, ratio, left_bar);
+        let right = slot("split-right", &split.right, 1.0 - ratio, right_bar);
         let handle = self.handle("divider", cx);
         let ratio = split.ratio;
         // The hit area is `icon_button` wide (MASTER.md: hit areas >= 28 px), centred on the
@@ -2331,7 +2483,6 @@ impl Chrome {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(look.line)
                     .group_hover("split-divider", move |s| s.bg(look.active))
                     .child(
                         div()
@@ -2365,10 +2516,42 @@ impl Chrome {
             .child(anchor)
     }
 
+    /// A card on the window ground: a column with its page's bar on top. `ring` marks the active
+    /// half of a split view.
+    fn card_box(&self, ring: bool) -> Div {
+        let t = &self.theme;
+        let look = self.look();
+        let shadow = BoxShadow {
+            color: t.color.shadow.into(),
+            offset: point(px(0.), px(8.)),
+            blur_radius: px(24.),
+            spread_radius: px(0.),
+            inset: false,
+        };
+        let ring = ring.then(|| BoxShadow {
+            color: look.ring,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(look.ring_width),
+            inset: false,
+        });
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(t.radius.card))
+            .bg(t.color.card)
+            .border(px(CARD_EDGE))
+            .border_color(look.line)
+            .shadow([shadow].into_iter().chain(ring).collect())
+    }
+
+    /// The radius of what fills a card up to its edge, such as the page.
+    pub fn inner_radius(&self) -> f32 {
+        (self.theme.radius.card - CARD_EDGE).max(0.0)
+    }
+
     fn card(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.clone();
-        let look = self.look();
-        let shadow_color: Hsla = t.color.shadow.into();
         let margin = t.size.card_margin;
         let entity = cx.entity();
         // The split shows while one of its tabs is active; any other tab shows alone (the
@@ -2378,7 +2561,8 @@ impl Chrome {
             .split
             .clone()
             .filter(|s| active.is_some_and(|id| id == s.left || id == s.right));
-        let tab = active_tab(&self.state);
+        let tab = active_tab(&self.state).cloned();
+        let tab = tab.as_ref();
         // Settings cover the prompt: it is not on screen.
         let asking = tab
             .filter(|_| self.settings.is_none())
@@ -2401,14 +2585,48 @@ impl Chrome {
             ),
             _ => (None, None, None),
         };
-        let body = match (&split, tab.and_then(|t| self.views.get(&t.id))) {
-            (Some(split), _) => self.split_view(split, cx).into_any_element(),
-            (None, Some(view)) => div()
-                .absolute()
-                .inset_0()
-                .child(view.clone())
-                .into_any_element(),
-            (None, None) => self.placeholder(tab).into_any_element(),
+        // The pages' area below the bars (`set_views`); its bounds go out as `ContentBounds`.
+        let bounds = canvas(
+            move |bounds, _, cx| entity.update(cx, |this, cx| this.report_bounds(bounds, cx)),
+            |_, _, _, _| {},
+        )
+        .absolute();
+        let bar_height = tab.map_or(0.0, |_| t.size.page_bar_height);
+        let content = match &split {
+            Some(split) => div()
+                .child(
+                    bounds
+                        .top(px(CARD_EDGE + bar_height))
+                        .bottom(px(CARD_EDGE))
+                        .left(px(CARD_EDGE))
+                        .right(px(CARD_EDGE)),
+                )
+                .child(self.split_view(split, cx)),
+            None => {
+                let page = div()
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(bounds.size_full())
+                    .child(match tab.and_then(|t| self.views.get(&t.id)) {
+                        Some(view) => div()
+                            .absolute()
+                            .inset_0()
+                            .child(view.clone())
+                            .into_any_element(),
+                        None => self.placeholder(tab).into_any_element(),
+                    })
+                    .children(hints)
+                    .children(vim)
+                    .children(find)
+                    .children(dialog);
+                let bar = tab.map(|tab| self.page_bar(tab, cx));
+                self.card_box(false).children(bar).child(page)
+            }
         };
         div()
             .id("card")
@@ -2420,42 +2638,19 @@ impl Chrome {
             .pb(px(margin))
             .when(self.state.compact, |d| d.pl(px(margin)))
             .child(
-                div()
+                content
                     .id("content")
                     .relative()
                     .size_full()
-                    .rounded(px(t.radius.card))
-                    .bg(t.color.card)
-                    .border_1()
-                    .border_color(look.line)
-                    .shadow(vec![BoxShadow {
-                        color: shadow_color,
-                        offset: point(px(0.), px(8.)),
-                        blur_radius: px(24.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    // The pages' area (`set_views`); its bounds go out as `ContentBounds`.
-                    .child(
-                        canvas(
-                            move |bounds, _, cx| {
-                                entity.update(cx, |this, cx| this.report_bounds(bounds, cx))
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .child(body)
-                    .children(hints)
-                    .children(vim)
-                    .children(find)
-                    .when_some(dialog, |d, dialog| d.child(dialog))
-                    .children(prompt)
+                    // Below the bars: a page's prompt never covers an address.
+                    .children(prompt.map(|prompt| {
+                        div()
+                            .absolute()
+                            .top(px(bar_height))
+                            .left_0()
+                            .right_0()
+                            .child(prompt)
+                    }))
                     .children(settings)
                     .when(self.state.compact, |d| {
                         d.children(self.devices_in_use_overlay(cx))
@@ -2569,7 +2764,7 @@ impl Chrome {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .bg(t.color.shadow)
+                .bg(t.color.scrim)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3085,7 +3280,8 @@ impl Chrome {
                 .inset_0()
                 // The page beneath gets no pointer input while its dialog is open.
                 .occlude()
-                .bg(t.color.shadow)
+                .bg(t.color.scrim)
+                .rounded_b(px(self.inner_radius()))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -3277,6 +3473,49 @@ mod tests {
         assert_eq!(without_userinfo("about:blank"), "about:blank");
     }
 
+    #[test]
+    fn an_address_leaves_out_only_what_says_nothing() {
+        for (url, site, rest) in [
+            ("https://a.example/", "a.example", ""),
+            ("https://a.example:8443/b?c#d", "a.example:8443", "/b?c#d"),
+            (
+                "https://a.example/?q=http://b.example/",
+                "a.example",
+                "/?q=http://b.example/",
+            ),
+            // Not encrypted: said, unless it never leaves this computer.
+            ("http://a.example/b", "http://a.example", "/b"),
+            ("http://localhost:3000/b", "localhost:3000", "/b"),
+            ("http://app.localhost/", "app.localhost", ""),
+            ("http://127.0.0.1:80/", "127.0.0.1:80", ""),
+            ("http://[::1]:3000/", "[::1]:3000", ""),
+            ("http://[::1]/", "[::1]", ""),
+            (
+                "http://127.0.0.1.evil.example/",
+                "http://127.0.0.1.evil.example",
+                "",
+            ),
+            (
+                "http://localhost.evil.example/",
+                "http://localhost.evil.example",
+                "",
+            ),
+            // An opener's origin.
+            ("https://a.example", "a.example", ""),
+            ("file:///home/a.html", "", "file:///home/a.html"),
+            ("chrome://gpu/", "chrome://gpu", ""),
+            ("about:blank", "", "about:blank"),
+            (
+                "data:text/html,https://a.example/",
+                "",
+                "data:text/html,https://a.example/",
+            ),
+            ("blob:https://a.example/1", "", "blob:https://a.example/1"),
+        ] {
+            assert_eq!(address_parts(url), (site, rest), "{url}");
+        }
+    }
+
     #[gpui::test]
     fn glass_reaches_the_window_ground_only(cx: &mut TestAppContext) {
         let (chrome, cx) = cx.add_window_view(|window, cx| {
@@ -3290,8 +3529,6 @@ mod tests {
             assert_eq!(chrome.look().ink_3, c.ink_3.into());
             assert_eq!(chrome.current_ground().a, 1.0);
             assert_eq!(chrome.glass_shown, Some(true));
-            let color = active_space(&chrome.state).color.clone();
-            assert_eq!(chrome.space_icon(&color), chrome.theme.focus(&color));
 
             let mut state = chrome.state.clone();
             state.compact = true;
@@ -3303,7 +3540,6 @@ mod tests {
             chrome.set_state(state, cx);
             assert_eq!(chrome.ground_opacity(), 1.0);
             assert_eq!(chrome.ground_look().ink_3, c.ink_3.into());
-            assert_eq!(chrome.space_icon(&color), chrome.theme.space(&color));
         });
         cx.run_until_parked();
         chrome.read_with(cx, |chrome, _| assert_eq!(chrome.glass_shown, Some(false)));

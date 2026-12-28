@@ -106,6 +106,16 @@ async fn reports_the_content_card_bounds(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_page_lies_below_its_bar(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["a.example"]), cx).await;
+    let (x, y, width, height) = card(&h);
+    h.cx.simulate_keystrokes("ctrl-w");
+    let bar = Theme::default().size.page_bar_height;
+    // Without a tab there is no bar, and the area is the whole card.
+    assert_eq!(card(&h), (x, y - bar, width, height + bar));
+}
+
+#[gpui::test]
 async fn command_bar_navigates_to_a_typed_url(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["example.com"]), cx).await;
     h.cx.simulate_keystrokes("ctrl-l");
@@ -487,8 +497,8 @@ async fn split_with_from_the_command_bar_shows_two_slots(cx: &mut TestAppContext
 
     let (x, _, width, _) = card(&h);
     let (left, right) = (h.bounds("split-left"), h.bounds("split-right"));
-    let gap = 8.0;
-    let half = (width - gap) / 2.0;
+    // Between the pages: the 8 px gap and the edges of both cards.
+    let half = (width - 10.0) / 2.0;
     assert!((f32::from(left.origin.x) - x).abs() < 0.5, "{left:?}");
     assert!((f32::from(left.size.width) - half).abs() < 0.5, "{left:?}");
     assert!(
@@ -511,7 +521,7 @@ async fn dragging_the_divider_sends_the_ratio(cx: &mut TestAppContext) {
     state.apply(split(&a, &b, 0.5)).unwrap();
     let mut h = open(state, cx).await;
     let (x, y, width, height) = card(&h);
-    let gap = 8.0;
+    let gap = 10.0;
     let divider = h.bounds("split-divider");
     assert!(divider.size.width >= px(28.), "{divider:?}");
     let at = |ratio: f32| {
@@ -1383,6 +1393,75 @@ async fn a_dialog_in_the_other_half_waits_until_its_tab_is_activated(cx: &mut Te
     h.cx.simulate_keystrokes("ctrl-tab");
     assert_eq!(h.user_commands().last(), Some(&activate(&ids[0])));
     assert!(dialog_focused(&mut h, &ids[0]));
+}
+
+#[gpui::test]
+async fn the_bar_shows_the_address_and_opens_the_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example/long/path"]), cx).await;
+    let (address, host) = (h.bounds("address"), h.bounds("address-host"));
+    let (_, y, _, _) = card(&h);
+    assert!(f32::from(address.bottom()) <= y, "above the page");
+    assert!(host.size.width > px(0.) && address.contains(&host.center()));
+    click(&mut h, "address".into());
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("enter");
+    let input = "https://a.example/long/path".into();
+    assert_eq!(h.user_commands(), [Command::Navigate { input }]);
+    // Without a tab there is no page to act on.
+    h.cx.simulate_keystrokes("ctrl-w");
+    assert!(h.cx.debug_bounds("address").is_none());
+}
+
+#[gpui::test]
+async fn a_long_host_stays_inside_the_address(cx: &mut TestAppContext) {
+    let url = format!("{}.example/{}", "sub.".repeat(60), "p".repeat(300));
+    let mut h = open(state_with_tabs(&[&url]), cx).await;
+    let (address, host) = (h.bounds("address"), h.bounds("address-host"));
+    assert!(host.right() <= address.right(), "{host:?} in {address:?}");
+    let (x, _, width, _) = card(&h);
+    let shield = h.bounds("shield");
+    assert!(f32::from(shield.right()) <= x + width, "{shield:?}");
+}
+
+#[gpui::test]
+async fn in_split_view_each_page_has_its_own_bar(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[1])).unwrap();
+    let mut h = open(state, cx).await;
+    let (left, right) = (h.bounds("split-left"), h.bounds("split-right"));
+    let (own, other) = (h.bounds("address"), h.bounds("address-other"));
+    assert!(own.left() > right.left() && own.bottom() <= right.top());
+    assert!(other.right() < left.right() && other.bottom() <= left.top());
+    // A button on the other half means that half's page.
+    click(&mut h, "reload-other".into());
+    assert_eq!(h.user_commands(), [activate(&ids[0]), Command::Reload]);
+    h.sent.borrow_mut().clear();
+    // Its address opens the command bar with that address.
+    click(&mut h, "address-other".into());
+    assert!(h.bar_open());
+    h.cx.simulate_keystrokes("enter");
+    let input = "https://b.example/".into();
+    assert_eq!(
+        h.user_commands(),
+        [activate(&ids[1]), Command::Navigate { input }]
+    );
+    // From the keyboard too, without the click that activates a half.
+    h.sent.borrow_mut().clear();
+    click(&mut h, "back".into());
+    h.cx.simulate_keystrokes("ctrl-tab enter");
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    h.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    assert_eq!(
+        h.user_commands(),
+        [
+            Command::GoBack,
+            activate(&ids[0]),
+            activate(&ids[1]),
+            Command::GoBack
+        ]
+    );
 }
 
 #[gpui::test]

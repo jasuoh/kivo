@@ -13,13 +13,14 @@
 
 ## Principles
 
-1. **Dark-first and calm.** One dark ground; colour comes only from the active space.
+1. **Daylight and calm.** One light ground in the colour of the active space; nothing else is coloured.
 2. **The page is the hero.** The web page sits in a floating rounded card; the sidebar is part of
    the ground, not a separate panel. No borders between sidebar and ground.
-3. **Navigation recedes.** Active tab = a neutral light fill and brighter text, never a coloured pill.
-4. **Keyboard-first.** Everything the mouse does has a shortcut or a keyboard path; frequent
+3. **You always see where you are.** Every page has its address on top, also side by side.
+4. **Navigation recedes.** Active tab = a neutral light fill and stronger text, never a coloured pill.
+5. **Keyboard-first.** Everything the mouse does has a shortcut or a keyboard path; frequent
    keyboard actions never animate.
-5. **Patterns, not brands.** Vertical tabs, spaces, compact mode and a command bar are common
+6. **Patterns, not brands.** Vertical tabs, spaces, compact mode and a command bar are common
    patterns; we never copy another browser's name, logo, icons or artwork.
 
 ## Colour (`[color]`)
@@ -27,32 +28,34 @@
 | Token | Default | Use |
 |---|---|---|
 | space colour | from `State` (`#rrggbb`) | ground tint, space icon, focus ring, cursor |
-| `base`, `ground_tint` | `#0e0f11`, 0.14 | ground = `base` mixed with the space colour by `ground_tint` (sRGB mix): window and sidebar |
-| `ink` | `#ededf0` | primary text, active tab title |
-| `ink_2` | `#b4b5bb` | tab titles, icons at rest |
-| `ink_3` | `#8b8d94` | hints, captions, URLs (≥ 4.5:1 on the ground) |
-| `fill_hover` | white 6 % | hover on rows and icon buttons, pinned tiles at rest |
-| `fill_active` | white 11 % | active tab row, selected suggestion, letter tiles |
-| `pinned_active`, `pinned_edge` | white 13 %, white 20 % | the active pinned tile: fill and 1 px inner edge |
-| `line` | white 8 % | the only divider and the card/overlay edge; 1 px |
-| `card` | `#17181b` | content card (behind the page) |
-| `overlay` | `#1d1e22` | command bar, toast |
-| `focus_white` | 0.4 | focus ring = space colour mixed with white |
-| `danger` | `#f0766a` | error toast marker only |
-| `shadow` | black 35 % | the one shadow level of the card and the command bar |
+| `base`, `ground_tint` | `#f7f6fa`, 0.25 | ground = `base` mixed with the space colour by `ground_tint` (sRGB mix): window and sidebar |
+| `ink` | `#1d1b24` | primary text, active tab title, the host in an address |
+| `ink_2` | `#3f3c4a` | tab titles, icons at rest |
+| `ink_3` | `#5b5868` | hints, captions, URLs (≥ 4.5:1 on the ground) |
+| `fill_hover` | white 42 % | on the ground: hover on rows and icon buttons, pinned tiles at rest |
+| `fill_active` | white 82 % | on the ground: active tab row, active space |
+| `surface_hover`, `surface_active` | ink 5 %, ink 9 % | the same on `card` and `overlay`: page bar, selected suggestion, buttons; letter tiles everywhere |
+| `pinned_active`, `pinned_edge` | white 90 %, violet black 20 % | the active pinned tile: fill and 1 px inner edge |
+| `line` | violet black 13 % | the only divider and the card/overlay edge; 1 px |
+| `card` | `#fbfafd` | content card: the page bar, and behind the page |
+| `overlay` | `#ffffff` | command bar, toast |
+| `focus_ink` | 0.45 | space colour mixed with `ink`: focus ring, space icons, cursor, ring of the active half |
+| `danger` | `#c8402f` | error toast marker only |
+| `shadow` | violet black 16 % | the one shadow level of the card and the command bar |
+| `scrim` | ink 35 % | over what a dialog, a question or the Vim keys keep from the pointer |
 | `space_palette` | teal `#4f9d8a`, amber `#d0894b`, blue `#5b8def`, rose `#c46b8f`, olive `#8a9a5b`, violet `#9a7fe0`, sky `#5aa9c9`, ochre `#c9a04a` | the "new space" cycle; users may pick any `#rrggbb` |
 
 **Glass** (`State::glass`, on by default; "Turn off window transparency" in the command bar):
-the window ground is drawn at `glass_opacity` (0.87), so the desktop shows faintly around the
-card and in the sidebar. In the sidebar `ink_2` and `ink_3` become `glass_ink_2` (`#d2d3d9`) and
-`glass_ink_3` (`#c0c2c9`), and space icons take the lighter focus colour: for the built-in palette
-text keeps 4.5:1 and icons 3:1 even over a white desktop (tested in `theme.rs`). KDE Plasma
+the window ground is drawn at `glass_opacity` (0.94), so the desktop shows faintly around the
+card and in the sidebar. In the sidebar `ink_2` and `ink_3` become `glass_ink_2` (`#33303d`) and
+`glass_ink_3` (`#45424f`): for the built-in palette text keeps 4.5:1 and icons 3:1 even over a
+black desktop (tested in `theme.rs`). KDE Plasma
 blurs the desktop behind the window (`blur.rs` asks for it, also under XWayland); elsewhere it
 shows through sharp, and without a compositor the ground looks solid. The card, the command bar,
 dialogs and the compact sidebar overlay stay opaque: pages never let the desktop through.
 
-Saturated colour covers under 5 % of the chrome's pixels: the ground tint, the space icon and
-the focus ring.
+Saturated colour covers under 5 % of the chrome's pixels: the space icon and the focus ring. The
+ground is a pale tint.
 
 ## Typography (`[font]`)
 
@@ -77,12 +80,20 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   `row_gap` 2 px, `favicon` 16 px, 8 px between favicon and title. Icon buttons `icon_button`
   28 × 28 px with `icon` 16 px icons.
 - Compact mode: the sidebar is hidden; a `compact_edge` (8 px) strip at the window's left edge
-  slides it in as an overlay over the card. Split view: two slots with an 8 px gap; the divider's
-  hit area is 28 px (`icon_button`), centred on the gap.
+  slides it in as an overlay over the card. Split view: two cards with an 8 px gap that shows the
+  ground; the active one has a `focus_ring` wide ring in the focus colour. The divider's hit area is
+  28 px (`icon_button`), centred on the gap.
 - Content card: `card_margin` 8 px from the window edges (0 on the sidebar side, the sidebar
-  padding gives the gap), `radius.card` 10 px, 1 px `line` edge, one shadow (0 8 px 24 px `shadow`).
-  The card is the slot of the web view; its inner bounds are sent as `ContentBounds`.
-- Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 10 (cards, pinned
+  padding gives the gap), `radius.card` 12 px, 1 px `line` edge, one shadow (0 8 px 24 px `shadow`).
+  Below the page bar the card is the slot of the web view, whose bottom corners are round like the
+  card's; the bounds of that area are sent as `ContentBounds`.
+- Page bar: `page_bar_height` 42 px on top of every page, on `card` with a `line` below: back, forward
+  and reload, the address, the bookmark star (web pages only) and blocking with its count
+  (`small`, `ink_2`). The address is the host (`row`, medium, `ink`) and the path (`ink_3`), without
+  `https://`; `http://` stays, except on this computer. Too little room cuts the path first, then
+  the start of the host, never its end. A click opens the command bar. In split view both halves have
+  one, and a button means the page below it.
+- Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 12 (cards, pinned
   tiles), `overlay` 12 (command bar, toast).
 - Pinned tabs: a `pinned_columns` (4) column grid of `pinned_tile_height` 44 px tiles,
   `pinned_gap` 6 px, a `pinned_icon` (20 px) favicon centred. The tab's title shows as a tooltip
@@ -101,7 +112,7 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Link hints (`f`, `F` in Vim mode): one label at the top left corner of every link, button and field
   in view, on `overlay` with a `line` edge and `radius.small` (`small`, medium, `ink`, capitals; the
   letters already typed in `ink_3`). They stay inside the card and take no clicks. No animation.
-- Vim mode keys (`?`): a panel as wide as the command bar, centred over the card on a `shadow` scrim;
+- Vim mode keys (`?`): a panel as wide as the command bar, centred over the card on a `scrim`;
   keys in `ink`, what they do in `ink_2`. No animation.
 - Context menu of a page: at the pointer, inside the window, at least as wide as the sidebar, on `overlay` with
   a `line` edge, `radius.overlay` and the card's shadow. Entries are `icon_button` high (`row`), without
@@ -123,9 +134,8 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   choice is a neutral `fill_active` without an edge, the others have a `line` edge; the switch is in
   the focus colour while on. No animation. The settings button is at the right end of the space
   switcher.
-- Bookmark indicator: a star icon button after Reload in the navigation row, only for web
-  pages; outlined when the page is not bookmarked, filled when it is (no colour). Ctrl+D or a
-  click toggles it.
+- Bookmark indicator: the star in the page bar, outlined when the page is not bookmarked, filled when
+  it is (no colour). Ctrl+D or a click toggles it.
 
 ## Icons
 
