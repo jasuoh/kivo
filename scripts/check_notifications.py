@@ -121,8 +121,10 @@ def run(session: Path, bus: Path, log: Path, shots: Path | None) -> None:
 
     key("ctrl+comma", 1)
     shot("settings")
-    # "Remove", then back to the page.
-    click(995, 560)
+    # "Remove" is the third control from the end, whatever settings are above it.
+    for _ in range(3):
+        key("shift+Tab")
+    key("space")
     key("Escape", 1)
     wait("the session file keeps the site", lambda: not saved())
     check("removed in the settings, it can ask again", answered("permission", "p") == "default")
