@@ -1597,6 +1597,47 @@ async fn an_outdated_build_shows_a_notice_until_it_is_dismissed(cx: &mut TestApp
     assert!(h.cx.debug_bounds("build-outdated").is_none());
 }
 
+fn set_new_version(h: &mut Harness<'_>, version: Option<&str>) {
+    let new = version.map(|v| (v.to_owned(), format!("https://releases.example/{v}")));
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |c, cx| c.set_new_version(new, cx)));
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn a_new_version_shows_a_notice_with_its_page(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    h.cx.simulate_accessibility_activation();
+    set_build_outdated(&mut h, true);
+    assert!(h.cx.debug_bounds("new-version-page").is_none());
+    click(&mut h, "build-outdated-dismiss".into());
+    // News for the user, although the notice about the age was dismissed.
+    set_new_version(&mut h, Some("0.2.0"));
+    let json =
+        h.cx.update(|window, _| window.debug_a11y_tree_json())
+            .expect("a11y tree built");
+    assert!(json.contains("Suvo 0.2.0 is out"), "{json}");
+    click(&mut h, "new-version-page".into());
+    assert_eq!(
+        h.user_commands(),
+        [Command::NewTab {
+            input: Some("https://releases.example/0.2.0".into())
+        }]
+    );
+    click(&mut h, "build-outdated-dismiss".into());
+    // The next day finds the same: dismissed stays dismissed, until there is another one.
+    set_new_version(&mut h, Some("0.2.0"));
+    assert!(h.cx.debug_bounds("build-outdated").is_none());
+    set_new_version(&mut h, Some("0.3.0"));
+    assert!(h.cx.debug_bounds("build-outdated").is_some());
+    set_build_outdated(&mut h, false);
+    set_new_version(&mut h, None);
+    assert!(
+        h.cx.debug_bounds("build-outdated").is_none(),
+        "switched off"
+    );
+}
+
 fn set_downloads(
     h: &mut Harness<'_>,
     downloads: Vec<Download>,
@@ -1693,8 +1734,9 @@ fn shown(h: &mut Harness<'_>, selector: &'static str) -> bool {
 async fn the_first_run_screen_is_done_by_keyboard_alone(cx: &mut TestAppContext) {
     let mut h = open(first_run(), cx).await;
     assert!(shown(&mut h, "onboarding"));
-    // It starts on the mode; Tab goes to the search engine, then to security updates.
-    h.cx.simulate_keystrokes("right tab down down tab space enter");
+    // It starts on the mode; Tab goes to the search engine, then to security updates
+    // and new versions.
+    h.cx.simulate_keystrokes("right tab down down tab space tab space enter");
     assert_eq!(
         h.user_commands(),
         [
@@ -1706,6 +1748,7 @@ async fn the_first_run_screen_is_done_by_keyboard_alone(cx: &mut TestAppContext)
                 engine: SearchEngine::Brave
             },
             Command::SetSecurityUpdates { enabled: true },
+            Command::SetNewVersions { enabled: true },
             Command::FinishOnboarding,
         ]
     );
@@ -1733,7 +1776,7 @@ async fn the_first_run_screen_keeps_the_defaults_on_enter(cx: &mut TestAppContex
     assert!(!shown(&mut h, "onboarding"));
     assert!(h.cx.update(|window, _| page.is_focused(window)));
     let state = h.state.borrow();
-    assert!(!state.developer_mode && !state.security_updates);
+    assert!(!state.developer_mode && !state.security_updates && !state.new_versions);
     assert_eq!(state.search_engine, SearchEngine::DuckDuckGo);
 }
 
@@ -1744,12 +1787,14 @@ async fn the_first_run_screen_works_with_the_mouse(cx: &mut TestAppContext) {
         "mode-developer",
         "engine-Kagi",
         "security-updates",
+        "new-versions",
         "settings-done",
     ] {
         click(&mut h, control.into());
     }
     let state = h.state.borrow().clone();
     assert!(state.developer_mode && state.security_updates && !state.onboarding);
+    assert!(state.new_versions);
     assert_eq!(state.search_engine, SearchEngine::Kagi);
     assert!(!shown(&mut h, "onboarding"));
 }

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyView, App, ClipboardItem, Context, DispatchPhase, Entity, Focusable as _, IntoElement,
-    MouseButton, MouseUpEvent, Render, Subscription, Window, canvas, div, prelude::*,
+    MouseButton, MouseUpEvent, Render, Subscription, Task, Window, canvas, div, prelude::*,
 };
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
@@ -49,6 +49,10 @@ const DISCARD_CHECK_MAX: Duration = Duration::from_secs(30);
 
 /// How often the age of the running build is checked (#29).
 const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How often to ask for new versions, and how long to wait after a failure (say, no network yet).
+const VERSION_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
+const VERSION_RETRY: Duration = Duration::from_secs(60 * 60);
 
 struct Page {
     view: Entity<WebView>,
@@ -143,6 +147,8 @@ pub struct Browser {
     filters_date: Option<String>,
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
+    /// Asks for new versions while the user wants that; dropping it stops a running request.
+    version_check: Option<Task<()>>,
     _subscriptions: [Subscription; 10],
 }
 
@@ -318,6 +324,7 @@ impl Browser {
             filter_lists,
             filters_date,
             updating_filters: false,
+            version_check: None,
             _subscriptions: [
                 commands,
                 exit_fullscreen,
@@ -531,6 +538,41 @@ impl Browser {
             }
         })
         .detach();
+    }
+
+    /// Follows the "New versions" switch (#191): on asks now and then once a day, off stops at once.
+    fn check_new_versions(&mut self, cx: &mut Context<Self>) {
+        if !self.state.new_versions {
+            if self.version_check.take().is_some() {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_new_version(None, cx));
+            }
+            return;
+        }
+        if self.version_check.is_some() {
+            return;
+        }
+        self.version_check = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let pause = match crate::new_version::check().await {
+                    Ok(new) => {
+                        let told = this.update(cx, |this, cx| {
+                            this.chrome
+                                .update(cx, |chrome, cx| chrome.set_new_version(new, cx));
+                        });
+                        if told.is_err() {
+                            break;
+                        }
+                        VERSION_CHECK
+                    }
+                    Err(error) => {
+                        eprintln!("app: cannot look for a new version: {error}");
+                        VERSION_RETRY
+                    }
+                };
+                cx.background_executor().timer(pause).await;
+            }
+        }));
     }
 
     /// Drops the pages that have been hidden for `discard_after` and that nothing keeps
@@ -1708,6 +1750,7 @@ impl Browser {
             .collect();
         // Taking an opt-in back stops its requests now, not only at the next start.
         suvo_webview::set_component_opt_ins(crate::component_opt_ins(&self.state));
+        self.check_new_versions(cx);
         if self.state.protected_content {
             self.protected.close_all();
         }

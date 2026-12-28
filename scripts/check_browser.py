@@ -12,6 +12,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     session      the session is saved while a page changes its title ten times a second
     keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
     link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
+    version      GitHub (here the check's server) is asked for new versions only while the switch in
+                 the settings is on
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -204,6 +206,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", "/tracker.js?redirected")
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif path == "/releases":
+            self.answer('[{"tag_name": "v99.0.0"}]', "application/json")
         elif path == "/good.svg":
             self.answer("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
                         "image/svg+xml")
@@ -305,7 +309,7 @@ class Browser:
              "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
         env = self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
-                   GOOGLE_API_KEY="check-browser")
+                   GOOGLE_API_KEY="check-browser", SUVO_RELEASES_URL=f"{base}/releases")
         with self.log.open("wb") as log:
             self.process = subprocess.Popen([args.binary, *args.extra], env=env, stdout=log,
                                             stderr=log, start_new_session=True)
@@ -515,6 +519,30 @@ def link(browser: Browser, site: Site) -> None:
     browser.wait("the link opens in the running window", lambda: site.count("/color?123456&b=1"))
     run_tool(package / "menu-entry.sh", "--remove")
     check("the entry is gone", not entry.exists())
+
+
+def version(browser: Browser, site: Site) -> None:
+    def switch() -> None:
+        # The first control has the focus; "New versions" is the fourth.
+        browser.key("ctrl+comma")
+        time.sleep(0.5)
+        for key in ["Tab", "Tab", "Tab", "space"]:
+            xdotool("key", key)
+            time.sleep(0.1)
+        xdotool("key", "Escape")
+
+    def is_on() -> bool:
+        return json.loads(browser.session_file.read_text()).get("newVersions", False)
+
+    browser.wait("the page is on screen", lambda: site.count("/beat/plain?visible"))
+    time.sleep(3)
+    check("no question while the switch is off", not site.count("/releases"))
+    switch()
+    browser.wait("the switch is on", is_on)
+    browser.wait("the question for new versions", lambda: site.count("/releases"))
+    switch()
+    browser.wait("the switch is off again", lambda: not is_on())
+    check("one question in between", site.count("/releases") == 1)
 
 
 def complete_files(browser: Browser) -> int:
@@ -894,6 +922,7 @@ CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
     link: ["/plain"],
+    version: ["/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
     keys: ["/keys?first", "/keys?use"],
     download: ["/link"],

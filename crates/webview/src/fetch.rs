@@ -1,7 +1,8 @@
 //! Downloads one file for the app itself, not for a page (#82), through Chromium's network
 //! stack: its certificate checks and the user's proxy apply. No cookies or logins are sent or
 //! stored, nothing is cached and redirects are not followed. Runs only when the app calls
-//! [`fetch`], which it does only for a user's command (decision 0003).
+//! [`fetch`], which it does only for a user's command (decision 0003) or
+//! while a switch of the user is on (#191).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
