@@ -472,7 +472,11 @@ impl Browser {
         // a dialog of its own: it takes only the focus that the closed page had.
         if sign_in_had_focus && !self.sign_in_focused(window, cx) {
             self.rest_focus(window, cx);
-        } else if had_focus && !sign_in_had_focus {
+        } else if had_focus
+            && !sign_in_had_focus
+            // `sync` closed a tab's menu: no page gets the keys meant for it.
+            && !self.chrome.read(cx).is_focus_resting(window)
+        {
             self.focus_active(window, cx);
         } else {
             self.chrome
@@ -488,6 +492,8 @@ impl Browser {
             while let Some(args) = relaunches.next().await {
                 let urls = crate::relaunch_urls(args);
                 let updated = this.update_in(cx, |this, window, cx| {
+                    this.chrome
+                        .update(cx, |chrome, cx| chrome.close_tab_menu(window, cx));
                     for url in urls {
                         this.on_command(Command::NewTab { input: Some(url) }, window, cx);
                     }
@@ -1526,7 +1532,7 @@ impl Browser {
     }
 
     /// Whether the user is typing into a sign-in on screen, or comes back to it from the command
-    /// bar.
+    /// bar or a tab's menu.
     fn sign_in_focused(&self, window: &Window, cx: &App) -> bool {
         let visible = visible_tabs(&self.state);
         self.dialogs.iter().any(|(id, dialog)| {

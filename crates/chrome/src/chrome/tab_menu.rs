@@ -24,7 +24,7 @@ pub(super) struct TabMenu {
     entries: Vec<Entry>,
     selected: Option<usize>,
     focus: FocusHandle,
-    return_focus: Option<FocusHandle>,
+    pub(super) return_focus: Option<FocusHandle>,
     /// The active tab and the split the entries were made for.
     made_for: (Option<String>, Option<Split>),
 }
@@ -142,6 +142,11 @@ impl Chrome {
         if self.confirm.is_some() || self.bar.is_some() || !menu.focus.is_focused(window) {
             self.finish_tab_menu(None, window, cx);
         }
+    }
+
+    /// Closes the menu before the app carries out what the user asked for elsewhere.
+    pub fn close_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_tab_menu(None, window, cx);
     }
 
     pub(super) fn finish_tab_menu(

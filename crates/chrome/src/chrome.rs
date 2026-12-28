@@ -751,8 +751,7 @@ impl Chrome {
         }
     }
 
-    /// Whether keyboard focus is on one of the controls of `tab_id`'s dialog, or goes there when
-    /// the command bar closes.
+    /// Whether one of the controls of `tab_id`'s dialog has the focus ([`Chrome::has_focus`]).
     pub fn is_dialog_focused(&self, tab_id: &str, window: &Window, cx: &App) -> bool {
         self.dialog_ui.get(tab_id).is_some_and(|ui| {
             [
@@ -1012,8 +1011,7 @@ impl Chrome {
     }
 
     /// Gives `target` (a page's view, or the chrome if no page is shown) the keyboard focus, or
-    /// leaves it for when the open command bar closes. An open tab menu keeps it too, and gives it
-    /// back to what had it before.
+    /// leaves it for when the open command bar or tab menu closes.
     pub fn give_focus(
         &mut self,
         target: &FocusHandle,
@@ -1025,17 +1023,21 @@ impl Chrome {
             return;
         }
         // Not after a page ended a sign-in: only the user ends that rest.
-        if let Some(bar) = &mut self.bar
-            && bar.return_focus.as_ref() != Some(&self.resting)
-        {
-            bar.return_focus = Some(target.clone());
+        let bar = self.bar.as_mut().map(|bar| &mut bar.return_focus);
+        let menu = self.tab_menu.as_mut().map(|menu| &mut menu.return_focus);
+        for return_focus in bar.into_iter().chain(menu) {
+            if return_focus.as_ref() != Some(&self.resting) {
+                *return_focus = Some(target.clone());
+            }
         }
     }
 
-    /// Whether `handle` has the keyboard focus, or gets it when the command bar closes.
+    /// Whether `handle` has the keyboard focus, or gets it when the command bar or tab menu closes.
     pub fn has_focus(&self, handle: &FocusHandle, window: &Window) -> bool {
-        let returns = |bar: &Bar| bar.return_focus.as_ref() == Some(handle);
-        handle.is_focused(window) || self.bar.as_ref().is_some_and(returns)
+        let bar = self.bar.as_ref().map(|bar| &bar.return_focus);
+        let menu = self.tab_menu.as_ref().map(|menu| &menu.return_focus);
+        let mut later = bar.into_iter().chain(menu).flatten();
+        handle.is_focused(window) || later.any(|return_focus| return_focus == handle)
     }
 
     /// Focus is going to `tab_id`'s page (the app calls this when it focuses a page): if the
@@ -1062,8 +1064,7 @@ impl Chrome {
         self.give_focus(&self.resting.clone(), window, cx);
     }
 
-    /// Whether the focus is where [`Chrome::rest_focus`] put it, or goes back there when the
-    /// command bar closes.
+    /// Whether the focus is where [`Chrome::rest_focus`] put it ([`Chrome::has_focus`]).
     pub fn is_focus_resting(&self, window: &Window) -> bool {
         self.has_focus(&self.resting, window)
     }
@@ -1333,7 +1334,7 @@ impl Chrome {
             cx.stop_propagation();
             return;
         }
-        if self.bar.is_none()
+        if !self.overlay_has_keys()
             && self.is_focus_resting(window)
             && matches!(event.keystroke.key.as_str(), "tab" | "escape")
         {

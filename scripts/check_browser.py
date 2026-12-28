@@ -534,6 +534,14 @@ def link(browser: Browser, site: Site) -> None:
     run_tool("xdg-mime", "default", entry.name, "x-scheme-handler/http")
     run_tool("xdg-open", f"http://127.0.0.1:{site.server_address[1]}/color?123456&b=1")
     browser.wait("the link opens in the running window", lambda: site.count("/color?123456&b=1"))
+    # The menu of the first tab.
+    xdotool("mousemove", "100", "60", "click", "3", "sleep", "0.5")
+    run_tool("xdg-open", f"http://127.0.0.1:{site.server_address[1]}/opened")
+    browser.wait("the second link never opened", lambda: site.count("/beat/opened?visible"))
+    time.sleep(1)
+    xdotool("key", "c")
+    browser.wait("a link opened under the menu of a tab has no focus", lambda: site.count("/key?c"), 5)
+    check("a link has the focus, also after the menu of a tab", True)
     run_tool(package / "menu-entry.sh", "--remove")
     check("the entry is gone", not entry.exists())
 

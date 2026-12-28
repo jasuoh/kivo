@@ -2155,6 +2155,27 @@ async fn a_page_takes_no_key_from_a_tab_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_sign_in_ended_under_a_tab_menu_leaves_the_focus_at_rest(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    let row = h.bounds("tab-row-0").center();
+    h.cx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu") && dialog_focused(&mut h, &id));
+    h.chrome.update_in(h.cx, |c, window, cx| {
+        c.close_dialog(&id, cx);
+        c.rest_focus(window, cx);
+    });
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!shown(&mut h, "tab-menu"));
+    let chrome = h.chrome.clone();
+    assert!(h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window)));
+}
+
+#[gpui::test]
 async fn a_dialog_of_the_tab_shown_next_waits_for_the_command_bar(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
     let ids = tab_ids(&h);
