@@ -111,7 +111,20 @@ fn is_spoofing(c: char) -> bool {
     )
 }
 
-/// Page text (title, tooltip, status, dialog message) as plain text: control, bidi and
+/// The target of a link as plain text, without user info. That goes before the text is cut: cut
+/// inside it, the rest of a long name would look like the host.
+pub fn link_target(url: &str, max_chars: usize) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            plain_text(parsed.as_str(), max_chars)
+        }
+        _ => plain_text(url, max_chars),
+    }
+}
+
+/// Page text (title, tooltip, dialog message) as plain text: control, bidi and
 /// zero-width characters removed, whitespace runs collapsed to one space, at most `max_chars`.
 pub fn plain_text(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
@@ -246,6 +259,18 @@ pub(crate) fn dropped_files(paths: &[PathBuf]) -> Result<Vec<String>, DropRefuse
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_target_never_ends_inside_its_user_info() {
+        let name = "a".repeat(975);
+        let url = format!("https://{name}.www.bank.example:x@evil.example/");
+        assert_eq!(link_target(&url, 1000), "https://evil.example/");
+        assert_eq!(
+            link_target("mailto:me@a.example", 1000),
+            "mailto:me@a.example"
+        );
+        assert_eq!(link_target("https://a.example/x", 15), "https://a.examp");
+    }
 
     #[test]
     fn a_page_closes_only_a_tab_a_page_opened() {

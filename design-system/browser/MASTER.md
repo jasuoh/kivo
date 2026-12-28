@@ -114,6 +114,10 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Vim mode label: "Normal" or "Insert" at the bottom left of the active tab's slot, 8 px from its
   edges, on `overlay` with a `line` edge and `radius.small` (`small`, `ink_2`). It takes no clicks.
   Only while Vim mode is on, also in compact mode. No animation.
+- Link target: where the link under the pointer leads, at the same place as the Vim mode label and over it, on
+  the same surface, at most half of the slot wide. The address looks like the one in the page bar.
+  It takes no clicks, and goes to the bottom right if it would cover the link. No animation.
+- Tab rows scroll, and "New tab" stays in view below them. A tab that becomes the active one is scrolled into view.
 - Link hints (`f`, `F` in Vim mode): one label at the top left corner of every link, button and field
   in view, on `overlay` with a `line` edge and `radius.small` (`small`, medium, `ink`, capitals; the
   letters already typed in `ink_3`). They stay inside the card and take no clicks. No animation.
