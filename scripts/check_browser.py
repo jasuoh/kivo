@@ -10,6 +10,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
 
     environment  no child process has GOOGLE_API_KEY in its environment
     session      the session is saved while a page changes its title ten times a second
+    images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
     spaces       two downloads at once, in spaces with their own storage, both complete
@@ -70,6 +71,8 @@ PAGES = {
     "/plain": "<title>plain</title><script>const act = () => {}</script>" + BEAT,
     "/ticker": """<title>ticker</title><script>let i = 0; const act = () => {};
         setInterval(() => document.title = 'ticker ' + ++i, 100)</script>""" + BEAT,
+    "/color": """<body><script>const act = () => {};
+        document.body.style.background = '#' + location.search.slice(1)</script>""" + BEAT,
     "/link": f"""<title>link</title><a href=/file.bin target=_blank {FILL}>download</a>
         <script>const act = command => {{ if (command) document.title = command }}
         </script>""" + BEAT,
@@ -340,6 +343,20 @@ def session(browser: Browser, site: Site) -> None:
     check("the session is saved again and again while the title changes", True)
 
 
+COLORS = [0x0000C1, 0x0000C2, 0x0000C3, 0x0000C4, 0x0000C5, 0x0000C6]
+
+
+def images(browser: Browser, site: Site) -> None:
+    # More tabs than keep their image: each has lost it when the second round comes back to it.
+    browser.wait("the page never opened", lambda: screen_has(COLORS[0], 700, 400, 1, 1), 60)
+    for round_ in ("opened", "shown again"):
+        for color in COLORS[1:] + COLORS[:1]:
+            browser.key("ctrl+Tab")
+            browser.wait(f"page {color:06x} {round_}: not on the screen",
+                         lambda: screen_has(color, 700, 400, 1, 1), 10)
+    check("hidden pages are on the screen again when their tab is shown", True)
+
+
 def complete_files(browser: Browser) -> int:
     return sum(f.stat().st_size == FILE_SIZE for f in browser.home.glob("Downloads/*.bin"))
 
@@ -589,6 +606,7 @@ def portal_missing() -> str | None:
 CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
+    images: [f"/color?{color:06x}" for color in COLORS],
     download: ["/link"],
     spaces: ["/here?first", "/here?second"],
     navigated: ["/opener", "/plain"],

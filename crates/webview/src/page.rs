@@ -126,7 +126,8 @@ pub enum Event {
     DevicesInUse(Devices),
     /// A new document: what the last one asked for, and what it was allowed, is void.
     DevicesReset,
-    /// The page's renderer process crashed or was killed: the last frame stays until a reload.
+    /// The page's renderer process crashed or was killed: the last frame stays until a reload,
+    /// unless the image was freed ([`Page::release_frame`]).
     Crashed,
     /// CEF destroyed the browser (after [`Page::close`], or the page closed itself).
     Closed,

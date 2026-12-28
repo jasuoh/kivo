@@ -270,8 +270,9 @@ the browser.** Therefore:
     when a new document commits. Pinned tabs are discarded like the others.
 - **Images of hidden tabs.** Only the three tabs hidden last, and tabs with a pending JavaScript
   dialog or sign-in, keep the image of their page. The others free it (about 10 MB each in a 1280x800
-  window) and stay loaded: shown again, their card is empty until CEF has painted (about 50 ms). A tab
-  whose page crashed while its image was freed stays empty until a reload.
+  window) and stay loaded: shown again, their card is empty until CEF has painted (about 50 ms). It
+  stays empty for as long as the page cannot paint: while its script is busy, until a dialog that
+  opened after the image was freed is answered, and until a reload if the page crashed.
 - **External protocols** (`mailto:`, `magnet:`, …) are never handed to the operating system in
   M1.
 - **Context menus (#143)** are drawn by the chrome, never by CEF. A page that handles `contextmenu`

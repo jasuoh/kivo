@@ -44,10 +44,11 @@ Before and after in turns on that machine, with the same Chromium files (medians
 
 On 2026-12-23 `c000000` gave 484–496 MB (1 tab), 889–900 MB (20 tabs), 0.65–0.88 s warm and
 0.84–1.21 s cold on another machine (Xeon 2.8 GHz); on 2026-12-18 an earlier build gave 0.40–0.47 s
-and 0.48–0.58 s. Whether the disk cache was warm was not recorded for either. `8adf289` and `7850492`
-measured in turns on one machine were nearly the same: 0.53 and 0.54 s cold, 0.36 and 0.40 s warm,
-874 and 879 MB (20 tabs, cold start). So the browser did not cause the slower starts of 2026-12-23; an
-empty disk cache costs about as much, but that is not proven to be the cause.
+and 0.48–0.58 s, with cold outliers of 1.12–1.25 s. Whether the disk cache was warm was not recorded
+for either. `8adf289` and `7850492` measured in turns on one machine were nearly the same: 0.53 and 0.54 s cold, 0.36 and 0.40 s warm,
+874 and 879 MB (20 tabs, cold start). So the browser probably did not cause the slower starts of
+2026-12-23 (`c000000` itself was not measured again); an empty disk cache costs about as much, but that
+is not proven to be the cause.
 
 Without lists, the package of 2026-12-18 used 15–30 MB less PSS and was 342 MB / 111 MB.
 
@@ -135,9 +136,12 @@ runs; "loaded" and "discarded" come from the same runs:
 | 20 | loaded | 28 | 883–885 MB |
 | 20 | discarded after 5 s | 8 | 617–628 MB |
 
-With 20 tabs, discarding the 19 hidden ones ends their renderer processes and saves about
+Since #156 most hidden tabs have no image left to free: on 2026-12-28, with lists, 20 tabs used 725 MB
+loaded and 526 MB discarded (one run, 27 and 8 processes).
+
+In the runs of 2026-12-18, discarding the 19 hidden ones ended their renderer processes and saved about
 260 MB PSS (30 %); what is left is the browser, GPU and utility processes and the one visible
-tab. These runs were on a busier machine than the budget rows of that day (first paint 0.45–1.23 s).
+tab. These runs were on a busier machine than the other runs of that day (first paint 0.45–1.23 s).
 
 With 20 tabs there are 27 processes: one renderer per site plus browser,
 GPU, zygotes and utilities.
