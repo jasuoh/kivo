@@ -159,6 +159,40 @@ async fn enter_in_the_empty_bar_does_nothing(cx: &mut TestAppContext) {
     assert_eq!(h.user_commands(), [activate(&tab_ids(&h)[0])]);
 }
 
+fn retitle(h: &mut Harness<'_>, tab: usize, title: &str) {
+    let mut state = h.state.borrow().clone();
+    state.spaces[0].tabs[tab].title = title.into();
+    *h.state.borrow_mut() = state.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+}
+
+#[gpui::test]
+async fn a_page_cannot_change_what_enter_does_with_its_title(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-t");
+    h.cx.simulate_input("bank");
+    retitle(&mut h, 0, "bank");
+    h.cx.simulate_keystrokes("enter");
+    let input = Some("bank".into());
+    assert_eq!(h.user_commands(), [Command::NewTab { input }]);
+}
+
+#[gpui::test]
+async fn a_chosen_row_stays_chosen_when_a_page_changes_its_title(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    // Up and Shift+Tab start at the end, Tab and Down at the first row.
+    h.cx.simulate_keystrokes("ctrl-t up down down");
+    retitle(&mut h, 0, "another");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [activate(&ids[1])]);
+    h.cx.simulate_keystrokes("ctrl-t shift-tab tab enter");
+    assert_eq!(h.user_commands()[1..], [activate(&ids[0])]);
+    h.cx.simulate_keystrokes("ctrl-t tab enter");
+    assert_eq!(h.user_commands()[2..], [activate(&ids[0])]);
+}
+
 #[gpui::test]
 async fn new_space_then_switch_back_with_ctrl_1(cx: &mut TestAppContext) {
     let h = open(State::default(), cx).await;

@@ -81,22 +81,20 @@ pub fn new_space_command(state: &State, palette: &[String], isolated: bool) -> C
 /// Open tabs listed before the search row.
 const NAMED_TAB_ROWS: usize = 3;
 
-/// Whether `needle` (lower case) starts a word of a tab's title, or its host. One letter is no name.
+/// Whether a tab's title or host starts with `needle` (lower case). One letter is no name, and
+/// neither is the address a tab without a title shows.
 fn names_tab(needle: &str, title: &str, address: &str) -> bool {
-    let title = title.to_lowercase();
     let host = address.split_once("://").map_or(address, |(_, rest)| rest);
     let host = host.strip_prefix("www.").unwrap_or(host);
     needle.chars().nth(1).is_some()
         && (host.starts_with(needle)
-            || title
-                .match_indices(needle)
-                .any(|(at, _)| !title[..at].ends_with(char::is_alphanumeric)))
+            || (title != address && title.to_lowercase().starts_with(needle)))
 }
 
 /// The suggestions for `query`, best first, at most `limit`.
 ///
-/// Order: what was typed (open it as a URL or search for it), matching open tabs of every
-/// space, the active space's matching bookmarks, then `history` (the active space's matches,
+/// Order: what was typed (open it as a URL or search for it; up to [`NAMED_TAB_ROWS`] other tabs
+/// whose title or host starts with it come before a search), matching open tabs of every space, the active space's matching bookmarks, then `history` (the active space's matches,
 /// best first), each URL once, then matching actions, then "Split with …" for the active
 /// space's other tabs when the query starts with "split". An empty query lists the active
 /// space's tabs and all actions. Bookmark and history rows only ever open their URL: page
@@ -709,11 +707,11 @@ mod tests {
         let first =
             |query: &str, mode| suggestions(query, mode, &state, &[], &palette(), 200, 8)[0].kind;
         for mode in [BarMode::Navigate, BarMode::NewTab] {
-            for query in ["ru", "Rust", "programming lang", "rust-lang"] {
+            for query in ["ru", "Rust", "rust prog", "rust-lang"] {
                 assert_eq!(first(query, mode), SuggestionKind::Tab, "{query}");
             }
-            // Inside a word, one letter, more than the title says, and the tab one is on.
-            for query in ["ust", "r", "rust async", "exam", "https"] {
+            // Inside the title, one letter, more than the title says, and the tab one is on.
+            for query in ["program", "r", "rust async", "exam", "https"] {
                 assert_eq!(first(query, mode), SuggestionKind::Search, "{query}");
             }
             // An address is what was asked for.
@@ -721,6 +719,33 @@ mod tests {
         }
         let s = suggestions("rust", BarMode::Navigate, &state, &[], &palette(), 200, 8);
         assert_eq!(s[1].kind, SuggestionKind::Search, "one key further");
+        // The scheme is no name of a tab without a title, its host is.
+        let mut state = state_with_tabs();
+        state.spaces[0].tabs[0].title = String::new();
+        let first =
+            |query| suggestions(query, BarMode::NewTab, &state, &[], &palette(), 200, 8)[0].kind;
+        assert_eq!(first("https"), SuggestionKind::Search);
+        assert_eq!(first("rust"), SuggestionKind::Tab);
+    }
+
+    #[test]
+    fn at_most_three_tabs_come_before_the_search() {
+        let mut state = state_with_tabs();
+        for n in 1..=5 {
+            let mut tab = state.spaces[0].tabs[0].clone();
+            tab.id = format!("{n}");
+            tab.title = format!("Notes {n}");
+            state.spaces[0].tabs.push(tab);
+        }
+        let s = suggestions("notes", BarMode::NewTab, &state, &[], &palette(), 200, 8);
+        let labels: Vec<_> = s.iter().map(|s| s.label.as_str()).collect();
+        let search = "Search for \u{201c}notes\u{201d}";
+        assert_eq!(
+            labels,
+            [
+                "Notes 1", "Notes 2", "Notes 3", search, "Notes 4", "Notes 5"
+            ]
+        );
     }
 
     #[test]
