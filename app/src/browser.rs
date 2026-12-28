@@ -48,6 +48,9 @@ const DISCARD_CHECK_MAX: Duration = Duration::from_secs(30);
 /// How often the age of the running build is checked (#29).
 const BUILD_AGE_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
 
+const NO_FILE_DIALOG: &str =
+    "The file dialog could not be opened. Suvo needs xdg-desktop-portal for it.";
+
 struct Page {
     view: Entity<WebView>,
     _events: Subscription,
@@ -123,6 +126,8 @@ pub struct Browser {
     /// The open system file dialog, one at a time: the tab whose page asked, and where the choice
     /// goes (`None` once that page is gone).
     choosing: Option<(String, Option<FileChooser>)>,
+    /// The system's dialog for the folder of an extension is open.
+    choosing_extension: bool,
     /// This run's downloads (in memory only), shown in the sidebar.
     downloads: Downloads,
     /// The pages of tabs that a page opened only to download, by download id: the tab is gone,
@@ -302,6 +307,7 @@ impl Browser {
             history,
             save_scheduled: false,
             choosing: None,
+            choosing_extension: false,
             downloads: Downloads::default(),
             download_pages: HashMap::new(),
             filter_lists,
@@ -650,6 +656,10 @@ impl Browser {
             Effect::ClearHistory { .. } => {}
             Effect::UpdateFilterLists => {
                 self.update_filter_lists(cx);
+                return;
+            }
+            Effect::ChooseExtension => {
+                self.choose_extension(window, cx);
                 return;
             }
             Effect::Closed { tab_ids } => {
@@ -1309,12 +1319,45 @@ impl Browser {
                     }
                     (Err(error), _) => {
                         eprintln!("app: no file dialog: {error}");
-                        let notice = "The file dialog could not be opened. \
-                                      Suvo needs xdg-desktop-portal for it.";
-                        this.notify_user(notice, cx);
+                        this.notify_user(NO_FILE_DIALOG, cx);
                     }
                     // Cancelled, or the page is gone.
                     _ => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks for the folder of an unpacked extension and adds it (#94). It loads at the next start:
+    /// until then the settings show which pages it can read.
+    fn choose_extension(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.choosing_extension {
+            return;
+        }
+        self.choosing_extension = true;
+        let picked = crate::upload::choose_folder(suvo_chrome::x11_window(window));
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            this.update_in(cx, |this, window, cx| {
+                this.choosing_extension = false;
+                match picked {
+                    Ok(Some(folder)) => match (crate::extensions::read(&folder), folder.to_str()) {
+                        (Ok(info), Some(folder)) => {
+                            let folder = folder.to_owned();
+                            this.on_command(Command::AddExtension { folder, info }, window, cx);
+                        }
+                        (Err(error), _) => this.notify_user(error, cx),
+                        (_, None) => {
+                            this.notify_user("The folder's name is not valid UTF-8.", cx);
+                        }
+                    },
+                    Ok(None) => {}
+                    Err(error) => {
+                        eprintln!("app: no folder dialog: {error}");
+                        this.notify_user(NO_FILE_DIALOG, cx);
+                    }
                 }
             })
             .ok();

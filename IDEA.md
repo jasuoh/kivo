@@ -36,7 +36,7 @@ What can a user do with the first release? Write it as 3–6 steps someone can w
 
 Things we will not build for the first milestone, even if they are tempting.
 
-- Extensions (#93, #94, #97), password managers (#97), auto-update (#17). Sync and accounts: not planned (decision 0009).
+- Extensions other than for DevTools (#97), password managers (#97), auto-update (#17). Sync and accounts: not planned (decision 0009).
 - macOS (#18) and Windows (#152) builds.
 - Own Chromium fork (approach A) or own engine.
 - Any AI or crypto feature — ever.

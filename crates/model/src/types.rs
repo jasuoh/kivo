@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::devices::SiteDevices;
+use crate::extensions::{Extension, ExtensionInfo};
 use crate::input::SearchEngine;
 
 /// The full browser state: the chrome renders it after every change, the app saves it as the
@@ -36,6 +37,13 @@ pub struct State {
     /// Developer mode: the chrome shows the UI only developers need. Off: Everyday mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub developer_mode: bool,
+    /// The unpacked extensions the user added (#94). They load at the start of the browser, and only
+    /// in Developer mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<Extension>,
+    /// An extension that this run started with was removed: it runs until the next start.
+    #[serde(skip)]
+    pub extension_removed: bool,
     /// Vim mode: single keys scroll, search and switch tabs while a page has the focus. Off by
     /// default; written to the session only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -247,6 +255,17 @@ pub enum Command {
     /// Developer mode on, or Everyday mode.
     SetDeveloperMode {
         enabled: bool,
+    },
+    /// Let the user pick the folder of an unpacked extension; the app then adds it (#94).
+    ChooseExtension,
+    /// Sent by the app with what the folder's manifest says. Takes effect at the next start.
+    AddExtension {
+        folder: String,
+        info: ExtensionInfo,
+    },
+    /// Forget an extension; its folder stays. Takes effect at the next start.
+    RemoveExtension {
+        folder: String,
     },
     SetSearchEngine {
         engine: SearchEngine,

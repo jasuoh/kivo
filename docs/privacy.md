@@ -66,6 +66,13 @@ where extension code comes from: `--load-extension`, `--disable-extensions-excep
 `--install-isolated-web-app-from-url`, `--apps-gallery-url`, `--apps-gallery-update-url`,
 `--apps-gallery-download-url`. Each removal logs a `webview: ignoring --<switch>` line.
 
+**Switches for extensions (#94).** Only when the user added extensions and is in Developer mode, `app`
+then sets `--load-extension` itself, with their folders, and `--noerrdialogs`: without it Chromium
+reports an extension it refuses in its own window and does not start until that is closed. An
+extension's requests are its own: the shield checks them like a page's, also those of its service
+worker. With React, Vue and Redux DevTools (built from source, 2026-12-28) seven idle minutes named only
+loopback hosts (`scripts/check_network.py --idle 420 --extension …`).
+
 ## Disabled features
 
 | Feature | Reason | Defined in |

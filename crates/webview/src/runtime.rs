@@ -45,6 +45,16 @@ pub fn set_protected_content(allowed: bool) {
     PROTECTED_CONTENT.store(allowed, Ordering::SeqCst);
 }
 
+/// The extensions this start loads ([`set_extensions`]).
+static EXTENSIONS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The unpacked extensions the user added (#94), as absolute folders. Call before [`initialize`]:
+/// Chromium loads them only at start, into every storage. It splits the list at commas, so a
+/// folder with one in its path is left out.
+pub fn set_extensions(folders: Vec<PathBuf>) {
+    *EXTENSIONS.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+}
+
 /// Where [`relaunches`] delivers later launches' arguments; `None` until it is called.
 static RELAUNCHES: Mutex<Option<UnboundedSender<Vec<String>>>> = Mutex::new(None);
 
@@ -56,6 +66,17 @@ pub fn relaunches() -> Relaunches {
     let (tx, rx) = unbounded();
     *RELAUNCHES.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     Relaunches(rx)
+}
+
+/// Hands a page to the app like a later launch does: it opens as a tab.
+pub(crate) fn open_as_tab(url: String) {
+    if let Some(tx) = RELAUNCHES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        let _ = tx.unbounded_send(vec![url]);
+    }
 }
 
 /// Receives [`relaunches`].
@@ -215,11 +236,14 @@ fn new_app() -> App {
 /// through `OpenDevTools`, `--remote-debugging-port` is never set). Removed from the command line.
 const REMOTE_DEBUGGING_SWITCHES: &[&str] = &["remote-debugging-port", "remote-debugging-pipe"];
 
+/// Loads unpacked extensions; the only way CEF has. Its value is ours alone ([`set_extensions`]).
+const LOAD_EXTENSION: &str = "load-extension";
+
 /// Switches that would load or install code the browser did not choose (Trust: the browser, not
 /// whoever starts it, decides which extensions load; #92), or change where extension code is
 /// downloaded from. Names as in Chromium 158's `libcef.so`. Removed from the command line.
 const CODE_LOADING_SWITCHES: &[&str] = &[
-    "load-extension",
+    LOAD_EXTENSION,
     "disable-extensions-except",
     "load-apps",
     "load-and-launch-app",
@@ -262,6 +286,27 @@ fn apply_switches(command_line: &mut CommandLine) {
         command_line,
         suvo_hardening::switches_for(components::opt_ins()),
     );
+    let folders = EXTENSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(list) = extension_list(&folders) {
+        command_line.append_switch_with_value(
+            Some(&CefString::from(LOAD_EXTENSION)),
+            Some(&CefString::from(list.as_str())),
+        );
+        // Chromium reports an extension it refuses in a window of its own and starts only once the
+        // user closed it. With this it goes to the log.
+        command_line.append_switch(Some(&CefString::from("noerrdialogs")));
+    }
+}
+
+/// The value of [`LOAD_EXTENSION`] for `folders`; `None` when there is nothing to load.
+fn extension_list(folders: &[PathBuf]) -> Option<String> {
+    let list: Vec<&str> = folders
+        .iter()
+        .filter(|f| f.is_absolute())
+        .filter_map(|f| f.to_str())
+        .filter(|f| !f.contains(','))
+        .collect();
+    (!list.is_empty()).then(|| list.join(","))
 }
 
 /// Appends `switches`; a value replaces one already on the command line, except for
@@ -575,6 +620,17 @@ mod tests {
                 .to_string();
         assert!(features.starts_with("Foo,"), "{features}");
         assert!(features.contains("PreconnectToSearch"), "{features}");
+    }
+
+    #[test]
+    fn only_folders_chromium_reads_as_one_are_passed_on() {
+        let list = |folders: &[&str]| {
+            let folders: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
+            extension_list(&folders)
+        };
+        assert_eq!(list(&[]), None);
+        assert_eq!(list(&["relative", "/a,/evil"]), None);
+        assert_eq!(list(&["/a", "/a,/evil", "/b c"]).unwrap(), "/a,/b c");
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub enum Effect {
         space_id: String,
         range: HistoryRange,
     },
+    /// Ask for the folder of an extension and add it (`Command::AddExtension`); no state changes.
+    ChooseExtension,
     /// Download the filter lists (the app owns them); no state changes.
     UpdateFilterLists,
     /// Lay the content views out in this rectangle (logical pixels, relative to the window).
@@ -66,6 +68,8 @@ pub enum ModelError {
     InvalidBounds,
     NotBookmarkable,
     NothingToReopen,
+    ExtensionFolder,
+    ExtensionKnown,
 }
 
 impl fmt::Display for ModelError {
@@ -80,6 +84,11 @@ impl fmt::Display for ModelError {
             Self::InvalidBounds => write!(f, "Content bounds must be finite and not negative."),
             Self::NotBookmarkable => write!(f, "Only web pages can be bookmarked."),
             Self::NothingToReopen => write!(f, "No closed tab to reopen."),
+            Self::ExtensionFolder => write!(
+                f,
+                "An extension's folder needs a full path without a comma."
+            ),
+            Self::ExtensionKnown => write!(f, "This extension is already in the list."),
         }
     }
 }
@@ -122,6 +131,8 @@ impl Default for State {
             shared_storage: None,
             onboarding: false,
             developer_mode: false,
+            extensions: Vec::new(),
+            extension_removed: false,
             vim_mode: false,
             search_engine: SearchEngine::default(),
             site_devices: Vec::new(),
@@ -404,6 +415,15 @@ impl State {
             }
             Command::SetDeveloperMode { enabled } => {
                 self.developer_mode = enabled;
+                Ok(Effect::SendState)
+            }
+            Command::ChooseExtension => Ok(Effect::ChooseExtension),
+            Command::AddExtension { folder, info } => {
+                self.add_extension(folder, info)?;
+                Ok(Effect::SendState)
+            }
+            Command::RemoveExtension { folder } => {
+                self.remove_extension(&folder);
                 Ok(Effect::SendState)
             }
             Command::SetSearchEngine { engine } => {

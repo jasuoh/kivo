@@ -518,7 +518,8 @@ pub fn discarded_tabs(
         .collect()
 }
 
-/// A restored session as it starts: nothing is loading and nothing is blocked yet.
+/// A restored session as it starts: nothing is loading and nothing is blocked yet, and nothing is
+/// known about the extensions but their folders.
 pub fn restored(mut state: State) -> State {
     for space in &mut state.spaces {
         for tab in space.pinned.iter_mut().chain(&mut space.tabs) {
@@ -526,6 +527,11 @@ pub fn restored(mut state: State) -> State {
         }
     }
     state.shield.blocked_on_active_tab = 0;
+    for extension in &mut state.extensions {
+        extension.info = None;
+        extension.loaded = false;
+    }
+    state.extension_removed = false;
     state
 }
 

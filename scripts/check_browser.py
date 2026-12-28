@@ -243,7 +243,9 @@ class Site(http.server.ThreadingHTTPServer):
 class Browser:
     """The browser on a fresh profile whose tabs show `pages`, the first one active."""
 
-    def __init__(self, args, tmp: Path, site: Site, pages: list[str], storage: str | None):
+    def __init__(self, args, tmp: Path, site: Site, pages: list[str], storage: str | None,
+                 state: dict = {}):
+        """`state` adds to the session."""
         self.site = site
         self.home = tmp / "home"
         self.log = tmp / "stderr.txt"
@@ -267,7 +269,11 @@ class Browser:
             space["storage"] = storage
         self.session_file.write_text(json.dumps(
             {"activeSpaceId": "space", "compact": False, "spaces": spaces,
-             "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
+             "shield": {"enabled": True, "blockedOnActiveTab": 0}} | state))
+        self.start(args, tmp)
+
+    def start(self, args, tmp: Path) -> None:
+        """Starts the browser; again on the same profile after `stop`."""
         env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
                    GOOGLE_API_KEY="check-browser")

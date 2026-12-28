@@ -16,6 +16,9 @@ host that is not loopback (a UDP socket that sent nothing contacted nobody). It 
 nothing was proved: the typing did not reach both pages, `xdotool` is missing, the browser exited
 early, or its network log is missing, unreadable or lacks the keystroke requests to the local page.
 
+With --extension (an unpacked extension's folder; repeatable) it starts in Developer mode with them.
+Hosts that only the extensions' own requests name are listed as theirs and do not fail the check.
+
 It covers the hosts, URLs and socket addresses in Chromium's network log, not traffic Chromium
 does not log there (for example WebRTC media over UDP).
 
@@ -121,6 +124,22 @@ def silent_udp(events: list[dict], types: dict[str, int]) -> set[int]:
     return silent | ({wrapper[s] for s in silent if s in wrapper} - talking)
 
 
+def extension_hosts(net_log: Path) -> set[str]:
+    """The hosts that extensions sent requests to, and nothing else did."""
+    asked: dict[bool, set[str]] = {True: set(), False: set()}
+    for line in net_log.read_text().splitlines():
+        if '"initiator"' not in line:
+            continue
+        try:
+            params = json.loads(line.rstrip().rstrip(",")).get("params") or {}
+        except json.JSONDecodeError:
+            continue  # cut off, see `remote_hosts`
+        if isinstance(params.get("url"), str) and (host := host_of(params["url"])):
+            by_extension = str(params.get("initiator")).startswith("chrome-extension://")
+            asked[by_extension].add(host)
+    return asked[True] - asked[False]
+
+
 def remote_hosts(net_log: Path, own: str = "/typed") -> dict[str, str]:
     """Every non-loopback host in a Chromium network log, with the first value naming it.
 
@@ -187,7 +206,7 @@ def stop(browser: subprocess.Popen) -> None:
     browser.wait()
 
 
-def session(url: str) -> dict:
+def session(url: str, extensions: list[Path]) -> dict:
     """Two spaces: a shared one without tabs, and one with its own storage and `url` open."""
     tab = {"id": "tab", "url": url, "title": "", "favicon": None, "loading": False}
 
@@ -198,7 +217,9 @@ def session(url: str) -> dict:
 
     own = space("own", [tab]) | {"storage": str(uuid.uuid4())}
     return {"activeSpaceId": "shared", "compact": False, "spaces": [space("shared", []), own],
-            "shield": {"enabled": True, "blockedOnActiveTab": 0}}
+            "shield": {"enabled": True, "blockedOnActiveTab": 0},
+            "developerMode": bool(extensions),
+            "extensions": [{"folder": str(folder.resolve())} for folder in extensions]}
 
 
 def type_into_page(browser: subprocess.Popen, name: str) -> None:
@@ -226,7 +247,7 @@ def record(args: argparse.Namespace, tmp: Path) -> Path:
     net_log = tmp / "net-log.json"
     profile = tmp / "data" / "suvo"
     profile.mkdir(parents=True)
-    (profile / "session.json").write_text(json.dumps(session(url + "space")))
+    (profile / "session.json").write_text(json.dumps(session(url + "space", args.extension)))
     env = dict(os.environ, XDG_DATA_HOME=str(tmp / "data"))
     browser = subprocess.Popen(
         [args.binary, url, f"--log-net-log={net_log}", *args.extra],
@@ -256,6 +277,8 @@ def main() -> int:
     parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--idle", type=float, default=120, help="seconds to idle after typing")
     parser.add_argument("--keep", action="store_true", help="keep the profile and network log")
+    parser.add_argument("--extension", type=Path, action="append", default=[],
+                        help="folder of an unpacked extension to start with")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
 
@@ -263,7 +286,10 @@ def main() -> int:
     try:
         if not shutil.which("xdotool"):
             raise CheckError("xdotool is not installed")
-        hosts = remote_hosts(record(args, tmp))
+        net_log = record(args, tmp)
+        hosts = remote_hosts(net_log)
+        for host in sorted(extension_hosts(net_log) & hosts.keys()) if args.extension else []:
+            print(f"by an extension: {host}  ({hosts.pop(host)})")
     except (CheckError, OSError, subprocess.CalledProcessError) as error:
         print(f"nothing was checked: {error}", file=sys.stderr)
         return 2
@@ -277,7 +303,7 @@ def main() -> int:
         for host, value in sorted(hosts.items()):
             print(f"  {host}  ({value})")
         return 1
-    print("OK: only loopback hosts in the network log")
+    print("OK: the browser itself named only loopback hosts in the network log")
     return 0
 
 

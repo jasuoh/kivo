@@ -15,7 +15,7 @@ use suvo_chrome::{
     PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use suvo_model::downloads::{Download, DownloadState};
-use suvo_model::{Command, SearchEngine, State};
+use suvo_model::{Command, ExtensionInfo, PageAccess, SearchEngine, State};
 use suvo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
@@ -1801,6 +1801,76 @@ async fn clear_data_asks_first_and_comes_back_to_the_settings(cx: &mut TestAppCo
     h.cx.run_until_parked();
     assert_eq!(h.user_commands(), [Command::ClearBrowsingData]);
     assert!(shown(&mut h, "settings"));
+}
+
+/// The settings of a developer with two extensions; this run started with the first one.
+async fn settings_with_extensions(cx: &mut TestAppContext) -> Harness<'_> {
+    let mut state = state_with_tabs(&["a.example"]);
+    state.developer_mode = true;
+    for (folder, name) in [("/ext/react", "React"), ("/ext/vue", "Vue")] {
+        let info = ExtensionInfo {
+            name: name.into(),
+            access: PageAccess::Every,
+            ..ExtensionInfo::default()
+        };
+        let folder = folder.into();
+        state.apply(Command::AddExtension { folder, info }).unwrap();
+        if name == "React" {
+            state.start_extensions();
+        }
+    }
+    let mut h = open(state, cx).await;
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(shown(&mut h, "extension-1"));
+    h
+}
+
+#[gpui::test]
+async fn extensions_are_in_the_settings_only_in_developer_mode(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(shown(&mut h, "settings") && !shown(&mut h, "extensions"));
+    click(&mut h, "mode-developer".into());
+    assert!(shown(&mut h, "extensions"));
+    assert!(!shown(&mut h, "extensions-restart"));
+    // The click focused the mode; the new button comes right after it.
+    h.cx.simulate_keystrokes("tab enter");
+    assert_eq!(
+        h.user_commands(),
+        [
+            Command::SetDeveloperMode { enabled: true },
+            Command::ChooseExtension
+        ]
+    );
+    click(&mut h, "mode-everyday".into());
+    assert!(!shown(&mut h, "extensions"));
+}
+
+#[gpui::test]
+async fn extensions_are_removed_by_keyboard(cx: &mut TestAppContext) {
+    let mut h = settings_with_extensions(cx).await;
+    assert!(shown(&mut h, "extensions-restart"), "Vue is new");
+    // Vue goes; the focus moves to the button before it.
+    h.cx.simulate_keystrokes("tab tab enter");
+    assert!(!shown(&mut h, "extension-1"));
+    assert!(!shown(&mut h, "extensions-restart"), "as this run started");
+    h.cx.simulate_keystrokes("enter");
+    assert!(!shown(&mut h, "extension-0"));
+    assert!(shown(&mut h, "extensions-restart"), "React still runs");
+    let removed = |folder: &str| Command::RemoveExtension {
+        folder: folder.into(),
+    };
+    assert_eq!(
+        h.user_commands(),
+        [removed("/ext/vue"), removed("/ext/react")]
+    );
+}
+
+#[gpui::test]
+async fn running_extensions_stay_visible_after_developer_mode(cx: &mut TestAppContext) {
+    let mut h = settings_with_extensions(cx).await;
+    click(&mut h, "mode-everyday".into());
+    assert!(shown(&mut h, "extension-0") && shown(&mut h, "extensions-restart"));
 }
 
 #[gpui::test]
