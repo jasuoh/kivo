@@ -2544,6 +2544,211 @@ async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
     assert!(!stale(&mut h, &state));
 }
 
+fn right_click(h: &mut Harness<'_>, selector: &'static str) {
+    let at = h.cx.debug_bounds(selector).expect(selector).center();
+    h.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    h.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+}
+
+#[gpui::test]
+async fn a_right_click_on_a_tab_offers_what_can_be_done_with_it(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let (ids, space) = (tab_ids(&h), h.state.borrow().active_space_id.clone());
+    // b.example is active, a.example is the first row. The rows: pin, split, address, close.
+    let pin = Command::MoveTab {
+        tab_id: ids[0].clone(),
+        to_space_id: space,
+        index: 0,
+        pinned: true,
+    };
+    let split = Command::Split {
+        split: Some(Split {
+            left: ids[1].clone(),
+            right: ids[0].clone(),
+            ratio: 0.5,
+        }),
+    };
+    right_click(&mut h, "tab-row-0");
+    assert_eq!(h.user_commands(), [], "a right click does not switch");
+    h.cx.simulate_keystrokes("down down down enter");
+    let copied = h.cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("https://a.example/"));
+    assert!(!shown(&mut h, "tab-menu"));
+    right_click(&mut h, "tab-row-0");
+    click(&mut h, "tab-menu-1".into());
+    assert_eq!(h.user_commands(), [split]);
+    right_click(&mut h, "tab-row-0");
+    h.cx.simulate_keystrokes("down enter");
+    assert_eq!(h.user_commands().last(), Some(&pin));
+    // The pinned tile has the menu too; Up starts at the end: "Close tab".
+    right_click(&mut h, "pinned-0");
+    h.cx.simulate_keystrokes("up enter");
+    let close = Command::CloseTab {
+        tab_id: ids[0].clone(),
+    };
+    assert_eq!(h.user_commands().last(), Some(&close));
+}
+
+#[gpui::test]
+async fn a_tab_moves_to_another_space_from_its_menu(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let first = state.active_space_id.clone();
+    for (name, isolated) in [("Family", false), ("Work", true)] {
+        state
+            .apply(Command::NewSpace {
+                name: name.into(),
+                color: "#123456".into(),
+                icon: suvo_model::Icon::Work,
+                isolated,
+            })
+            .unwrap();
+    }
+    state
+        .apply(Command::ActivateSpace { space_id: first })
+        .unwrap();
+    let (family, tab) = (
+        state.spaces[1].id.clone(),
+        state.spaces[0].tabs[0].id.clone(),
+    );
+    let mut h = open(state, cx).await;
+    // Pin, address, Family, Work, close. Other logins ask first.
+    right_click(&mut h, "tab-row-0");
+    click(&mut h, "tab-menu-3".into());
+    assert_eq!(h.user_commands(), []);
+    assert!(shown(&mut h, "confirm-accept"));
+    h.cx.simulate_keystrokes("escape");
+    right_click(&mut h, "tab-row-0");
+    click(&mut h, "tab-menu-2".into());
+    let moved = Command::MoveTab {
+        tab_id: tab,
+        to_space_id: family,
+        index: 0,
+        pinned: false,
+    };
+    assert_eq!(h.user_commands(), [moved]);
+}
+
+#[gpui::test]
+async fn the_tab_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let before = h.cx.update(|window, cx| window.focused(cx));
+    right_click(&mut h, "tab-row-0");
+    let during = h.cx.update(|window, cx| window.focused(cx));
+    assert_ne!(during, before);
+    h.cx.simulate_keystrokes("x escape");
+    assert!(!shown(&mut h, "tab-menu"));
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), before);
+    assert_eq!(h.user_commands(), []);
+    // The first click elsewhere only closes it, a shortcut closes it and works.
+    right_click(&mut h, "tab-row-0");
+    click(&mut h, "open-settings".into());
+    assert!(!shown(&mut h, "tab-menu"));
+    let chrome = h.chrome.clone();
+    assert!(!chrome.read_with(h.cx, |chrome, _| chrome.is_settings_open()));
+    right_click(&mut h, "tab-row-0");
+    h.cx.simulate_keystrokes("ctrl-t");
+    assert!(!shown(&mut h, "tab-menu") && h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
+async fn the_tab_menu_works_beside_the_settings(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let before = h.cx.update(|window, cx| window.focused(cx));
+    h.cx.simulate_keystrokes("ctrl-,");
+    right_click(&mut h, "tab-row-0");
+    // The arrow key draws again.
+    h.cx.simulate_keystrokes("down");
+    assert!(shown(&mut h, "tab-menu"));
+    h.cx.simulate_keystrokes("escape");
+    let chrome = h.chrome.clone();
+    assert!(chrome.read_with(h.cx, |chrome, _| chrome.is_settings_open()));
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), before);
+}
+
+#[gpui::test]
+async fn the_tab_menu_goes_with_the_active_tab_it_was_made_for(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    right_click(&mut h, "tab-row-0");
+    let mut state = h.state.borrow().clone();
+    let chrome = h.chrome.clone();
+    let mut stale = |state: &State| {
+        h.cx.update(|_, cx| chrome.update(cx, |c, cx| c.close_stale_tab_menu(state, cx)))
+    };
+    assert!(!stale(&state));
+    // The active page closes itself: "Open in split view" would name a tab that is gone.
+    let tab_id = ids[1].clone();
+    state.apply(Command::CloseTab { tab_id }).unwrap();
+    assert!(stale(&state));
+    assert!(!stale(&state));
+    assert!(!shown(&mut h, "tab-menu"));
+}
+
+#[gpui::test]
+async fn copy_address_leaves_out_user_info_and_blank_tabs(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    state.spaces[0].tabs[0].url = "https://me:secret@a.example/x".into();
+    state.spaces[0].tabs[1].url = "about:blank".into();
+    let mut h = open(state, cx).await;
+    right_click(&mut h, "tab-row-0");
+    click(&mut h, "tab-menu-2".into());
+    let copied = h.cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("https://a.example/x"));
+    // A popup its opener writes into shows the opener's address: that is not its own.
+    let (ids, chrome) = (tab_ids(&h), h.chrome.clone());
+    h.cx.update(|_, cx| {
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_opener(&ids[1], &ids[0], "https://a.example/x", cx)
+        })
+    });
+    right_click(&mut h, "tab-row-1");
+    // Pin and close only.
+    assert!(shown(&mut h, "tab-menu-1") && !shown(&mut h, "tab-menu-2"));
+}
+
+#[gpui::test]
+async fn a_closed_tab_menu_starts_the_prompts_input_delay_again(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let answers = Rc::new(RefCell::new(0));
+    let (log, chrome) = (answers.clone(), h.chrome.clone());
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, _: &ProtectedContentReply, _| {
+            *log.borrow_mut() += 1
+        })
+        .detach()
+    });
+    let prompts = [(tab_ids(&h)[0].clone(), "https://a.example".to_owned())].into();
+    h.chrome
+        .update(h.cx, |c, cx| c.set_protected_content_prompts(prompts, cx));
+    right_click(&mut h, "tab-row-0");
+    std::thread::sleep(PROMPT_INPUT_DELAY + Duration::from_millis(50));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*answers.borrow(), 0);
+}
+
+#[gpui::test]
+async fn the_menu_key_opens_the_menu_below_the_focused_tab(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("tab");
+    for _ in 0..12 {
+        if shown(&mut h, "tab-menu") {
+            break;
+        }
+        h.cx.simulate_keystrokes("tab shift-f10");
+    }
+    let menu = h.cx.debug_bounds("tab-menu").expect("menu drawn");
+    let row = h.cx.debug_bounds("tab-row-0").unwrap();
+    assert!(
+        (menu.top() - row.bottom()).abs() < px(4.),
+        "{menu:?} {row:?}"
+    );
+}
+
 fn menu_item(action: PageMenuAction) -> PageMenuItem {
     PageMenuItem {
         action,

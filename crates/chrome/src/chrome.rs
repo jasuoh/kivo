@@ -1,6 +1,6 @@
 //! The chrome view: window ground, sidebar, content card and command bar.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ mod find_bar;
 mod page_menu;
 mod prompt;
 mod settings;
+mod tab_menu;
 mod vim;
 
 use gpui::{
@@ -34,11 +35,12 @@ use crate::text_input::{Changed, InputColors, TextInput};
 use crate::theme::{Theme, mix};
 use find_bar::Find;
 pub use find_bar::{FindAction, FindKind};
-use page_menu::PageMenu;
+use page_menu::{MenuKey, PageMenu, menu_key};
 pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
 use prompt::Prompts;
 pub use prompt::{DeviceReply, NotificationReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
 use settings::{Settings, shows_a_page};
+use tab_menu::TabMenu;
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
 
@@ -104,6 +106,7 @@ pub struct Chrome {
     vim_help: Option<VimHelp>,
     /// The open context menu of a page.
     page_menu: Option<PageMenu>,
+    tab_menu: Option<TabMenu>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -408,6 +411,7 @@ impl Chrome {
             hints: HashMap::new(),
             vim_help: None,
             page_menu: None,
+            tab_menu: None,
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -835,14 +839,15 @@ impl Chrome {
         let over_overlay = x <= size.sidebar_width + margin && y >= margin && y <= height - margin;
         if x <= size.compact_edge {
             self.set_peek(true, cx);
-        } else if !over_overlay && !cx.has_active_drag() {
+        } else if !over_overlay && !cx.has_active_drag() && self.tab_menu.is_none() {
             self.set_peek(false, cx);
         }
     }
 
-    /// The pointer left the window: the overlay slides out (not while a tab is dragged).
+    /// The pointer left the window: the overlay slides out (not while a tab is dragged or its menu
+    /// is open).
     fn on_pointer_exit(&mut self, cx: &mut Context<Self>) {
-        if !cx.has_active_drag() {
+        if !cx.has_active_drag() && self.tab_menu.is_none() {
             self.set_peek(false, cx);
         }
     }
@@ -912,6 +917,37 @@ impl Chrome {
                 let (label, theme) = (label.clone(), theme.clone());
                 cx.new(|_| TabPreview { label, look, theme })
             },
+        )
+    }
+
+    /// Opens the menu of `tab` on a right click, the menu key or Shift+F10.
+    fn with_tab_menu(&self, el: Stateful<Div>, tab: &Tab, cx: &Context<Self>) -> Stateful<Div> {
+        let (clicked, focused) = (tab.id.clone(), tab.id.clone());
+        let corner = Rc::new(Cell::new(gpui::Point::default()));
+        let bottom_left = corner.clone();
+        el.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                // The tab does not take the focus: the menu gives it back to where it was.
+                window.prevent_default();
+                cx.stop_propagation();
+                this.open_tab_menu(&clicked, e.position, window, cx);
+            }),
+        )
+        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            let k = &e.keystroke;
+            if k.key == "menu" || (k.key == "f10" && k.modifiers.shift) {
+                cx.stop_propagation();
+                this.open_tab_menu(&focused, corner.get(), window, cx);
+            }
+        }))
+        .child(
+            canvas(
+                move |bounds, _, _| bottom_left.set(bounds.bottom_left()),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
         )
     }
 
@@ -1125,6 +1161,7 @@ impl Chrome {
             self.answer_confirm(false, window, cx);
             self.close_command_bar(window, cx);
             self.finish_page_menu(None, cx);
+            self.finish_tab_menu(None, window, cx);
             cx.emit(ExitFullscreen);
             return true;
         }
@@ -1132,7 +1169,7 @@ impl Chrome {
             self.on_confirm_key(key, window, cx);
             return true;
         }
-        if self.on_page_menu_key(k, cx) {
+        if self.on_page_menu_key(k, cx) || self.on_tab_menu_key(k, window, cx) {
             return true;
         }
         if self.bar.is_none() && self.on_vim_help_key(k, window, cx) {
@@ -1628,7 +1665,8 @@ impl Chrome {
         let (activate_id, close_id, key_id) = (tab.id.clone(), tab.id.clone(), tab.id.clone());
         let (own_id, space_id) = (tab.id.clone(), self.state.active_space_id.clone());
         let row = div().id(ElementId::Name(format!("tab-{}", tab.id).into()));
-        self.draggable(row, tab, cx)
+        let row = self.draggable(row, tab, cx);
+        self.with_tab_menu(row, tab, cx)
             .debug_selector(|| format!("tab-row-{index}"))
             // Dropped on a row, a tab takes that row's place.
             .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(look.active))
@@ -1752,8 +1790,9 @@ impl Chrome {
                 cx,
             );
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
+            let tile = self.draggable(tile, tab, cx);
             grid = grid.child(
-                self.draggable(tile, tab, cx)
+                self.with_tab_menu(tile, tab, cx)
                     .debug_selector(|| format!("pinned-{index}"))
                     .drag_over::<DraggedTab>(move |s, _, _, _| s.border_color(look.ring))
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
@@ -3460,9 +3499,11 @@ impl Render for Chrome {
         let overlay = self.sidebar_overlay(window, cx);
         self.release_hidden_find(window, cx);
         self.close_stale_page_menu(cx);
+        self.close_covered_tab_menu(window, cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
         } else if self.bar.is_none()
+            && self.tab_menu.is_none()
             && let Some(settings) = &mut self.settings
         {
             settings.hold_focus(window, cx);
@@ -3508,6 +3549,7 @@ impl Render for Chrome {
             .child(div().absolute().track_focus(&self.resting))
             .children(overlay)
             .children(self.page_menu_view(cx))
+            .children(self.tab_menu_view(cx))
             .children(onboarding)
             .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
