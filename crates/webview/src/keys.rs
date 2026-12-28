@@ -68,6 +68,7 @@ pub enum PageShortcut {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    Print,
 }
 
 /// The shortcut of a CEF key event, unless the page uses it. These are not reserved, so web
@@ -78,6 +79,7 @@ pub fn page_shortcut(windows_key_code: i32, modifiers: u32) -> Option<PageShortc
     const RIGHT: i32 = 0x27;
     const ZERO: i32 = 0x30;
     const F: i32 = 0x46;
+    const P: i32 = 0x50;
     const R: i32 = 0x52;
     const F5: i32 = 0x74;
     const PAD_PLUS: i32 = 0x6B;
@@ -99,6 +101,7 @@ pub fn page_shortcut(windows_key_code: i32, modifiers: u32) -> Option<PageShortc
         (PLUS | PAD_PLUS, true, _, false) => Some(ZoomIn),
         (MINUS | PAD_MINUS, true, _, false) => Some(ZoomOut),
         (ZERO, true, false, false) => Some(ZoomReset),
+        (P, true, false, false) => Some(Print),
         _ => None,
     }
 }
@@ -360,6 +363,7 @@ mod tests {
             ("ctrl--", PageShortcut::ZoomOut),
             ("ctrl-subtract", PageShortcut::ZoomOut),
             ("ctrl-0", PageShortcut::ZoomReset),
+            ("ctrl-p", PageShortcut::Print),
         ] {
             assert_eq!(shortcut(name), Some(expected), "{name}");
         }
@@ -375,6 +379,8 @@ mod tests {
             "ctrl-alt-f",
             "ctrl-g",
             "ctrl-alt-r",
+            "p",
+            "ctrl-shift-p",
             "ctrl-left",
             "shift-alt-left",
             "alt-f5",

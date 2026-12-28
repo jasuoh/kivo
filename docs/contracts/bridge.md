@@ -57,7 +57,7 @@ the browser.** Therefore:
   (command bar, new/close/reopen/switch tab, bookmark (Ctrl+D), DevTools, compact mode, settings (Ctrl+,), Escape while
   a chrome overlay is open) are handled by the chrome and never forwarded, so a page cannot block or fake them.
   The keys of Vim mode are not reserved: they come after these, only while the mode is on and a page
-  has the focus. Ctrl+F, reload (Ctrl+R, F5; with Shift without the cache), zoom (Ctrl with +, - and 0) and
+  has the focus. Ctrl+F, reload (Ctrl+R, F5; with Shift without the cache), zoom (Ctrl with +, - and 0), print (Ctrl+P) and
   Alt+Left/Right are not reserved: a focused page gets them first, so web editors keep their own search. Only if
   the page did not use the key (CEF's `OnKeyEvent`, which script-made events never reach) does the browser
   act, and only while that page still has the keyboard focus. After a crash there is no page to ask, so they act at once.
@@ -369,6 +369,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `Split` | `Some(split)` or `None` to leave split view | also changes `ratio` |
 | `GoBack` / `GoForward` / `Reload` / `ReloadUncached` | — | on the active tab |
 | `Zoom` | `zoom` (`In`, `Out`, `Reset`) | one step on the active tab; Chromium keeps the zoom per site |
+| `Print` | — | the active tab, through the system's print dialog; one dialog at a time |
 | `OpenDevTools` | — | DevTools for the active tab |
 | `SetShield` | `enabled` | for the whole browser |
 | `ToggleBookmark` | — | bookmark or unbookmark the active tab; `http(s)` only, else `NotBookmarkable` |
@@ -398,7 +399,7 @@ answers once with `PageMenuReply { tab_id, action }`, without an action if it wa
 ## Effects (app → webviews)
 
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
-those webviews), `GoBack`, `GoForward`, `Reload`, `ReloadUncached`, `Zoom`, `OpenDevTools` (each with `tab_id`),
+those webviews), `GoBack`, `GoForward`, `Reload`, `ReloadUncached`, `Zoom`, `Print`, `OpenDevTools` (each with `tab_id`),
 `ContentBounds`, `SendState` (only re-render), `UpdateFilterLists` (the app owns the lists; no
 state changes, and it tells the chrome when they were last updated with `set_filter_lists`) and `ClearHistory { space_id, range }` (the app
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
@@ -419,7 +420,11 @@ requests (`Popup`, with `opener_url`: the URL CEF reports for the opener's frame
 dropped the pending dialog), `SignIn` (dropping it cancels) and `SignInReset`, `FileChooser` (`page_url` from CEF, `multiple`; dropping it chooses
 nothing), `ProtectedContentRequested` (`page_url` from CEF, `load`: the page
 load, unique across webviews), `FindResult` (`count`, `active`), `FindReset` (a new document replaced the searched one), `Shortcut`
-(find, reload, zoom, back or forward: a shortcut the page did not use), `Crashed` (the renderer died: a toast; the page is never reloaded on its
+(find, reload, zoom, print, back or forward: a shortcut the page did not use), `PrintRequested` (`window.print()` or
+a frame's, only after the user did something in the tab: a click, a key press or an address opened, one
+dialog each, as for a download; also the answer to `Print`. The page's script waits until the app has
+Chromium write the PDF, which the app gets as an open file already deleted from the disk, or drops the
+request, as for a hidden tab or while another dialog is open), `Crashed` (the renderer died: a toast; the page is never reloaded on its
 own) and `Closed`. A page's `window.close()` closes its tab only if a
 page opened that tab (popup or link opened in a new tab); otherwise the webview cancels the close. Every event is untrusted data under the Trust
 rules. A popup is checked against the page-URL rule and arrives with its own CEF browser; the

@@ -29,8 +29,11 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
+    printing     Ctrl+P (in a PDF too) and a click on a page's print button open the system's print
+                 dialog with what is to be printed, a frame or a new window too, and no file with it
+                 stays behind; a page alone opens no dialog
 
-`certificate` needs `openssl`. `framed` and `upload` need xdg-desktop-portal with a GTK file dialog
+`certificate` needs `openssl`. `framed`, `upload` and `printing` need xdg-desktop-portal with a GTK file dialog
 (xdg-desktop-portal-gtk) on the session bus, which `dbus-run-session` provides. Without it these are
 skipped with a message, or fail with --need-portal (CI).
 
@@ -44,6 +47,7 @@ import ctypes
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import ssl
@@ -150,6 +154,22 @@ PAGES = {
         const w = window.open('about:blank');
         w.eval('setInterval(() => fetch(`' + parent.location.origin +
           '/beat/blank?${{document.visibilityState}}`), 200)')&quot;>open</div>"></iframe>""",
+    # A click does what the check's command says; `/three` has three pages to print, this one one.
+    "/print": f"""<title>print</title><iframe src=/three></iframe><div {FILL}>print</div><script>
+        const text = '<title>window</title>one<p style="break-before:page">two';
+        let command = '';
+        document.querySelector('div').onclick = () => {{
+          if (command == 'frame') return frames[0].print();
+          if (command != 'window') return window.print();
+          const w = window.open();
+          w.document.write(text); w.document.close(); w.print(); w.close();
+        }};
+        const act = now => {{
+          command = now;
+          if (now == 'print') {{ window.print(); fetch('/asked') }}
+        }}</script>""" + BEAT,
+    "/three": """<title>three</title>one<p style="break-before:page">two
+        <p style="break-before:page">three""",
     "/worker": """<title>worker</title><script>const act = () => {};
         navigator.serviceWorker.register('/worker.js');
         navigator.serviceWorker.ready.then(r =>
@@ -185,6 +205,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path == "/good.svg":
             self.answer("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>",
                         "image/svg+xml")
+        elif path == "/file.pdf":
+            self.answer("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                        "2 0 obj<</Type/Pages/Kids[3 0 R 3 0 R]/Count 2>>endobj\n"
+                        "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\n"
+                        "trailer<</Root 1 0 R>>\n%%EOF", "application/pdf")
         elif path == "/worker.js":
             self.answer(WORKER, "text/javascript")
         else:
@@ -767,6 +792,59 @@ def framed(browser: Browser, site: Site) -> None:
     check("choose after a frame navigated: nothing arrives", site.count("/got") == 1)
 
 
+def printed_pages(browser: Browser) -> int:
+    """How many pages the PDF has that the print dialog got. No name leads to it any more."""
+    for file in Path(f"/proc/{browser.process.pid}/fd").iterdir():
+        try:
+            if not str(file.readlink()).endswith(" (deleted)") or not file.is_file():
+                continue
+            with file.open("rb") as pdf:
+                data = pdf.read()
+        except OSError:
+            continue  # closed meanwhile
+        if data.startswith(b"%PDF"):
+            return len(re.findall(rb"/Type\s*/Page\b", data))
+    raise CheckError("the browser holds no deleted PDF")
+
+
+def printing(browser: Browser, site: Site) -> None:
+    def close() -> None:
+        answer_dialog(browser, None)
+        site.hits.clear()
+        browser.wait("the page did not go on", lambda: site.count("/beat/print"))
+
+    browser.wait("the page never opened", lambda: site.count("/beat/print?visible"), 60)
+    site.command = "print"
+    browser.wait("the page never tried", lambda: site.count("/asked"))
+    site.command = ""
+    time.sleep(3)
+    check("a page does not open the print dialog on its own", not dialogs())
+    browser.click_until("a click on the page's button opened no print dialog", dialogs)
+    close()
+    check("a page prints after a click", True)
+    for site.command, pages in [("frame", 3), ("window", 2)]:
+        time.sleep(1)
+        browser.click_until(f"no print dialog for a {site.command}", dialogs)
+        check(f"a page prints a {site.command} of its own", printed_pages(browser) == pages)
+        close()
+    browser.key("ctrl+p")
+    browser.wait("Ctrl+P opened no print dialog", dialogs, 10)
+    check("Ctrl+P prints the page", printed_pages(browser) == 1)
+    browser.key("ctrl+p")
+    time.sleep(2)
+    check("a second Ctrl+P opens no second dialog", len(dialogs()) == 1)
+    close()
+    browser.key("ctrl+l")
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/file.pdf")
+    browser.key("Return")
+    browser.wait("the PDF never loaded", lambda: site.count("/file.pdf"))
+    time.sleep(3)
+    browser.key("ctrl+p")
+    browser.wait("no print dialog for a PDF", dialogs, 10)
+    check("Ctrl+P prints a PDF, not the viewer around it", printed_pages(browser) == 2)
+    answer_dialog(browser, None)
+
+
 def portal_missing() -> str | None:
     """Why there is no file dialog, if so. Asking starts the portal."""
     if not shutil.which("dbus-send"):
@@ -798,6 +876,7 @@ CHECKS = {
     worker: ["/worker"],
     framed: ["/frame"],
     upload: ["/upload?first", "/upload?second"],
+    printing: ["/print"],
 }
 
 
@@ -830,7 +909,7 @@ def main() -> int:
     parser.add_argument("binary", help="path to suvo")
     parser.add_argument("--only", choices=names, action="append", help="run only this check")
     parser.add_argument("--need-portal", action="store_true",
-                        help="fail instead of skipping `framed` and `upload` without a portal")
+                        help="fail instead of skipping the checks of dialogs without a portal")
     parser.add_argument("extra", nargs="*", help="arguments for the browser (after --)")
     args = parser.parse_args()
     chosen = args.only or names
@@ -842,7 +921,7 @@ def main() -> int:
     failed, skipped = [], []
     for name in chosen:
         print(f"== {name}", flush=True)
-        if name in ("framed", "upload") and (missing := portal_missing()):
+        if name in ("framed", "upload", "printing") and (missing := portal_missing()):
             print(f"{'FAIL' if args.need_portal else 'SKIP'}  no file dialog: {missing}")
             (failed if args.need_portal else skipped).append(name)
         elif not run(names[name], args):
