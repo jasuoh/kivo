@@ -182,7 +182,7 @@ pub fn suggestions(
         };
         let marks = active
             .into_iter()
-            .flat_map(|s| &s.bookmarks)
+            .flat_map(|s| s.bookmarks.iter())
             .filter(|b| {
                 b.title.to_lowercase().contains(&needle) || b.url.to_lowercase().contains(&needle)
             })
@@ -350,6 +350,13 @@ pub fn suggestions(
             typed && state.spaces.len() > 1,
         ),
         ("Settings", "Ctrl+,", Command::OpenSettings, true),
+        // The settings list the browsers it can come from (#101).
+        (
+            "Import bookmarks and history",
+            "Settings",
+            Command::OpenSettings,
+            typed,
+        ),
         (
             "Update filter lists",
             filter_lists,
@@ -933,7 +940,7 @@ mod tests {
     }
 
     fn bookmark(state: &mut State, url: &str, title: &str) {
-        state.spaces[0].bookmarks.push(Bookmark {
+        std::sync::Arc::make_mut(&mut state.spaces[0].bookmarks).push(Bookmark {
             id: format!("b-{url}"),
             url: url.into(),
             title: title.into(),
@@ -1153,6 +1160,12 @@ mod tests {
 
     #[test]
     fn bookmark_and_history_actions() {
+        let import = || {
+            (
+                "Import bookmarks and history".to_string(),
+                Command::OpenSettings,
+            )
+        };
         let mut state = state_with_tabs();
         let labels = |state: &State, q: &str| -> Vec<(String, Command)> {
             suggestions(q, BarMode::Navigate, state, &[], &palette(), 200, 8)
@@ -1163,12 +1176,18 @@ mod tests {
         };
         assert_eq!(
             labels(&state, "bookmark"),
-            [("Bookmark this tab".to_string(), Command::ToggleBookmark)]
+            [
+                ("Bookmark this tab".to_string(), Command::ToggleBookmark),
+                import()
+            ]
         );
         bookmark(&mut state, "https://example.com/", "Example Domain");
         assert_eq!(
             labels(&state, "bookmark"),
-            [("Remove bookmark".to_string(), Command::ToggleBookmark)]
+            [
+                ("Remove bookmark".to_string(), Command::ToggleBookmark),
+                import()
+            ]
         );
         assert_eq!(
             labels(&state, "history"),
@@ -1195,6 +1214,7 @@ mod tests {
                         range: HistoryRange::All
                     }
                 ),
+                import(),
             ]
         );
         state.spaces[0].history = false;
@@ -1207,7 +1227,7 @@ mod tests {
         );
         // No web page in the active tab: nothing to bookmark.
         state.spaces[0].active_tab_id = None;
-        assert!(labels(&state, "bookmark").is_empty());
+        assert_eq!(labels(&state, "bookmark"), [import()]);
     }
 
     #[test]

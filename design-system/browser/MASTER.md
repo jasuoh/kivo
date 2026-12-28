@@ -121,7 +121,10 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Settings and first-run screen: one column, `command_bar_width` wide, centred while it fits. The
   page lies on `card` in the content card, the first-run screen on the ground over the window. A
   choice is a neutral `fill_active` without an edge, the others have a `line` edge; the switch is in
-  the focus colour while on. No animation. The settings button is at the right end of the space
+  the focus colour while on. No animation. "Import bookmarks and history" lists a row for each profile
+  found (browser in `row`, `ink`; profile in `caption`, `ink_3`; an Import button), above them the spaces
+  as a choice if there are several, below them how the import went (`caption`, `ink_2`). The first-run
+  screen shows it only if a profile was found. The settings button is at the right end of the space
   switcher.
 - Bookmark indicator: a star icon button after Reload in the navigation row, only for web
   pages; outlined when the page is not bookmarked, filled when it is (no colour). Ctrl+D or a
@@ -171,7 +174,7 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   click outside closes; a shortcut closes it and works.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
   is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
-  first-run screen Enter always starts browsing.
+  first-run screen Enter starts browsing, except on an Import button.
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
   Ctrl+W (close tab), Ctrl+Shift+T (reopen closed tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+, (settings), Ctrl+1..9 (space), Ctrl+Tab /

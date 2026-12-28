@@ -239,6 +239,7 @@ workflows run and put the results into the PR:
 | Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p suvo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
 | Sign-in prompt (HTTP authentication) | `cargo build -p suvo`, then `scripts/check_sign_in.py` |
 | Context menu of a page | `cargo build -p suvo`, then `scripts/check_context_menu.py` |
+| Import from other browsers | `cargo build -p suvo`, then `scripts/check_import.py` |
 | Camera and microphone, prompts of a page | `cargo build -p suvo`, then `scripts/check_devices.py` |
 | Files dropped into a page | `cargo build -p suvo`, then `scripts/check_drop.py` |
 | Notifications | `cargo build -p suvo`, then `scripts/check_notifications.py` (its header has the command) |

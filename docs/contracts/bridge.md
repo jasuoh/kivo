@@ -84,6 +84,10 @@ the browser.** Therefore:
   the chrome, never a web page: no URL opens them, and a page can neither read nor change a
   setting. The first-run screen covers the window and takes every key until the user is done. The
   protected content prompt does not show under the settings; its input delay starts again after.
+- **Other browsers' files are read only for the user's command (#101, decision 0015).** Nothing but
+  `Import` from the settings or the first-run screen reads them, and never passwords or cookies. Their
+  databases are copied and only the copy is opened. The content is page text, untrusted: only `http(s)`
+  URLs up to 8 KiB are kept, titles are cut at 1000 characters, and both show as plain text.
 - **Filter lists are downloaded only for the user's command (#82, decision 0003).** Nothing but
   `UpdateFilterLists` from the command bar starts it: no page, no timer, no start-up. The addresses
   are fixed in the app (`app/src/filter_update.rs`); an `!#include` in a list can only name another
@@ -383,6 +387,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `FinishOnboarding` | — | the first-run screen closes for good |
 | `OpenSettings` | — | the chrome opens its settings page; never reaches the app |
 | `UpdateFilterLists` | — | download the shield's filter lists and block with them at once; a toast says how it ended |
+| `Import` | `source_id`, `space_id` | copy the bookmarks and history of another browser's profile on this machine into the space (#101) |
 | `ContentBounds` | `x`, `y`, `width`, `height` | the content card in logical pixels relative to the window; while split view is visible (see State) the app divides it by `ratio` with an 8 px gap |
 
 Find in page is not a `Command`, because it changes no state: the chrome emits `FindAction { tab_id,
@@ -398,10 +403,17 @@ answers once with `PageMenuReply { tab_id, action }`, without an action if it wa
 `Load { tab_id, url }` (create the tab's webview if it has none), `Closed { tab_ids }` (destroy
 those webviews), `GoBack`, `GoForward`, `Reload`, `OpenDevTools` (each with `tab_id`),
 `ContentBounds`, `SendState` (only re-render), `UpdateFilterLists` (the app owns the lists; no
-state changes, and it tells the chrome when they were last updated with `set_filter_lists`) and `ClearHistory { space_id, range }` (the app
+state changes, and it tells the chrome when they were last updated with `set_filter_lists`), `Import {
+source_id, space_id }` (below) and `ClearHistory { space_id, range }` (the app
 owns the history store and deletes the matching visits). The app lays nothing out itself: the chrome
 draws the webview of each visible tab in its content card (split view: one per half, sized by
 `ratio` with the 8 px gap) and GPUI lays them out, so `ContentBounds` needs no action.
+
+The chrome emits `ListImportSources` when the settings open, and the app answers with
+`Chrome::set_import_sources`. Only then, and for the first-run screen, does it look for other browsers.
+`Import` names one of those sources. The app reads it on another thread, adds the result with
+`State::import_bookmarks` and `History::import`, and reports with `set_import_status`; a second import
+while one runs is refused.
 
 After `MoveTab`, `ClearSiteData`, `ClearBrowsingData` and `DeleteSpace` the app compares the storages before and after:
 it closes the pages of tabs that now use another one (visible tabs open again at once, others when

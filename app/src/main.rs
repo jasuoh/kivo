@@ -12,6 +12,7 @@ mod downloads;
 mod filter_update;
 mod filters;
 mod history;
+mod import;
 mod menu;
 mod session;
 mod tabs;
@@ -28,6 +29,7 @@ use suvo_webview::ComponentOptIns;
 
 use crate::browser::Browser;
 use crate::filters::FilterLists;
+use crate::import::Importer;
 use crate::session::Session;
 
 fn main() -> ExitCode {
@@ -62,6 +64,11 @@ fn main() -> ExitCode {
     // a second launch on the same profile ends there and must not touch the cache.
     let loading = filter_lists.load_in_background(suvo_webview::set_shield);
 
+    let importer = Importer::new(
+        std::env::var_os("HOME"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        &root,
+    );
     let history = history::open(&root.join("history.jsonl"));
     for input in typed_args(std::env::args_os().skip(1)) {
         if let Err(error) = state.apply(Command::NewTab { input: Some(input) }) {
@@ -86,8 +93,8 @@ fn main() -> ExitCode {
                     state,
                     session,
                     history,
-                    filter_lists,
-                    filters_date,
+                    (filter_lists, filters_date),
+                    importer,
                     window,
                     cx,
                 )

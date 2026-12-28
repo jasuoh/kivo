@@ -71,6 +71,9 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends xclip
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_context_menu.py target/debug/suvo
+      - name: Import from other browsers (sample profiles)
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_import.py target/debug/suvo
       - name: Camera and microphone (fake devices, against a local server)
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_devices.py target/debug/suvo

@@ -1,5 +1,7 @@
 //! Types of the bridge contract (`docs/contracts/bridge.md`). Serde is for the session file only.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::devices::SiteDevices;
@@ -78,8 +80,10 @@ pub struct Space {
     pub active_tab_id: Option<String>,
     pub split: Option<Split>,
     /// The space's bookmarks, separate from its pinned tabs (an older session has none).
+    /// Shared between copies of the state: the app copies and compares it on every page event, and
+    /// an import (#101) can bring thousands. Change them with [`Arc::make_mut`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bookmarks: Vec<Bookmark>,
+    pub bookmarks: Arc<Vec<Bookmark>>,
     /// Whether the app records the space's history (default on).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub history: bool,
@@ -100,7 +104,7 @@ fn is_on(value: &bool) -> bool {
 
 /// A bookmark: a committed `http(s)` URL and the page's title when it was added (page text,
 /// shown as plain text only).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bookmark {
     pub id: String,
@@ -279,6 +283,12 @@ pub enum Command {
     },
     /// Download the shield's filter lists now (#82). The only thing that ever downloads them.
     UpdateFilterLists,
+    /// Copy the bookmarks and the history of another browser's profile on this machine
+    /// ([`crate::ImportSource`]) into a space (#101).
+    Import {
+        source_id: String,
+        space_id: String,
+    },
     ContentBounds {
         x: f64,
         y: f64,

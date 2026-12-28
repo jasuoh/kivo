@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::apply::{DEFAULT_COLOR, check_color, new_id};
 use crate::input::{is_web_url, loadable_url, origin};
@@ -101,15 +102,15 @@ impl State {
                 }
             }
             let mut mark_ids = HashSet::new();
-            space
-                .bookmarks
-                .retain_mut(|b| match loadable_url(&b.url).filter(|u| is_web_url(u)) {
+            Arc::make_mut(&mut space.bookmarks).retain_mut(|b| {
+                match loadable_url(&b.url).filter(|u| is_web_url(u)) {
                     Some(url) if mark_ids.insert(b.id.clone()) => {
                         b.url = url;
                         true
                     }
                     _ => false,
-                });
+                }
+            });
             if check_color(&space.color).is_err() {
                 space.color = DEFAULT_COLOR.into();
             }

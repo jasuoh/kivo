@@ -38,7 +38,8 @@ use page_menu::PageMenu;
 pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
 use prompt::Prompts;
 pub use prompt::{DeviceReply, NotificationReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
-use settings::{Settings, shows_a_page};
+pub use settings::ListImportSources;
+use settings::{ImportList, Settings, settings_stops, shows_a_page};
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
 
@@ -111,6 +112,8 @@ pub struct Chrome {
     history: Rc<RefCell<History>>,
     /// What the command bar says about the filter lists ([`Chrome::set_filter_lists`]).
     filter_lists: String,
+    /// What the settings offer to import ([`Chrome::set_import_sources`]).
+    import: ImportList,
     /// This run's downloads, newest first ([`Chrome::set_downloads`]).
     downloads: Vec<Download>,
     /// The prompts of pages ([`prompt`]).
@@ -331,7 +334,9 @@ impl Chrome {
         let ground = theme.ground(&active_space(&state).color);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
-        let settings = state.onboarding.then(|| Settings::new(true, 0, cx));
+        let settings = state
+            .onboarding
+            .then(|| Settings::new(true, settings_stops(&state, &[], true), cx));
         Self {
             state,
             theme,
@@ -379,6 +384,7 @@ impl Chrome {
             openers: HashMap::new(),
             history: Rc::default(),
             filter_lists: String::new(),
+            import: ImportList::default(),
             downloads: Vec::new(),
             prompts,
             devices_in_use: Vec::new(),
@@ -533,10 +539,7 @@ impl Chrome {
         if !self.state.onboarding && self.settings.as_ref().is_some_and(|s| s.first_run) {
             self.close_settings(cx);
         }
-        let sites = self.state.site_devices.len();
-        if let Some(settings) = &mut self.settings {
-            settings.set_sites(sites, cx);
-        }
+        self.update_settings_stops(cx);
         let tab_ids: std::collections::HashSet<String> = self
             .state
             .spaces

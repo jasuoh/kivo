@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::devices::{Devices, SiteDevices};
 use crate::input::{SearchEngine, loadable_url, origin, resolve_input};
@@ -45,6 +46,11 @@ pub enum Effect {
     },
     /// Download the filter lists (the app owns them); no state changes.
     UpdateFilterLists,
+    /// Read the other browser's profile (the app does it) and add what it holds to the space.
+    Import {
+        source_id: String,
+        space_id: String,
+    },
     /// Lay the content views out in this rectangle (logical pixels, relative to the window).
     ContentBounds {
         x: f64,
@@ -104,7 +110,7 @@ impl Default for State {
             tabs: Vec::new(),
             active_tab_id: None,
             split: None,
-            bookmarks: Vec::new(),
+            bookmarks: Arc::default(),
             history: true,
             storage: None,
         };
@@ -246,7 +252,7 @@ impl State {
                     tabs: Vec::new(),
                     active_tab_id: None,
                     split: None,
-                    bookmarks: Vec::new(),
+                    bookmarks: Arc::default(),
                     history: true,
                     storage: isolated.then(new_id),
                 };
@@ -353,10 +359,11 @@ impl State {
                     return Err(ModelError::NotBookmarkable);
                 }
                 let (url, title) = (tab.url.clone(), tab.title.clone());
-                let before = space.bookmarks.len();
-                space.bookmarks.retain(|b| b.url != url);
-                if space.bookmarks.len() == before {
-                    space.bookmarks.push(Bookmark {
+                let bookmarks = Arc::make_mut(&mut space.bookmarks);
+                let before = bookmarks.len();
+                bookmarks.retain(|b| b.url != url);
+                if bookmarks.len() == before {
+                    bookmarks.push(Bookmark {
                         id: new_id(),
                         url,
                         title,
@@ -436,6 +443,16 @@ impl State {
                 Ok(Effect::SendState)
             }
             Command::UpdateFilterLists => Ok(Effect::UpdateFilterLists),
+            Command::Import {
+                source_id,
+                space_id,
+            } => {
+                self.space_index(&space_id)?;
+                Ok(Effect::Import {
+                    source_id,
+                    space_id,
+                })
+            }
             Command::GoBack => Ok(Effect::GoBack {
                 tab_id: self.active_tab_id()?,
             }),
