@@ -88,6 +88,8 @@ for list in "${lists[@]}"; do date -u -r "$list" +%F; done | sort | head -n 1 >"
 # How to install and start it, our licence, and those of the Rust crates in the binary.
 cp "$root/docs/install.md" "$pkg/README.md"
 cp "$root/LICENSE" "$pkg/"
+cp "$root/scripts/menu-entry.sh" "$pkg/"
+cp "$root/app/suvo.svg" "$pkg/suvo.svg"
 python3 "$root/scripts/crate_licenses.py" >"$pkg/THIRD_PARTY_LICENSES.txt"
 
 # What CEF loads at runtime; the headers, CMake files and wrapper sources next to it are build
