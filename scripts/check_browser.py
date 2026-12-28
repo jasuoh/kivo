@@ -106,6 +106,9 @@ PAGES = {
         </script><body>
         <img id=missing src=/missing.png alt=missing>
         <img id=good src=/good.svg>
+        <img id=sometimes src=/redirect?lazy alt=ad>
+        <img id=lazy src=/redirect?lazy loading=lazy alt=lazy
+             style="position:absolute;top:30000px">
         <img id=image src=/tracker.js?image alt=ad>
         <iframe id=frame src=/tracker.js?frame></iframe>
         <img id=moved-image src=/redirect?image alt=ad>
@@ -463,7 +466,8 @@ def collapsed(browser: Browser, site: Site) -> None:
         return next((h.split("&")[1:] for h in reversed(list(site.hits)) if h.startswith(start)), [])
 
     browser.wait("the page never opened", lambda: report("/shown?soon"), 60)
-    clean = {"missing", "good", "holder"}
+    # `lazy` did not load yet: its address led to a blocked one only for another image so far.
+    clean = {"missing", "good", "holder", "lazy"}
 
     def only_clean() -> bool:
         return set(report("/shown?")[1].split(",")) == clean
@@ -476,6 +480,8 @@ def collapsed(browser: Browser, site: Site) -> None:
     browser.wait("the later image was never added", lambda: report("/shown?late"))
     browser.wait("a blocked address is not hidden again later", only_clean)
     check("a blocked address is hidden again later", True)
+    check("scripts listened", any(h.startswith("/shown?") and h.split("&")[1] != "0"
+                                  for h in list(site.hits)))
     browser.wait("listeners stay", lambda: report("/shown?")[0] == "0")
     check("no listener stays", True)
     check("the shield blocked them", not site.count("/tracker.js"))

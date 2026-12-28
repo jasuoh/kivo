@@ -135,17 +135,18 @@ pub(crate) const COLLAPSE_LISTENS: Duration = Duration::from_secs(4);
 /// origin (a blocked frame that navigated itself), so it must never sit where the page can read
 /// it, such as a set shared through the document. The listener goes after [`COLLAPSE_LISTENS`],
 /// or every failed load of a long page would run all of them.
-/// Images and media that did load are left alone: `url` can be one that only sometimes leads to
-/// an ad. Whether a frame loaded cannot be told, so all frames with that URL are hidden.
-/// App-to-page only, in the page's main world like [`cosmetic_script`]; the page learns
-/// nothing it could not see from the failed load.
+/// `<img>`, `<video>` and `<audio>` that did load are left alone, and images that still load or
+/// wait to (`loading=lazy`) until they fail: `url` can be one that only sometimes leads to an ad.
+/// The other elements do not tell whether they loaded, so all of them with that URL are hidden.
+/// App-to-page only, in the page's main world like [`cosmetic_script`]; the page cannot
+/// read the URL, only find out whether one it guessed in full is right.
 pub(crate) fn collapse_script(url: &str) -> String {
     format!(
         "(()=>{{'use strict';const u={},q='img,iframe,frame,embed,object,video,audio,input[type=image]';\
          const f=e=>{{if(!(e instanceof Element)||!e.matches(q)||e.naturalWidth||e.readyState)return;\
          for(const v of[e.currentSrc,e.src,e.data])if(typeof v==='string'&&v.split('#')[0]===u)\
          return e.style.setProperty('display','none','important');}};\
-         const all=()=>document.querySelectorAll(q).forEach(f),l=x=>f(x.target);\
+         const all=()=>document.querySelectorAll(q).forEach(e=>e.complete===false||f(e)),l=x=>f(x.target);\
          all();addEventListener('error',l,true);\
          setTimeout(()=>{{removeEventListener('error',l,true);all();}},{});}})();",
         js_string(url),
