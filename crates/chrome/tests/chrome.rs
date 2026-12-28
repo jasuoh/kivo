@@ -1971,6 +1971,19 @@ async fn page_shortcuts_work_with_chrome_focus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn page_shortcuts_in_a_find_bar_mean_its_tab(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[0])).unwrap();
+    let h = open(state, cx).await;
+    h.cx.simulate_keystrokes("ctrl-f ctrl-tab");
+    h.sent.borrow_mut().clear();
+    h.cx.simulate_keystrokes("f5");
+    assert_eq!(h.user_commands(), [activate(&ids[0]), Command::Reload]);
+}
+
+#[gpui::test]
 async fn page_shortcuts_without_a_tab_do_nothing(cx: &mut TestAppContext) {
     let (h, _, _) = open_with_find(&[], cx).await;
     h.sent.borrow_mut().clear();

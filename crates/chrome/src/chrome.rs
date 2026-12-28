@@ -1196,6 +1196,15 @@ impl Chrome {
             && active_tab(&self.state).is_some()
             && let Some(command) = page_command(&event.keystroke, cx)
         {
+            // In split view the find bar or dialog with the focus can be the other tab's.
+            let owner = visible_tab_ids(&self.state).into_iter().find(|id| {
+                self.find_focused(window, cx) == Some(id) || self.is_dialog_focused(id, window, cx)
+            });
+            if let Some(tab_id) = owner
+                && active_tab(&self.state).is_some_and(|active| active.id != tab_id)
+            {
+                self.send(Command::ActivateTab { tab_id }, cx);
+            }
             self.send(command, cx);
             cx.stop_propagation();
             return;

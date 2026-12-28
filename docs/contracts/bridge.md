@@ -60,7 +60,7 @@ the browser.** Therefore:
   has the focus. Ctrl+F, reload (Ctrl+R, F5; with Shift without the cache), zoom (Ctrl with +, - and 0) and
   Alt+Left/Right are not reserved: a focused page gets them first, so web editors keep their own search. Only if
   the page did not use the key (CEF's `OnKeyEvent`, which script-made events never reach) does the browser
-  act, and only while that page still has the keyboard focus.
+  act, and only while that page still has the keyboard focus. After a crash there is no page to ask, so they act at once.
 - **Navigation is limited.** `Navigate` and `NewTab` from the chrome accept only `http:`,
   `https:` and `about:blank`; any other input (including `file:`, `javascript:`, `data:`,
   `chrome:`, `devtools:`, `view-source:`) becomes a search with the chosen engine (`suvo_model::resolve_input`).
