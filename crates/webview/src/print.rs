@@ -109,8 +109,11 @@ impl Page {
 }
 
 wrap_print_handler! {
+    // Chromium asks for a new one for each print, so one print never ends another.
     pub(crate) struct PagePrintHandler {
         shared: Arc<Shared>,
+        // Gets the PDF; dropped without one if there is none.
+        result: Arc<Mutex<Option<oneshot::Sender<Printed>>>>,
     }
 
     impl PrintHandler {
@@ -141,7 +144,7 @@ wrap_print_handler! {
                 return 0;
             };
             let (done, printed) = oneshot::channel();
-            *lock(&self.shared.printing) = Some(done);
+            *lock(&self.result) = Some(done);
             let request = PrintRequest(Mutex::new(Some((callback.clone(), printed))));
             self.shared.send(Event::PrintRequested(Arc::new(request)));
             1
@@ -157,7 +160,7 @@ wrap_print_handler! {
         ) -> i32 {
             let path = pdf_file_path.map(ToString::to_string).unwrap_or_default();
             let title = document_name.map(ToString::to_string).unwrap_or_default();
-            let done = lock(&self.shared.printing).take();
+            let done = lock(&self.result).take();
             match (take_file(&path), done) {
                 (Ok(file), Some(done)) => {
                     let _ = done.send(Printed { file, title });
@@ -171,7 +174,7 @@ wrap_print_handler! {
 
         /// The end of every print, also a cancelled or failed one.
         fn on_print_reset(&self, _browser: Option<&mut Browser>) {
-            lock(&self.shared.printing).take();
+            lock(&self.result).take();
         }
     }
 }

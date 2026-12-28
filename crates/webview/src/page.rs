@@ -27,7 +27,7 @@ use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
     TITLE_MAX_CHARS,
 };
-use crate::print::{PagePrintHandler, PrintRequest, Printed};
+use crate::print::{PagePrintHandler, PrintRequest};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield::{self, COLLAPSE_LISTENS};
 use crate::vim::{VimAction, VimMode};
@@ -328,8 +328,6 @@ pub(crate) struct Shared {
     pub(crate) gesture: Arc<Mutex<GestureGate>>,
     /// The user asked the browser to print the page, and Chromium has not begun yet.
     pub(crate) print_asked: AtomicBool,
-    /// Gets the PDF of the [`PrintRequest`] that is out; dropped without one if there is none.
-    pub(crate) printing: Mutex<Option<futures::channel::oneshot::Sender<Printed>>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -384,7 +382,6 @@ impl Page {
             sign_in_asked: AtomicBool::new(false),
             gesture: Arc::default(),
             print_asked: AtomicBool::new(false),
-            printing: Mutex::default(),
         })
     }
 
@@ -1010,7 +1007,7 @@ wrap_client! {
             Some(PageKeyboardHandler::new(self.shared.clone()))
         }
         fn print_handler(&self) -> Option<PrintHandler> {
-            Some(PagePrintHandler::new(self.shared.clone()))
+            Some(PagePrintHandler::new(self.shared.clone(), Arc::default()))
         }
         fn audio_handler(&self) -> Option<AudioHandler> {
             Some(AudibleWatcher::new(self.shared.clone()))
