@@ -15,7 +15,7 @@ use suvo_chrome::{
     PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use suvo_model::downloads::{Download, DownloadState};
-use suvo_model::{Command, SearchEngine, State};
+use suvo_model::{Command, SearchEngine, State, Zoom};
 use suvo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
@@ -2075,6 +2075,57 @@ async fn ctrl_f_with_chrome_focus_opens_the_find_bar(cx: &mut TestAppContext) {
     let bar = h.cx.debug_bounds("find-bar").unwrap();
     assert!(f32::from(bar.right()) <= x + width && f32::from(bar.left()) > x + width / 2.0);
     assert!(f32::from(bar.top()) >= y && f32::from(bar.top()) < y + 32.0);
+}
+
+#[gpui::test]
+async fn page_shortcuts_work_with_chrome_focus(cx: &mut TestAppContext) {
+    let zoom = |zoom| Command::Zoom { zoom };
+    let (h, _, _) = open_with_find(&["a.example"], cx).await;
+    for (keys, command) in [
+        ("f5", Command::Reload),
+        ("ctrl-r", Command::Reload),
+        ("ctrl-shift-r", Command::ReloadUncached),
+        ("ctrl-f5", Command::ReloadUncached),
+        ("alt-left", Command::GoBack),
+        ("alt-right", Command::GoForward),
+        ("ctrl-=", zoom(Zoom::In)),
+        ("ctrl-+", zoom(Zoom::In)),
+        ("ctrl-add", zoom(Zoom::In)),
+        ("ctrl--", zoom(Zoom::Out)),
+        ("ctrl-0", zoom(Zoom::Reset)),
+    ] {
+        h.sent.borrow_mut().clear();
+        h.cx.simulate_keystrokes(keys);
+        assert_eq!(*h.sent.borrow(), [command], "{keys}");
+    }
+    // Not behind the command bar or the settings.
+    for open in ["ctrl-l", "escape ctrl-,"] {
+        h.cx.simulate_keystrokes(open);
+        h.sent.borrow_mut().clear();
+        h.cx.simulate_keystrokes("f5 ctrl-0 alt-left");
+        assert_eq!(*h.sent.borrow(), [], "{open}");
+    }
+}
+
+#[gpui::test]
+async fn page_shortcuts_in_a_find_bar_mean_its_tab(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[0])).unwrap();
+    let h = open(state, cx).await;
+    h.cx.simulate_keystrokes("ctrl-f ctrl-tab");
+    h.sent.borrow_mut().clear();
+    h.cx.simulate_keystrokes("f5");
+    assert_eq!(h.user_commands(), [activate(&ids[0]), Command::Reload]);
+}
+
+#[gpui::test]
+async fn page_shortcuts_without_a_tab_do_nothing(cx: &mut TestAppContext) {
+    let (h, _, _) = open_with_find(&[], cx).await;
+    h.sent.borrow_mut().clear();
+    h.cx.simulate_keystrokes("f5 ctrl-0 alt-left");
+    assert_eq!(*h.sent.borrow(), []);
 }
 
 #[gpui::test]

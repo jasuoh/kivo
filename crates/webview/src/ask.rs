@@ -57,6 +57,18 @@ pub(crate) struct Target {
 }
 
 impl Target {
+    /// From the page's CSS pixels to view pixels; `zoom` is the factor of the page zoom.
+    fn zoomed(self, zoom: f64) -> Self {
+        let px = |css: i32| (f64::from(css) * zoom) as i32;
+        Self {
+            x: px(self.x),
+            y: px(self.y),
+            left: px(self.left),
+            top: px(self.top),
+            link: self.link,
+        }
+    }
+
     fn is_inside(&self, view: (i32, i32)) -> bool {
         let inside = |x, y| (0..view.0).contains(&x) && (0..view.1).contains(&y);
         inside(self.x, self.y) && inside(self.left, self.top)
@@ -148,6 +160,7 @@ impl Asking {
         call: i32,
         result: Option<&[u8]>,
         view: (i32, i32),
+        zoom: f64,
     ) -> Option<Result<Vec<u8>, Msg>> {
         // Every way out forgets the question; the asker has its own time limit.
         let mut open = self.open.remove(&call)?;
@@ -172,7 +185,7 @@ impl Asking {
                 Some(Ok(self.call(open, "Runtime.evaluate", params)))
             }
             Stage::Script => {
-                let answer = parse(open.question, result, view)?;
+                let answer = parse(open.question, result, view, zoom)?;
                 Some(Err(Msg::Answer {
                     id: open.id,
                     answer,
@@ -194,7 +207,7 @@ fn expression(question: Question) -> String {
 
 /// Reads the result of `Runtime.evaluate`; `None` for anything unexpected. Targets outside the `view`
 /// are dropped.
-fn parse(question: Question, json: &[u8], view: (i32, i32)) -> Option<Answer> {
+fn parse(question: Question, json: &[u8], view: (i32, i32), zoom: f64) -> Option<Answer> {
     if json.len() > MAX_ANSWER {
         return None;
     }
@@ -210,14 +223,18 @@ fn parse(question: Question, json: &[u8], view: (i32, i32)) -> Option<Answer> {
             // The numbers must stay those of the page, so one bad target drops the answer.
             let targets: Vec<Target> = value.get("targets")?.as_array().and_then(|targets| {
                 let targets = targets.iter().take(MAX_TARGETS);
-                targets.map(|t| Target::deserialize(t).ok()).collect()
+                targets
+                    .map(|t| Some(Target::deserialize(t).ok()?.zoomed(zoom)))
+                    .collect()
             })?;
             let inside = targets.iter().all(|t| t.is_inside(view));
             inside.then_some(Answer::Hints(targets))
         }
         Question::Where(_) => {
             let target = Option::<Target>::deserialize(value.get("target")?).ok()?;
-            Some(Answer::Where(target.filter(|t| t.is_inside(view))))
+            Some(Answer::Where(
+                target.map(|t| t.zoomed(zoom)).filter(|t| t.is_inside(view)),
+            ))
         }
     }
 }
@@ -241,11 +258,14 @@ wrap_dev_tools_message_observer! {
             };
             let result = result.filter(|_| success == 1);
             let view = shared.view_size();
+            let host = browser.and_then(|b| b.host());
+            // Chromium's zoom levels are powers of 1.2. CEF knows the level on this thread only.
+            let zoom = host.as_ref().map_or(1.0, |h| 1.2f64.powf(h.zoom_level()));
             // The lock is released before CEF is called again.
-            let next = lock(&shared.asking).result(message_id, result, view);
+            let next = lock(&shared.asking).result(message_id, result, view, zoom);
             match next {
                 Some(Ok(message)) => {
-                    if let Some(host) = browser.and_then(|b| b.host()) {
+                    if let Some(host) = host {
                         host.send_dev_tools_message(Some(&message));
                     }
                 }
@@ -269,8 +289,23 @@ mod tests {
     }
 
     #[test]
+    fn targets_on_a_zoomed_page_are_where_they_show() {
+        let target = json!({ "x": 700, "y": 100, "left": 690, "top": 90, "link": true });
+        let at = |zoom| {
+            let json = evaluated(json!({ "target": target }));
+            match parse(Question::Where(0), &json, VIEW, zoom) {
+                Some(Answer::Where(target)) => target.map(|t| (t.x, t.y, t.left, t.top)),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(at(1.0), Some((700, 100, 690, 90)));
+        assert_eq!(at(0.5), Some((350, 50, 345, 45)));
+        assert_eq!(at(1.5), None, "outside the view");
+    }
+
+    #[test]
     fn broken_or_oversized_answers_are_dropped() {
-        let focus = |json: &[u8]| parse(Question::Focus, json, VIEW);
+        let focus = |json: &[u8]| parse(Question::Focus, json, VIEW, 1.0);
         assert_eq!(
             focus(&evaluated(json!({ "editing": true }))),
             Some(Answer::Focus { editing: true })
@@ -280,7 +315,7 @@ mod tests {
         assert_eq!(focus(&evaluated(json!({ "editing": "yes" }))), None);
         assert_eq!(focus(&evaluated(json!({}))), None);
         assert_eq!(
-            parse(Question::LeaveField, &evaluated(json!(null)), VIEW),
+            parse(Question::LeaveField, &evaluated(json!(null)), VIEW, 1.0),
             None
         );
         let long = "x".repeat(MAX_ANSWER);
@@ -297,6 +332,7 @@ mod tests {
                 Question::Hints,
                 &evaluated(json!({ "targets": targets })),
                 VIEW,
+                1.0,
             )
         };
         let good = Target {
@@ -323,6 +359,7 @@ mod tests {
                 Question::Where(3),
                 &evaluated(json!({ "target": target })),
                 VIEW,
+                1.0,
             )
         };
         assert_eq!(place(target(7)), Some(Answer::Where(Some(good))));
@@ -342,17 +379,18 @@ mod tests {
         let sent = |bytes: Vec<u8>| -> Value { serde_json::from_slice(&bytes).unwrap() };
         let first = sent(asking.call(open, "Page.getFrameTree", json!({})));
         assert_eq!(first["id"], 1);
-        assert!(asking.result(99, Some(b"{}"), VIEW).is_none());
+        assert!(asking.result(99, Some(b"{}"), VIEW, 1.0).is_none());
 
         let tree = br#"{"frameTree":{"frame":{"id":"F\"1","url":"https://a.example"}}}"#;
-        let Some(Ok(second)) = asking.result(1, Some(tree), VIEW) else {
+        let Some(Ok(second)) = asking.result(1, Some(tree), VIEW, 1.0) else {
             panic!("no second call")
         };
         let second = sent(second);
         assert_eq!(second["method"], "Page.createIsolatedWorld");
         assert_eq!(second["params"]["frameId"], "F\"1");
 
-        let Some(Ok(third)) = asking.result(2, Some(br#"{"executionContextId":5}"#), VIEW) else {
+        let Some(Ok(third)) = asking.result(2, Some(br#"{"executionContextId":5}"#), VIEW, 1.0)
+        else {
             panic!("no third call")
         };
         let third = sent(third);
@@ -360,7 +398,8 @@ mod tests {
         assert_eq!(third["params"]["contextId"], 5);
 
         let answer = evaluated(json!({ "editing": false }));
-        let Some(Err(Msg::Answer { id, answer })) = asking.result(3, Some(&answer), VIEW) else {
+        let Some(Err(Msg::Answer { id, answer })) = asking.result(3, Some(&answer), VIEW, 1.0)
+        else {
             panic!("no answer")
         };
         assert_eq!((id, answer), (7, Answer::Focus { editing: false }));
@@ -379,8 +418,8 @@ mod tests {
             asking.call(open, "Page.getFrameTree", json!({}));
         }
         assert_eq!(asking.open.len(), MAX_OPEN);
-        assert!(asking.result(1, Some(b"{}"), VIEW).is_none());
-        assert!(asking.result(100, None, VIEW).is_none());
+        assert!(asking.result(1, Some(b"{}"), VIEW, 1.0).is_none());
+        assert!(asking.result(100, None, VIEW, 1.0).is_none());
         assert_eq!(asking.open.len(), MAX_OPEN - 1);
     }
 }

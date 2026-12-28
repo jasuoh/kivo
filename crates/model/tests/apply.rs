@@ -1,4 +1,6 @@
-use suvo_model::{Command, Effect, HistoryRange, Icon, ModelError, SearchEngine, Split, State};
+use suvo_model::{
+    Command, Effect, HistoryRange, Icon, ModelError, SearchEngine, Split, State, Zoom,
+};
 
 fn new_tab(state: &mut State, input: &str) -> String {
     match state
@@ -604,6 +606,17 @@ fn engine_commands_target_the_active_tab() {
         Ok(Effect::Reload { tab_id: t.clone() })
     );
     assert_eq!(
+        state.apply(Command::ReloadUncached),
+        Ok(Effect::ReloadUncached { tab_id: t.clone() })
+    );
+    assert_eq!(
+        state.apply(Command::Zoom { zoom: Zoom::In }),
+        Ok(Effect::Zoom {
+            tab_id: t.clone(),
+            zoom: Zoom::In
+        })
+    );
+    assert_eq!(
         state.apply(Command::OpenDevTools),
         Ok(Effect::OpenDevTools { tab_id: t })
     );
@@ -617,6 +630,8 @@ fn engine_commands_without_active_tab_are_an_error() {
         Command::GoBack,
         Command::GoForward,
         Command::Reload,
+        Command::ReloadUncached,
+        Command::Zoom { zoom: Zoom::Reset },
         Command::OpenDevTools,
     ] {
         assert_eq!(state.apply(c), Err(ModelError::NoActiveTab));
