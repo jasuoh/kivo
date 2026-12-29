@@ -268,6 +268,16 @@ pub fn suggestions(
     let recording = active.is_none_or(|s| s.history);
     let split = active.and_then(|s| s.split.as_ref()).is_some();
     let clear = |range| Command::ClearHistory { range };
+    let blocking = state.shield.enabled;
+    let site = web_page.and_then(|t| suvo_model::shield_site(&t.url));
+    let site_on = site
+        .as_ref()
+        .is_none_or(|s| !state.shield.off_sites.contains(s));
+    let site_blocking = format!(
+        "Turn {} blocking on {}",
+        if site_on { "off" } else { "on" },
+        plain(site.as_deref().unwrap_or_default(), title_max_chars),
+    );
     let actions = [
         (
             "New space",
@@ -399,6 +409,30 @@ pub fn suggestions(
             typed,
         ),
         ("Open crash note", "", Command::OpenCrashNote, typed),
+        (
+            &site_blocking,
+            "",
+            Command::SetSiteShield {
+                site: site.clone().unwrap_or_default(),
+                enabled: !site_on,
+            },
+            blocking && site.is_some(),
+        ),
+        if blocking {
+            (
+                "Turn off blocking everywhere",
+                "",
+                Command::SetShield { enabled: false },
+                typed,
+            )
+        } else {
+            (
+                "Turn on blocking",
+                "",
+                Command::SetShield { enabled: true },
+                typed,
+            )
+        },
         if state.vim_mode {
             (
                 "Turn off Vim mode",

@@ -1464,7 +1464,7 @@ wrap_load_handler! {
     impl LoadHandler {
         fn on_load_start(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
@@ -1501,7 +1501,10 @@ wrap_load_handler! {
                 lock(&self.shared.blocked).frame_committed(&id);
             }
             let url = CefString::from(&frame.url()).to_string();
-            if let Some(script) = shield::cosmetic_script(&url) {
+            // The new document's own address: the browser may still name the last one.
+            let page_url = if main { url.clone() } else { main_frame_url(browser) };
+            if let Some(script) = shield::cosmetic_script(&url).filter(|_| !shield::is_off_for(&page_url))
+            {
                 frame.execute_java_script(Some(&CefString::from(script.as_str())), None, 0);
             }
         }
@@ -1719,7 +1722,7 @@ wrap_resource_request_handler! {
     impl ResourceRequestHandler {
         fn on_before_resource_load(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
@@ -1745,7 +1748,13 @@ wrap_resource_request_handler! {
                     shared.send(Event::SignInReset);
                 }
             }
-            let source = if kind == ResourceType::MAIN_FRAME { "" } else { &self.initiator };
+            let main_frame = kind == ResourceType::MAIN_FRAME;
+            let page_url = if main_frame { url.clone() } else { main_frame_url(browser) };
+            let in_main = !main_frame && frame.as_ref().is_some_and(|f| f.is_main() == 1);
+            if shield::is_off_for(shield::deciding_page(in_main, &self.initiator, &page_url)) {
+                return ReturnValue::CONTINUE;
+            }
+            let source = if main_frame { "" } else { &self.initiator };
             match shield::check(&url, source, kind) {
                 Decision::Allow => ReturnValue::CONTINUE,
                 Decision::Redirect(clean) => {

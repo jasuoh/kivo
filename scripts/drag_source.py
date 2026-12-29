@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Drags files over a window as a file manager does on X11 (XDND 5), for `check_drop.py`: the
 arguments are URIs, each line on standard input is `move X Y`, `drop`, `leave`, `flick X Y` (a
-move and a drop at once) or `late X Y` (the same, but the list of files comes after the drop), and
-each is answered with a line. Needs python3-xlib."""
+move and a drop at once), `late X Y` (the same, but the list of files comes after the drop) or
+`later X Y` (the same, but the list waits for the next line, `list`), and each is answered with a line. Needs python3-xlib."""
 
 import select
 import sys
@@ -35,8 +35,8 @@ def send(window, name: str, *data: int) -> None:
     screen.flush()
 
 
-def serve(seconds: float, once: bool = False) -> None:
-    """Hands out the list of files to whoever asks."""
+def serve(seconds: float, once: bool = False) -> bool:
+    """Hands out the list of files to whoever asks; returns whether `once` was enough."""
     while screen.pending_events() or select.select([screen], [], [], seconds)[0]:
         while screen.pending_events():
             asked = screen.next_event()
@@ -48,7 +48,8 @@ def serve(seconds: float, once: bool = False) -> None:
                 target=asked.target, property=asked.property))
             screen.flush()
             if once:
-                return
+                return True
+    return False
 
 
 # Like every program files are dragged from: the browser sees no movement of the pointer itself.
@@ -58,7 +59,7 @@ if root.grab_pointer(False, X.PointerMotionMask, X.GrabModeAsync, X.GrabModeAsyn
 window = None
 for line in sys.stdin:
     command, *place = line.split()
-    if command in ("move", "flick", "late"):
+    if command in ("move", "flick", "late", "later"):
         x, y = map(int, place)
         root.warp_pointer(x, y)
         screen.sync()
@@ -68,10 +69,17 @@ for line in sys.stdin:
         send(window, "XdndPosition", 0, x << 16 | y, X.CurrentTime, atom("XdndActionCopy"))
         if command == "flick":
             serve(5, once=True)
-    if command in ("drop", "flick", "late"):
+    if command in ("drop", "flick", "late", "later"):
         send(window, "XdndDrop", 0, X.CurrentTime)
     elif command == "leave":
         send(window, "XdndLeave")
         window = None
-    serve(0.3)
+    if command == "later":
+        # The drag is over for the user: the next click is the browser's.
+        screen.ungrab_pointer(X.CurrentTime)
+        screen.sync()
+    elif command == "list" and not serve(5, once=True):
+        raise SystemExit("nobody asked for the list")
+    else:
+        serve(0.3)
     print("done", flush=True)

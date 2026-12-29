@@ -550,6 +550,33 @@ pub fn navigation_pending(
     }
 }
 
+/// Blocking changed for `site`: the active tab is loaded again if the page on screen is of that site,
+/// which is the one that committed, not a typed address. If another one is loading, that goes on and
+/// follows the new setting. While blocking is off everywhere, nothing changes for a page.
+pub fn reload_for_shield(
+    state: &State,
+    committed: &HashMap<String, String>,
+    tab_id: Option<String>,
+    site: &str,
+) -> Effect {
+    let mut tabs = state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs));
+    let tab = tabs.find(|t| Some(&t.id) == tab_id.as_ref());
+    match (tab, tab_id) {
+        (Some(tab), Some(tab_id)) if state.shield.enabled => {
+            let page = committed.get(&tab_id).unwrap_or(&tab.url);
+            let leaves = tab.loading && *page != tab.url;
+            if !leaves && suvo_model::shield_site(page).as_deref() == Some(site) {
+                return Effect::Reload { tab_id };
+            }
+            Effect::SendState
+        }
+        _ => Effect::SendState,
+    }
+}
+
 /// Keeps `hidden_since` to the pages that are hidden now: a page that is hidden and has no entry
 /// starts its clock at `now`, a visible page or a page that is gone (closed, discarded) loses its
 /// entry, so a page shown and hidden again starts over.
@@ -1621,6 +1648,38 @@ mod tests {
             })
             .unwrap();
         assert_eq!(committed[tab], "https://b.example/");
+    }
+
+    #[test]
+    fn blocking_changed_for_a_site_reloads_its_page_on_screen() {
+        let (mut state, ids) = with_tabs(&["https://a.example/file.zip"]);
+        let tab_id = ids[0].clone();
+        let mut committed = HashMap::new();
+        let effect = |state: &State, committed: &HashMap<_, _>, site: &str| {
+            reload_for_shield(state, committed, Some(ids[0].clone()), site)
+        };
+        let reload = Effect::Reload {
+            tab_id: tab_id.clone(),
+        };
+        // Nothing came, not even an error page.
+        assert_eq!(effect(&state, &committed, "a.example"), reload);
+        assert_eq!(effect(&state, &committed, "b.example"), Effect::SendState);
+        // The typed address was a download: the page before it is still there.
+        committed.insert(tab_id.clone(), "https://b.example/".into());
+        assert_eq!(effect(&state, &committed, "b.example"), reload);
+        assert_eq!(effect(&state, &committed, "a.example"), Effect::SendState);
+        // It is still loading.
+        state.tab_mut(&tab_id).unwrap().loading = true;
+        for site in ["a.example", "b.example"] {
+            assert_eq!(effect(&state, &committed, site), Effect::SendState);
+        }
+        // The page on screen is.
+        committed.insert(tab_id.clone(), "https://a.example/file.zip".into());
+        assert_eq!(effect(&state, &committed, "a.example"), reload);
+        state.shield.enabled = false;
+        assert_eq!(effect(&state, &committed, "a.example"), Effect::SendState);
+        let none = reload_for_shield(&state, &committed, None, "a.example");
+        assert_eq!(none, Effect::SendState);
     }
 
     #[test]

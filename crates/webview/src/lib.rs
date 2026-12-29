@@ -45,7 +45,7 @@ pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, cef_version, initialize, initialize_with_profile,
     profile_root, relaunches, run_subprocess, set_extensions, set_protected_content, shutdown,
 };
-pub use shield::{set_shield, set_shield_enabled};
+pub use shield::{set_shield, set_shield_enabled, set_shield_off_sites};
 pub use storage::{delete_storage, set_notifications, shared_storage_blocked};
 pub use suvo_hardening::ComponentOptIns;
 pub use view::WebView;

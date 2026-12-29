@@ -411,3 +411,24 @@ fn one_unreadable_extension_costs_no_other() {
     assert_eq!(folders, ["/ext/react"]);
     assert!(!read.developer_mode, "it does not load on its own");
 }
+
+#[test]
+fn sites_without_blocking_survive_a_restart_and_a_damaged_file() {
+    let profile = Profile::new();
+    let mut state = two_spaces();
+    state.shield.enabled = false;
+    state.shield.off_sites = vec!["a.example".into(), "[::1]".into()];
+    profile.save(&state, None);
+    assert_eq!(profile.load().state.shield, state.shield);
+    profile.edit("session.json", |json| {
+        json["shield"]["offSites"] = serde_json::json!([
+            "a.example",
+            7,
+            "https://b.example/x",
+            "a.example",
+            "",
+            "[::1]"
+        ]);
+    });
+    assert_eq!(profile.load().state.shield, state.shield);
+}

@@ -22,6 +22,9 @@ pub(crate) fn state(text: &str) -> Option<State> {
     }
     keep_readable::<crate::SiteDevices>(&mut given, "siteDevices");
     keep_readable::<crate::Extension>(&mut given, "extensions");
+    if let Some(Value::Object(shield)) = given.get_mut("shield") {
+        keep_readable::<String>(shield, "offSites");
+    }
     let mut base = json!({
         "activeSpaceId": "",
         "compact": false,
