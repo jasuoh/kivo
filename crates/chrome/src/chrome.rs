@@ -234,7 +234,7 @@ impl Render for TabPreview {
     }
 }
 
-/// The name of a pinned tab, shown while the pointer rests on its tile.
+/// The name of a pinned tab or an icon button, shown while the pointer rests on it.
 struct Tooltip {
     label: SharedString,
     theme: Theme,
@@ -267,7 +267,8 @@ impl Render for Tooltip {
             .font_family(t.font.family.clone())
             .text_size(px(t.font.caption))
             .text_color(t.color.ink)
-            .child(div().truncate().child(self.label.clone()))
+            // The end counts too: a shortcut, or what a button does with a file.
+            .child(div().line_clamp(4).child(self.label.clone()))
     }
 }
 

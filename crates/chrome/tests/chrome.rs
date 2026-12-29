@@ -1944,6 +1944,21 @@ async fn icon_buttons_show_their_name_while_the_pointer_rests(cx: &mut TestAppCo
         h.cx.run_until_parked();
         assert!(h.cx.debug_bounds("tooltip").is_some(), "{button}");
     }
+    let line = h.cx.debug_bounds("tooltip").unwrap().size.height;
+    // A long file name does not cut off what the button does.
+    let mut file = Download::new(
+        1,
+        "quarterly report 2026 final version with all the numbers.pdf",
+        "http://127.0.0.1:8000",
+        "/d/report.pdf".into(),
+    );
+    file.state = DownloadState::Complete;
+    set_downloads(&mut h, vec![file]);
+    let at = h.bounds("download-folder-1").center();
+    h.cx.simulate_mouse_move(at, None, Modifiers::none());
+    h.cx.executor().advance_clock(Duration::from_secs(2));
+    h.cx.run_until_parked();
+    assert!(h.cx.debug_bounds("tooltip").unwrap().size.height > line * 1.5);
 }
 
 fn first_run() -> State {
