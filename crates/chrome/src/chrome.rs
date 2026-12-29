@@ -491,7 +491,12 @@ impl Chrome {
     /// not that while a typed address loads or if it never commits (a download, "Stay").
     pub fn set_page_urls(&mut self, urls: HashMap<String, String>, cx: &mut Context<Self>) {
         if self.page_urls != urls {
+            // A popup's own page is there. The state does not have to change with it: the tab had
+            // the address it asked for from the start.
+            let page_is_there = |id: &String| urls.get(id).is_some_and(|url| url != "about:blank");
+            self.openers.retain(|id, _| !page_is_there(id));
             self.page_urls = urls;
+            self.refresh_suggestions(cx);
             cx.notify();
         }
     }
@@ -639,7 +644,7 @@ impl Chrome {
         self.vim_insert.retain(|id| tab_ids.contains(id));
         self.hints.retain(|id, _| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
-        // A popup shows its opener's origin only until it commits another URL.
+        // Closed, or without a page that shows the empty one (see also `set_page_urls`).
         let state = &self.state;
         self.openers.retain(|id, _| {
             find_tab(state, id)
@@ -4124,6 +4129,41 @@ mod tests {
         state.tab_mut(&popup).unwrap().url = "about:blank".into();
         chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
         assert_eq!(shown(&chrome, cx).1, "about:blank");
+    }
+
+    #[gpui::test]
+    fn a_popup_shows_its_own_address_as_soon_as_its_page_is_there(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = one_tab("https://opener.example/");
+        let opener = state.spaces[0].tabs[0].id.clone();
+        let (chrome, cx) = cx.add_window_view({
+            let state = state.clone();
+            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+        });
+        let asked = "https://asked.example/x";
+        let popup = state.open_page_tab(&opener, asked, true).unwrap();
+        let shown = |chrome: &Entity<Chrome>, cx: &mut gpui::VisualTestContext| {
+            chrome.read_with(cx, |chrome, _| {
+                let tab = find_tab(&chrome.state, &popup).unwrap();
+                (chrome.tab_label(tab), chrome.shown_url(tab))
+            })
+        };
+        let on_screen = |url: &str| HashMap::from([(popup.clone(), url.to_owned())]);
+        // In the app's order: the tab comes to the chrome last.
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_opener(&popup, &opener, "https://opener.example/", cx);
+            chrome.set_page_urls(on_screen("about:blank"), cx);
+            chrome.set_state(state.clone(), cx);
+        });
+        let origin = "https://opener.example".to_owned();
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin));
+        // Its page commits at the address it asked for: the state stays the same.
+        chrome.update(cx, |chrome, cx| chrome.set_page_urls(on_screen(asked), cx));
+        assert_eq!(shown(&chrome, cx), (asked.to_owned(), asked.to_owned()));
+        cx.simulate_keystrokes("ctrl-l");
+        chrome.read_with(cx, |chrome, cx| {
+            assert_eq!(chrome.input.read(cx).text(), asked);
+        });
     }
 
     #[gpui::test]

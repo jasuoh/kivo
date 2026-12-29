@@ -499,7 +499,8 @@ pub fn without_userinfo(url: &str) -> String {
 }
 
 /// The address a tab shows: the opener's origin for a popup that still shows the empty page its
-/// opener can write (`openers`: tab id to origin), whatever it asked for; otherwise the tab's URL without user info.
+/// opener can write (`openers`: tab id to origin), whatever it asked for; otherwise the tab's
+/// URL without user info.
 pub(crate) fn shown_url(tab: &Tab, openers: &HashMap<String, String>) -> String {
     match openers.get(&tab.id) {
         Some(origin) => origin.clone(),
