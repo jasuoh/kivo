@@ -121,8 +121,8 @@ pub struct Chrome {
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
-    /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
-    /// still on `about:blank` ([`Chrome::set_opener`]).
+    /// Origins of the pages that opened popups, by tab id, while the popup still shows the empty
+    /// page its opener can write ([`Chrome::set_opener`]).
     openers: HashMap<String, String>,
     /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
     /// writes it.
@@ -266,7 +266,12 @@ impl Render for Tooltip {
             .text_size(px(t.font.caption))
             .text_color(t.color.ink)
             // The end counts too: a shortcut, or what a button does with a file.
-            .child(div().line_clamp(4).child(self.label.clone()))
+            .child(
+                div()
+                    .line_clamp(4)
+                    .text_ellipsis()
+                    .child(self.label.clone()),
+            )
     }
 }
 
@@ -486,7 +491,12 @@ impl Chrome {
     /// not that while a typed address loads or if it never commits (a download, "Stay").
     pub fn set_page_urls(&mut self, urls: HashMap<String, String>, cx: &mut Context<Self>) {
         if self.page_urls != urls {
+            // A popup's own page is there. The state does not have to change with it: the tab had
+            // the address it asked for from the start.
+            let page_is_there = |id: &String| urls.get(id).is_some_and(|url| url != "about:blank");
+            self.openers.retain(|id, _| !page_is_there(id));
             self.page_urls = urls;
+            self.refresh_suggestions(cx);
             cx.notify();
         }
     }
@@ -533,11 +543,11 @@ impl Chrome {
         &self.state
     }
 
-    /// `tab_id` is a popup on `about:blank` that the page at `opener_url` opened (the URL CEF
-    /// reports for the opener's frame): while the tab stays on `about:blank`, the chrome shows
-    /// that page's origin instead of `about:blank`, because the opener can write the popup's
-    /// content (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits
-    /// another URL or closes. An opener that is itself such a popup (`opener_tab`, on
+    /// `tab_id` is a popup that the page at `opener_url` opened (the URL CEF reports for the
+    /// opener's frame): while it shows `about:blank`, whatever address it asked for, the chrome
+    /// shows that page's origin, because the opener can write the popup's content
+    /// (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits another URL
+    /// or closes. An opener that is itself such a popup (`opener_tab`, on
     /// `about:blank`) passes on the origin it shows.
     pub fn set_opener(
         &mut self,
@@ -634,12 +644,11 @@ impl Chrome {
         self.vim_insert.retain(|id| tab_ids.contains(id));
         self.hints.retain(|id, _| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
-        // A popup shows its opener's origin only until it commits another URL.
+        // Closed, or without a page that shows the empty one (see also `set_page_urls`).
         let state = &self.state;
         self.openers.retain(|id, _| {
-            let blank = |url: &String| url == "about:blank";
             find_tab(state, id)
-                .is_some_and(|t| blank(&t.url) || self.page_urls.get(id).is_some_and(blank))
+                .is_some_and(|t| self.page_urls.get(id).unwrap_or(&t.url) == "about:blank")
         });
         let live: std::collections::HashSet<String> = self
             .state
@@ -1018,8 +1027,8 @@ impl Chrome {
         };
         let text = match mode {
             BarMode::Navigate => active_tab(&self.state)
+                .filter(|t| t.url != "about:blank" && !self.openers.contains_key(&t.id))
                 .map(|t| without_userinfo(&t.url))
-                .filter(|u| u != "about:blank")
                 .unwrap_or_default(),
             BarMode::NewTab => String::new(),
         };
@@ -1700,10 +1709,10 @@ impl Chrome {
             .child(svg().path(icon).size(px(icon_size)).text_color(look.ink_2))
     }
 
-    /// A tab's decoded favicon, drawn only as an image. A popup on `about:blank` has none: it
-    /// shows its opener's tile instead of a favicon the opener could have chosen.
+    /// A tab's decoded favicon, drawn only as an image. A popup its opener can write has none:
+    /// it shows its opener's tile instead of a favicon the opener could have chosen.
     fn favicon_image(&self, tab: &Tab) -> Option<Arc<RenderImage>> {
-        if tab.url == "about:blank" && self.openers.contains_key(&tab.id) {
+        if self.openers.contains_key(&tab.id) {
             return None;
         }
         let url = tab.favicon.as_ref()?;
@@ -4102,9 +4111,15 @@ mod tests {
         chrome.update(cx, |chrome, cx| {
             chrome.set_page_urls(on_screen, cx);
             chrome.set_state(state.clone(), cx);
-            assert_eq!(chrome.openers.get(&popup), Some(&origin));
-            chrome.set_page_urls(HashMap::new(), cx);
         });
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin.clone()));
+        assert!(!has_icon(&chrome, cx), "no favicon the opener chose");
+        cx.simulate_keystrokes("ctrl-l");
+        chrome.read_with(cx, |chrome, cx| {
+            assert_eq!(chrome.input.read(cx).text(), "");
+        });
+        cx.simulate_keystrokes("escape");
+        chrome.update(cx, |chrome, cx| chrome.set_page_urls(HashMap::new(), cx));
         // ... and drops it once the popup commits another URL, for good.
         let tab = state.tab_mut(&popup).unwrap();
         tab.url = "https://elsewhere.example/".into();
@@ -4114,6 +4129,41 @@ mod tests {
         state.tab_mut(&popup).unwrap().url = "about:blank".into();
         chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
         assert_eq!(shown(&chrome, cx).1, "about:blank");
+    }
+
+    #[gpui::test]
+    fn a_popup_shows_its_own_address_as_soon_as_its_page_is_there(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = one_tab("https://opener.example/");
+        let opener = state.spaces[0].tabs[0].id.clone();
+        let (chrome, cx) = cx.add_window_view({
+            let state = state.clone();
+            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+        });
+        let asked = "https://asked.example/x";
+        let popup = state.open_page_tab(&opener, asked, true).unwrap();
+        let shown = |chrome: &Entity<Chrome>, cx: &mut gpui::VisualTestContext| {
+            chrome.read_with(cx, |chrome, _| {
+                let tab = find_tab(&chrome.state, &popup).unwrap();
+                (chrome.tab_label(tab), chrome.shown_url(tab))
+            })
+        };
+        let on_screen = |url: &str| HashMap::from([(popup.clone(), url.to_owned())]);
+        // In the app's order: the tab comes to the chrome last.
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_opener(&popup, &opener, "https://opener.example/", cx);
+            chrome.set_page_urls(on_screen("about:blank"), cx);
+            chrome.set_state(state.clone(), cx);
+        });
+        let origin = "https://opener.example".to_owned();
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin));
+        // Its page commits at the address it asked for: the state stays the same.
+        chrome.update(cx, |chrome, cx| chrome.set_page_urls(on_screen(asked), cx));
+        assert_eq!(shown(&chrome, cx), (asked.to_owned(), asked.to_owned()));
+        cx.simulate_keystrokes("ctrl-l");
+        chrome.read_with(cx, |chrome, cx| {
+            assert_eq!(chrome.input.read(cx).text(), asked);
+        });
     }
 
     #[gpui::test]
