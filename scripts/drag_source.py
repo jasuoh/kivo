@@ -35,8 +35,8 @@ def send(window, name: str, *data: int) -> None:
     screen.flush()
 
 
-def serve(seconds: float, once: bool = False) -> None:
-    """Hands out the list of files to whoever asks."""
+def serve(seconds: float, once: bool = False) -> bool:
+    """Hands out the list of files to whoever asks; returns whether `once` was enough."""
     while screen.pending_events() or select.select([screen], [], [], seconds)[0]:
         while screen.pending_events():
             asked = screen.next_event()
@@ -48,7 +48,8 @@ def serve(seconds: float, once: bool = False) -> None:
                 target=asked.target, property=asked.property))
             screen.flush()
             if once:
-                return
+                return True
+    return False
 
 
 # Like every program files are dragged from: the browser sees no movement of the pointer itself.
@@ -77,6 +78,8 @@ for line in sys.stdin:
         # The drag is over for the user: the next click is the browser's.
         screen.ungrab_pointer(X.CurrentTime)
         screen.sync()
+    elif command == "list" and not serve(5, once=True):
+        raise SystemExit("nobody asked for the list")
     else:
         serve(0.3)
     print("done", flush=True)

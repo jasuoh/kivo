@@ -538,9 +538,10 @@ impl WebView {
     }
 
     /// A button came up while the page was hidden. Left in `pressed`, it would make the next drop
-    /// look like its release.
-    pub fn released_while_hidden(&mut self, button: MouseButton) {
-        self.pressed.retain(|b| *b != button);
+    /// look like its release. With a drag going on (`dragging`) this can be the end of a file drag,
+    /// which is no release of a button the page saw go down.
+    pub fn released_while_hidden(&mut self, button: MouseButton, dragging: bool) {
+        self.pressed.retain(|b| dragging || *b != button);
         self.left_down &= button != MouseButton::Left;
     }
 
