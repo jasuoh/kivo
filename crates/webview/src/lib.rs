@@ -14,6 +14,7 @@ mod fetch;
 mod find;
 mod hints;
 pub mod keys;
+mod local_server;
 mod log;
 mod menu;
 mod notification_click;

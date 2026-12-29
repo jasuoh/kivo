@@ -46,12 +46,49 @@ struct FileDrag {
     entered: bool,
 }
 
+/// CEF paints BGRA and GPUI's `RenderImage` is BGRA: no conversion.
+fn render_image(frame: PaintedFrame) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)?;
+    let frames = smallvec::smallvec![image::Frame::new(buffer)];
+    Some(Arc::new(RenderImage::new(frames)))
+}
+
+/// The view shows another image instead of `old`: frees its atlas entry, otherwise every frame leaks
+/// GPU memory.
+fn replaced(old: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut Context<WebView>) {
+    if let Some(old) = old {
+        cx.drop_image(old, Some(window));
+        cx.notify();
+    }
+}
+
+/// Paints `image` at `origin`, only inside `bounds`: also mid-resize.
+fn paint_frame(
+    image: Arc<RenderImage>,
+    origin: Point<Pixels>,
+    bounds: Bounds<Pixels>,
+    corners: Corners<Pixels>,
+    window: &mut Window,
+) {
+    let device = image.size(0);
+    let scale = window.scale_factor();
+    let size = size(
+        px(device.width.0 as f32 / scale),
+        px(device.height.0 as f32 / scale),
+    );
+    let _ = window.paint_image(bounds, Bounds::new(origin, size), corners, image, 0, false);
+}
+
 /// One web page drawn into the window. Emits [`Event`]s; drop it (or call [`Page::close`]) to
 /// destroy the CEF browser.
 pub struct WebView {
     page: Page,
     focus: FocusHandle,
     image: Option<Arc<RenderImage>>,
+    /// The open `<select>` or other widget that CEF draws outside the page.
+    popup: Option<Arc<RenderImage>>,
+    /// Where it is, in logical pixels of the view.
+    popup_origin: Point<Pixels>,
     cursor: CursorStyle,
     /// UTF-16 length of the IME composition in progress.
     composing: Option<usize>,
@@ -139,6 +176,8 @@ impl WebView {
             page,
             focus,
             image: None,
+            popup: None,
+            popup_origin: Point::default(),
             cursor: CursorStyle::Arrow,
             composing: None,
             pressed: Vec::new(),
@@ -171,8 +210,18 @@ impl WebView {
     fn on_msg(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             Msg::Frame => {
-                if let Some(frame) = self.page.take_frame() {
-                    self.show(frame, window, cx);
+                let painted = self.page.take_painted();
+                if let Some(image) = painted.page.and_then(render_image) {
+                    replaced(self.image.replace(image), window, cx);
+                    cx.notify();
+                }
+                if painted.popup_origin.is_none() || painted.popup.is_some() {
+                    let new = painted.popup.and_then(render_image);
+                    replaced(std::mem::replace(&mut self.popup, new), window, cx);
+                }
+                if let Some((x, y)) = painted.popup_origin {
+                    self.popup_origin = point(px(x as f32), px(y as f32));
+                    cx.notify();
                 }
             }
             Msg::Cursor(style) => {
@@ -436,28 +485,12 @@ impl WebView {
         self.page.chars(&text, 0);
     }
 
-    fn show(&mut self, frame: PaintedFrame, window: &mut Window, cx: &mut Context<Self>) {
-        // CEF paints BGRA and GPUI's `RenderImage` is BGRA: no conversion.
-        let Some(buffer) = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra) else {
-            return;
-        };
-        let new = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
-            buffer
-        )]));
-        if let Some(old) = self.image.replace(new) {
-            // Free the old atlas entry, otherwise every frame leaks GPU memory.
-            cx.drop_image(old, Some(window));
-        }
-        cx.notify();
-    }
-
     /// Frees the image of a hidden page: CEF's copy, ours and the texture. Until CEF has painted
     /// again after the page is shown, its ground is empty.
     pub fn release_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page.release_frame();
-        if let Some(image) = self.image.take() {
-            cx.drop_image(image, Some(window));
-        }
+        replaced(self.image.take(), window, cx);
+        replaced(self.popup.take(), window, cx);
     }
 
     /// Where a place in the page (logical pixels of the view) is in the window.
@@ -836,24 +869,20 @@ impl Element for PageElement {
             self.view.update(cx, |this, _| this.end_file_drag());
         }
         let view = self.view.read(cx);
-        let (image, cursor, focus) = (view.image.clone(), view.cursor, view.focus.clone());
+        let (image, popup) = (view.image.clone(), view.popup.clone());
+        let popup_origin = view.popup_origin;
+        let (cursor, focus) = (view.cursor, view.focus.clone());
         let corners = Corners {
             bottom_left: view.bottom_radius,
             bottom_right: view.bottom_radius,
             ..Default::default()
         };
         if let Some(image) = image {
-            let device = image.size(0);
-            let scale = window.scale_factor();
-            let image_bounds = Bounds::new(
-                bounds.origin,
-                size(
-                    px(device.width.0 as f32 / scale),
-                    px(device.height.0 as f32 / scale),
-                ),
-            );
-            // The frame never paints outside the view, even mid-resize.
-            let _ = window.paint_image(bounds, image_bounds, corners, image, 0, false);
+            paint_frame(image, bounds.origin, bounds, corners, window);
+        }
+        if let Some(popup) = popup {
+            let origin = bounds.origin + popup_origin;
+            paint_frame(popup, origin, bounds, Corners::default(), window);
         }
         window.set_cursor_style(cursor, hitbox);
         if focus.is_focused(window) {

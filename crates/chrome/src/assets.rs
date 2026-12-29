@@ -33,6 +33,7 @@ icons!(
     "shield",
     "shield-off",
     "spinner",
+    "split",
     "star",
     "star-filled",
     "work",

@@ -121,8 +121,8 @@ pub struct Chrome {
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
-    /// Origins of the pages that opened `about:blank` popups, by tab id, while the tab is
-    /// still on `about:blank` ([`Chrome::set_opener`]).
+    /// Origins of the pages that opened popups, by tab id, while the popup still shows the empty
+    /// page its opener can write ([`Chrome::set_opener`]).
     openers: HashMap<String, String>,
     /// The local history the command bar searches ([`Chrome::set_history`]); the app owns and
     /// writes it.
@@ -181,7 +181,9 @@ const SPLIT_GAP: f32 = 8.0;
 const CARD_EDGE: f32 = 1.0;
 
 /// The controls in the bar on top of a tab's page.
-const PAGE_BAR_KEYS: [&str; 6] = ["back", "forward", "reload", "address", "bookmark", "shield"];
+const PAGE_BAR_KEYS: [&str; 7] = [
+    "back", "forward", "reload", "address", "bookmark", "split", "shield",
+];
 
 /// Ratio change per arrow key on the split view divider.
 const SPLIT_STEP: f64 = 0.05;
@@ -238,7 +240,8 @@ struct Tooltip {
     theme: Theme,
 }
 
-/// What an element shows while the pointer rests on it.
+/// What an element shows while the pointer rests on it. Not while the command bar, a menu or a
+/// panel is open: a click that opened it leaves the pointer on the button.
 fn tooltip<L: Into<SharedString>>(
     label: L,
     theme: &Theme,
@@ -266,7 +269,12 @@ impl Render for Tooltip {
             .text_size(px(t.font.caption))
             .text_color(t.color.ink)
             // The end counts too: a shortcut, or what a button does with a file.
-            .child(div().line_clamp(4).child(self.label.clone()))
+            .child(
+                div()
+                    .line_clamp(4)
+                    .text_ellipsis()
+                    .child(self.label.clone()),
+            )
     }
 }
 
@@ -486,7 +494,12 @@ impl Chrome {
     /// not that while a typed address loads or if it never commits (a download, "Stay").
     pub fn set_page_urls(&mut self, urls: HashMap<String, String>, cx: &mut Context<Self>) {
         if self.page_urls != urls {
+            // A popup's own page is there. The state does not have to change with it: the tab had
+            // the address it asked for from the start.
+            let page_is_there = |id: &String| urls.get(id).is_some_and(|url| url != "about:blank");
+            self.openers.retain(|id, _| !page_is_there(id));
             self.page_urls = urls;
+            self.refresh_suggestions(cx);
             cx.notify();
         }
     }
@@ -533,11 +546,11 @@ impl Chrome {
         &self.state
     }
 
-    /// `tab_id` is a popup on `about:blank` that the page at `opener_url` opened (the URL CEF
-    /// reports for the opener's frame): while the tab stays on `about:blank`, the chrome shows
-    /// that page's origin instead of `about:blank`, because the opener can write the popup's
-    /// content (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits
-    /// another URL or closes. An opener that is itself such a popup (`opener_tab`, on
+    /// `tab_id` is a popup that the page at `opener_url` opened (the URL CEF reports for the
+    /// opener's frame): while it shows `about:blank`, whatever address it asked for, the chrome
+    /// shows that page's origin, because the opener can write the popup's content
+    /// (`docs/contracts/bridge.md`, Trust: Spoofing). Dropped once the tab commits another URL
+    /// or closes. An opener that is itself such a popup (`opener_tab`, on
     /// `about:blank`) passes on the origin it shows.
     pub fn set_opener(
         &mut self,
@@ -634,12 +647,11 @@ impl Chrome {
         self.vim_insert.retain(|id| tab_ids.contains(id));
         self.hints.retain(|id, _| tab_ids.contains(id));
         decode_favicons(&self.state, &mut self.favicons);
-        // A popup shows its opener's origin only until it commits another URL.
+        // Closed, or without a page that shows the empty one (see also `set_page_urls`).
         let state = &self.state;
         self.openers.retain(|id, _| {
-            let blank = |url: &String| url == "about:blank";
             find_tab(state, id)
-                .is_some_and(|t| blank(&t.url) || self.page_urls.get(id).is_some_and(blank))
+                .is_some_and(|t| self.page_urls.get(id).unwrap_or(&t.url) == "about:blank")
         });
         let live: std::collections::HashSet<String> = self
             .state
@@ -1018,8 +1030,8 @@ impl Chrome {
         };
         let text = match mode {
             BarMode::Navigate => active_tab(&self.state)
+                .filter(|t| t.url != "about:blank" && !self.openers.contains_key(&t.id))
                 .map(|t| without_userinfo(&t.url))
-                .filter(|u| u != "about:blank")
                 .unwrap_or_default(),
             BarMode::NewTab => String::new(),
         };
@@ -1480,6 +1492,12 @@ fn show_active_row(state: &State, rows: &gpui::ScrollHandle) {
     }
 }
 
+/// The accessible name of a tab in the sidebar.
+fn tab_name(title: &str, in_split: bool) -> String {
+    let split = if in_split { ", in split view" } else { "" };
+    format!("{title}{split}")
+}
+
 fn active_tab(state: &State) -> Option<&Tab> {
     let space = active_space(state);
     let id = space.active_tab_id.as_deref()?;
@@ -1684,7 +1702,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Button)
             .aria_label(label)
-            .tooltip(tooltip(label, t))
+            .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, t)))
             .size(px(size))
             .flex()
             .flex_none()
@@ -1700,10 +1718,10 @@ impl Chrome {
             .child(svg().path(icon).size(px(icon_size)).text_color(look.ink_2))
     }
 
-    /// A tab's decoded favicon, drawn only as an image. A popup on `about:blank` has none: it
-    /// shows its opener's tile instead of a favicon the opener could have chosen.
+    /// A tab's decoded favicon, drawn only as an image. A popup its opener can write has none:
+    /// it shows its opener's tile instead of a favicon the opener could have chosen.
     fn favicon_image(&self, tab: &Tab) -> Option<Arc<RenderImage>> {
-        if tab.url == "about:blank" && self.openers.contains_key(&tab.id) {
+        if self.openers.contains_key(&tab.id) {
             return None;
         }
         let url = tab.favicon.as_ref()?;
@@ -1774,6 +1792,8 @@ impl Chrome {
         } else {
             title
         };
+        let in_split = palette::in_split(active_space(&self.state), &tab.id);
+        let on_screen = visible_tab_ids(&self.state).contains(&tab.id);
         let group: SharedString = format!("tab-row-{}", tab.id).into();
         let (row_height, radius, gap) = (t.size.row_height, t.radius.row, t.size.sidebar_padding);
         let close_size = t.size.icon_button - 6.0;
@@ -1802,7 +1822,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Tab)
             .aria_selected(active)
-            .aria_label(title.clone())
+            .aria_label(tab_name(&title, in_split))
             .h(px(row_height))
             .flex_none()
             .w_full()
@@ -1821,6 +1841,8 @@ impl Chrome {
             .when(active, |d| {
                 d.bg(look.active).font_weight(FontWeight::MEDIUM)
             })
+            // The other half of the split view on screen.
+            .when(!active && on_screen, |d| d.bg(look.hover))
             .when(!active, |d| d.hover(move |s| s.bg(look.hover)))
             .border(px(look.ring_width))
             .border_color(gpui::transparent_black())
@@ -1849,6 +1871,19 @@ impl Chrome {
             }))
             .child(favicon)
             .child(div().flex_1().min_w_0().truncate().child(title))
+            .when(in_split, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| format!("tab-split-{index}"))
+                        .flex_none()
+                        .child(
+                            svg()
+                                .path("icons/split.svg")
+                                .size(px(icon))
+                                .text_color(look.ink_3),
+                        ),
+                )
+            })
             .child(
                 div()
                     .id(ElementId::Name(format!("close-{}", tab.id).into()))
@@ -1913,6 +1948,7 @@ impl Chrome {
                 ElementId::Name(format!("spin-{}", tab.id).into()),
                 cx,
             );
+            let in_split = palette::in_split(space, &tab.id);
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             let tile = self.draggable(tile, tab, cx);
             grid = grid.child(
@@ -1927,7 +1963,7 @@ impl Chrome {
                     .track_focus(&handle)
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .aria_label(label.clone())
+                    .aria_label(tab_name(&label, in_split))
                     .w(px(tile_w))
                     .h(px(t.size.pinned_tile_height))
                     .flex()
@@ -1949,7 +1985,9 @@ impl Chrome {
                             inset: true,
                         }])
                     })
-                    .tooltip(tooltip(label.clone(), &t))
+                    .when(!self.overlay_has_keys(), |d| {
+                        d.tooltip(tooltip(label.clone(), &t))
+                    })
                     .border(px(look.ring_width))
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |s| s.border_color(look.ring))
@@ -1961,7 +1999,23 @@ impl Chrome {
                             cx,
                         );
                     }))
-                    .child(favicon),
+                    .relative()
+                    .child(favicon)
+                    .when(in_split, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| format!("pinned-split-{index}"))
+                                .absolute()
+                                .top(px(4.))
+                                .right(px(4.))
+                                .child(
+                                    svg()
+                                        .path("icons/split.svg")
+                                        .size(px(t.size.icon - 4.0))
+                                        .text_color(look.ink_3),
+                                ),
+                        )
+                    }),
             );
         }
         grid
@@ -2128,7 +2182,7 @@ impl Chrome {
                     .role(Role::Tab)
                     .aria_selected(active)
                     .aria_label(label.clone())
-                    .tooltip(tooltip(label, &t))
+                    .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, &t)))
                     .size(px(t.size.icon_button))
                     .flex()
                     .flex_none()
@@ -2366,8 +2420,9 @@ impl Chrome {
     }
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
-    /// pages only) and blocking. A bar narrower than `page_bar_narrow` leaves out back, forward
-    /// and the star, one narrower than half of that all but the address: it needs their room.
+    /// pages only), split view (with another tab in the space) and blocking. A bar narrower than
+    /// `page_bar_narrow` leaves out back, forward, the star and split view, one narrower than half
+    /// of that all but the address: it needs their room.
     fn page_bar(&mut self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let mut tab = tab.clone();
@@ -2417,6 +2472,33 @@ impl Chrome {
             self.page_button(tab, "bookmark", icon, label, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.send_to_page(&id, Command::ToggleBookmark, cx)
+                }))
+        });
+        // Two pages on screen: back to this one. Otherwise the command bar asks for the other tab.
+        let space = active_space(&self.state);
+        let is_split = visible_tab_ids(&self.state).len() > 1;
+        let can_split = space.pinned.len() + space.tabs.len() > 1;
+        let split = (can_split && !narrow).then(|| {
+            let label = if is_split {
+                "Leave split view"
+            } else {
+                "Split view with another tab"
+            };
+            let id = tab.id.clone();
+            self.page_button(tab, "split", "icons/split.svg", label, cx)
+                // The focus stays where it is: closing the command bar gives it back to the page.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if is_split {
+                        this.send_to_page(&id, Command::Split { split: None }, cx);
+                    } else {
+                        this.open_command_bar(BarMode::Navigate, window, cx);
+                        this.input.update(cx, |input, cx| {
+                            input.set_text(palette::SPLIT_WITH, cx);
+                            input.go_to_end(cx);
+                        });
+                        this.suggest(cx);
+                    }
                 }))
         });
         let enabled = self.state.shield.enabled;
@@ -2491,6 +2573,7 @@ impl Chrome {
             .child(nav)
             .child(address)
             .children(bookmark)
+            .children(split)
             .children((!tiny).then_some(shield))
     }
 
@@ -2595,7 +2678,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Button)
             .aria_label(label.clone())
-            .tooltip(tooltip(label, t))
+            .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, t)))
             .size(px(size))
             .flex()
             .flex_none()
@@ -4102,9 +4185,15 @@ mod tests {
         chrome.update(cx, |chrome, cx| {
             chrome.set_page_urls(on_screen, cx);
             chrome.set_state(state.clone(), cx);
-            assert_eq!(chrome.openers.get(&popup), Some(&origin));
-            chrome.set_page_urls(HashMap::new(), cx);
         });
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin.clone()));
+        assert!(!has_icon(&chrome, cx), "no favicon the opener chose");
+        cx.simulate_keystrokes("ctrl-l");
+        chrome.read_with(cx, |chrome, cx| {
+            assert_eq!(chrome.input.read(cx).text(), "");
+        });
+        cx.simulate_keystrokes("escape");
+        chrome.update(cx, |chrome, cx| chrome.set_page_urls(HashMap::new(), cx));
         // ... and drops it once the popup commits another URL, for good.
         let tab = state.tab_mut(&popup).unwrap();
         tab.url = "https://elsewhere.example/".into();
@@ -4114,6 +4203,41 @@ mod tests {
         state.tab_mut(&popup).unwrap().url = "about:blank".into();
         chrome.update(cx, |chrome, cx| chrome.set_state(state.clone(), cx));
         assert_eq!(shown(&chrome, cx).1, "about:blank");
+    }
+
+    #[gpui::test]
+    fn a_popup_shows_its_own_address_as_soon_as_its_page_is_there(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut state = one_tab("https://opener.example/");
+        let opener = state.spaces[0].tabs[0].id.clone();
+        let (chrome, cx) = cx.add_window_view({
+            let state = state.clone();
+            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+        });
+        let asked = "https://asked.example/x";
+        let popup = state.open_page_tab(&opener, asked, true).unwrap();
+        let shown = |chrome: &Entity<Chrome>, cx: &mut gpui::VisualTestContext| {
+            chrome.read_with(cx, |chrome, _| {
+                let tab = find_tab(&chrome.state, &popup).unwrap();
+                (chrome.tab_label(tab), chrome.shown_url(tab))
+            })
+        };
+        let on_screen = |url: &str| HashMap::from([(popup.clone(), url.to_owned())]);
+        // In the app's order: the tab comes to the chrome last.
+        chrome.update(cx, |chrome, cx| {
+            chrome.set_opener(&popup, &opener, "https://opener.example/", cx);
+            chrome.set_page_urls(on_screen("about:blank"), cx);
+            chrome.set_state(state.clone(), cx);
+        });
+        let origin = "https://opener.example".to_owned();
+        assert_eq!(shown(&chrome, cx), (origin.clone(), origin));
+        // Its page commits at the address it asked for: the state stays the same.
+        chrome.update(cx, |chrome, cx| chrome.set_page_urls(on_screen(asked), cx));
+        assert_eq!(shown(&chrome, cx), (asked.to_owned(), asked.to_owned()));
+        cx.simulate_keystrokes("ctrl-l");
+        chrome.read_with(cx, |chrome, cx| {
+            assert_eq!(chrome.input.read(cx).text(), asked);
+        });
     }
 
     #[gpui::test]
