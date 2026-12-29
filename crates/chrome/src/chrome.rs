@@ -371,7 +371,7 @@ impl Chrome {
         let ground = theme.ground(&active_space(&state).color);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
-        let settings = state.onboarding.then(|| Settings::new(true, 0, cx));
+        let settings = state.onboarding.then(|| Settings::new(true, &state, cx));
         Self {
             state,
             theme,
@@ -583,9 +583,8 @@ impl Chrome {
         if !self.state.onboarding && self.settings.as_ref().is_some_and(|s| s.first_run) {
             self.close_settings(cx);
         }
-        let sites = self.state.site_devices.len();
         if let Some(settings) = &mut self.settings {
-            settings.set_sites(sites, cx);
+            settings.set_state(&self.state, cx);
         }
         let tab_ids: std::collections::HashSet<String> = self
             .state

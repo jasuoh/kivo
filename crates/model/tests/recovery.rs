@@ -397,3 +397,16 @@ fn every_file_is_private_to_the_user() {
         assert_eq!(mode.mode() & 0o777, 0o600, "{name}");
     }
 }
+
+#[test]
+fn one_unreadable_extension_costs_no_other() {
+    let profile = Profile::new();
+    profile.save(&two_spaces(), None);
+    profile.edit("session.json", |json| {
+        json["extensions"] = serde_json::json!([{ "folder": "/ext/react" }, { "folder": 7 }]);
+    });
+    let read = profile.load().state;
+    let folders: Vec<_> = read.extensions.iter().map(|e| &e.folder[..]).collect();
+    assert_eq!(folders, ["/ext/react"]);
+    assert!(!read.developer_mode, "it does not load on its own");
+}

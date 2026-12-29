@@ -131,8 +131,8 @@ the lead owns that file.
 
 - **The browser decides which extensions load.** Strip `--load-extension` and
   `--disable-extensions-except` from the command line, as we already do for remote debugging
-  (#92). They stay stripped, and no extension loads in any build we ship, until #93 is verified
-  by a test.
+  (#92). No extension loads in any build we ship until #93 is verified by a test (done, see the
+  end); then the app sets the switch itself, for the folders the user added.
 - **An extension never gets a window that is not ours.** If CEF allows it, prevent creation;
   otherwise reject the window before it navigates. The CEF 158 headers have no hook that vetoes a
   window an extension creates. `GetDefaultClient` (`cef_browser_process_handler.h`) is called
@@ -266,3 +266,29 @@ then run `spikes/extensions/probe` and Bitwarden `dist-chrome-*.zip` against a V
 127.0.0.1 in the `single` example. Go to the app integration only if `tabs.query({active:
 true, currentWindow: true})` returns our tab and Bitwarden fills from its popup. If the
 patch grows past a few hundred lines of Chromium changes, re-decide against B.
+
+## Developer mode extensions built (#93, #94), 2026-12-28
+
+Part A is in the browser: the user adds unpacked extensions in Developer mode, and they load at the next
+start. Checked first, because everything depends on one switch:
+
+- **The switch stays in Chromium for now.** `--load-extension` was removed only from builds with Google's
+  branding (`#if BUILDFLAG(GOOGLE_CHROME_BRANDING)` in `chrome/browser/extensions/extension_service.cc`).
+  That code is the same in 158.0.8127.108 and 160.0.8195.19, and the switch is still in `main`
+  (2026-12-28). Google
+  [announced](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY/m/S0ET5wPjCAAJ)
+  that other builds keep it.
+- **It works with Chromium 160.** Our binary, built for CEF 158, also runs with the `libcef.so` of CEF
+  160.1.0 beta (CEF's versioned API; `LD_LIBRARY_PATH`). `scripts/check_extensions.py` passes with both, and
+  React, Vue and Redux DevTools, each built from source, show their panels with data.
+- **Windows (#93).** `GetDefaultClient` gets every window an extension asks for: `windows.create` of any
+  type, `openOptionsPage`, `identity.launchWebAuthFlow`. Each is closed before it loads anything, but it
+  is on the screen for 10 to 30 ms. #93 also wanted its address to open as a tab. That was built and taken
+  out: the same client gets every window Chromium opens, so a site could use it to open a tab in another
+  space, and no DevTools extension needs it. Not contained: dialogs of Chromium's own, which are no browser windows. An
+  extension with the `desktopCapture` permission can show the screen picker; one with optional
+  permissions can ask for them after a click.
+- **Shield.** It blocks an extension's requests, from its service worker (measured; the table above left it
+  open) and from its DevTools page and panels, which needed a handler of their own.
+
+If Chromium drops the switch, the check fails after the CEF update and extensions need A+ (#97).

@@ -237,6 +237,7 @@ workflows run and put the results into the PR:
 | Rust code | lint and test commands of `AGENTS.md`, section 2 |
 | Anything that can cause a request, a new switch or preference, startup | `cargo build -p suvo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
 | Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p suvo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
+| Extensions, windows Chromium opens by itself | `cargo build -p suvo`, then `scripts/check_extensions.py`, and `scripts/check_network.py --extension scripts/extension` |
 | Sign-in prompt (HTTP authentication) | `cargo build -p suvo`, then `scripts/check_sign_in.py` |
 | Context menu of a page | `cargo build -p suvo`, then `scripts/check_context_menu.py` |
 | Camera and microphone, prompts of a page | `cargo build -p suvo`, then `scripts/check_devices.py` |
@@ -275,7 +276,8 @@ stay closed (#146). The local-state preference is only checked for the shared st
    Chromium, and change the version named there and in `THIRD_PARTY_NOTICES.md`.
 4. Run `scripts/check_network.py`, `scripts/check_filter_update.py`, `scripts/check_browser.py`,
    `scripts/check_sign_in.py`, `scripts/check_context_menu.py`, `scripts/check_devices.py`,
-   `scripts/check_notifications.py` and `scripts/check_drop.py`, and repeat the measurement in
+   `scripts/check_notifications.py`, `scripts/check_drop.py` and `scripts/check_extensions.py` (Chromium
+   could drop the switch extensions depend on, decision 0004), and repeat the measurement in
    `docs/privacy.md`, "Component updates".
 5. From CEF 160 on: remove the wheel event in `crates/webview/src/find.rs`; CEF scrolls to a match itself.
 6. Open a page with an untrusted certificate: "Turn on enhanced protection" must not show. The check
