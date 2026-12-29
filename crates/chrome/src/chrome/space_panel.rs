@@ -22,7 +22,7 @@ pub(super) struct SpacePanel {
     /// One focus stop per group: the arrow keys choose in it.
     colors: FocusHandle,
     icons: FocusHandle,
-    return_focus: Option<FocusHandle>,
+    pub(super) return_focus: Option<FocusHandle>,
     /// The active tab when it opened.
     over: Option<String>,
     _changed: Subscription,

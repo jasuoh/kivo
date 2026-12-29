@@ -28,6 +28,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     origin       an empty popup is listed under the origin of the frame that opened it: a frame
                  without an address of its own, in a frame of another site than the tab's
     written      a tab whose empty page its opener wrote into stays when it starts a download
+    popup        a popup opened while the user types in the command bar gets no key before it closes
+    popup_menu   and one opened under the menu of a tab gets none meant for the menu
     certificate  the warning page about a certificate does not offer "enhanced protection"
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
@@ -112,6 +114,12 @@ PAGES = {
     "/writer": f"""<title>writer</title><div {FILL} onclick="const w = window.open('about:blank');
         w.document.body.append('written'); w.location = '/file.bin'">write</div>
         <script>const act = () => {{}}</script>""" + BEAT,
+    # Opens the popup late enough for the command bar to be open by then.
+    "/late": f"""<title>late</title><div {FILL} onclick="fetch('/clicked');
+        setTimeout(() => window.open('/opened'), 2000)">open</div>
+        <script>const act = () => {{}}</script>""" + BEAT,
+    "/opened": """<title>opened</title><script>const act = command => { if (command) close() };
+        addEventListener('keydown', e => fetch('/key?' + e.key))</script>""" + BEAT,
     "/frame": f"""<title>frame</title><iframe src="/upload?frame" {FILL}></iframe><script>
         const act = command => {{
           if (command == 'navigate frame') document.querySelector('iframe').src = '/upload?later';
@@ -529,6 +537,14 @@ def link(browser: Browser, site: Site) -> None:
     run_tool("xdg-mime", "default", entry.name, "x-scheme-handler/http")
     run_tool("xdg-open", f"http://127.0.0.1:{site.server_address[1]}/color?123456&b=1")
     browser.wait("the link opens in the running window", lambda: site.count("/color?123456&b=1"))
+    # The menu of the first tab.
+    xdotool("mousemove", "100", "60", "click", "3", "sleep", "0.5")
+    run_tool("xdg-open", f"http://127.0.0.1:{site.server_address[1]}/opened")
+    browser.wait("the second link never opened", lambda: site.count("/beat/opened?visible"))
+    time.sleep(1)
+    xdotool("key", "c")
+    browser.wait("a link opened under the menu of a tab has no focus", lambda: site.count("/key?c"), 5)
+    check("a link has the focus, also after the menu of a tab", True)
     run_tool(package / "menu-entry.sh", "--remove")
     check("the entry is gone", not entry.exists())
 
@@ -718,6 +734,61 @@ def written(browser: Browser, site: Site) -> None:
     browser.wait("the download did not complete", lambda: complete_files(browser) == site.files)
     time.sleep(2)  # the session is saved
     check("the tab its opener wrote into stays", len(browser.space()["tabs"]) == 1 + site.files)
+
+
+def popup(browser: Browser, site: Site) -> None:
+    def open_behind(open_overlay) -> None:
+        browser.click_until("the click never arrived", lambda: site.count("/clicked"))
+        open_overlay()
+        browser.wait("the popup never opened", lambda: site.count("/beat/opened?visible"))
+        time.sleep(1)
+
+    browser.wait("the page never opened", lambda: site.count("/beat/late?visible"), 60)
+    open_behind(lambda: browser.key("ctrl+l"))
+    xdotool("type", "ab")
+    time.sleep(1)
+    check("a popup takes no key from the command bar", not site.count("/key"))
+    browser.key("Escape")
+    xdotool("key", "c")
+    browser.wait("the popup has no focus after the command bar", lambda: site.count("/key?c"), 5)
+    check("the popup gets the focus when the command bar closes", site.count("/key") == 1)
+    # The same again, but the popup closes itself behind the command bar.
+    site.command = "close"
+    browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    site.command = ""
+    site.hits.clear()
+    open_behind(lambda: browser.key("ctrl+l"))
+    site.command = "close"
+    browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    site.command = ""
+    site.hits.clear()
+    browser.key("Escape")
+    browser.key("F5")
+    browser.wait("no shortcut works after the popup closed", lambda: site.count("/late"), 5)
+    check("the shortcuts work after a popup closed behind the command bar", True)
+    # And once more, but the user goes on typing.
+    open_behind(lambda: browser.key("ctrl+l"))
+    site.command = "close"
+    browser.wait("the popup did not close", lambda: browser.only_tab("/late"))
+    xdotool("type", f"127.0.0.1:{site.server_address[1]}/typed")
+    browser.key("Return")
+    browser.wait("the command bar lost the keys to the closed popup", lambda: site.count("/typed"), 5)
+    check("the command bar keeps the keys when the popup closes", True)
+
+
+def popup_menu(browser: Browser, site: Site) -> None:
+    browser.wait("the page never opened", lambda: site.count("/beat/late?visible"), 60)
+    browser.click_until("the click never arrived", lambda: site.count("/clicked"))
+    # The menu of the only tab, first in the sidebar.
+    xdotool("mousemove", "100", "60", "click", "3")
+    browser.wait("the popup never opened", lambda: site.count("/beat/opened?visible"))
+    time.sleep(1)
+    xdotool("key", "a", "Down", "b")
+    time.sleep(1)
+    check("a popup takes no key from the menu of a tab", not site.count("/key"))
+    browser.click_until("a click does not give the popup the keys",
+                        lambda: xdotool("key", "c") or site.count("/key?c"))
+    check("a click gives the popup the keys", True)
 
 
 def certificate(browser: Browser, site: Site) -> None:
@@ -960,6 +1031,8 @@ CHECKS = {
     leave: ["/leave"],
     origin: ["/origin"],
     written: ["/writer"],
+    popup: ["/late"],
+    popup_menu: ["/late"],
     certificate: ["/plain"],
     crash: ["/plain"],
     worker: ["/worker"],

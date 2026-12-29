@@ -1565,6 +1565,35 @@ async fn a_prompt_that_moved_with_its_half_waits_again(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+async fn in_split_view_the_page_keys_go_to_the_half_whose_bar_has_the_focus(
+    cx: &mut TestAppContext,
+) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[1])).unwrap();
+    let mut h = open(state, cx).await;
+    let zoom = Command::Zoom { zoom: Zoom::In };
+    for (key, command) in [
+        ("f5", Command::Reload),
+        ("ctrl-r", Command::Reload),
+        ("ctrl-+", zoom),
+        ("alt-left", Command::GoBack),
+        ("alt-right", Command::GoForward),
+    ] {
+        // The click leaves the focus on the button; Ctrl+Tab makes the other half the active one.
+        click(&mut h, "reload".into());
+        h.cx.simulate_keystrokes("ctrl-tab");
+        let other = h.state.borrow().spaces[0].active_tab_id.clone().unwrap();
+        let owner = ids.iter().find(|id| **id != other).unwrap();
+        h.sent.borrow_mut().clear();
+        h.cx.simulate_keystrokes(key);
+        assert_eq!(h.user_commands(), [activate(owner), command], "{key}");
+        h.sent.borrow_mut().clear();
+    }
+}
+
+#[gpui::test]
 async fn closing_the_bar_after_a_click_on_the_address_leaves_the_focus(cx: &mut TestAppContext) {
     let mut h = open(state_with_tabs(&["a.example"]), cx).await;
     let focused = h.cx.update(|window, cx| window.focused(cx));
@@ -2062,6 +2091,151 @@ async fn a_page_asked_for_outside_the_chrome_is_uncovered(cx: &mut TestAppContex
     h.cx.run_until_parked();
     assert!(!shown(&mut h, "settings") && !h.bar_open());
     assert!(h.cx.update(|window, _| page.is_focused(window)));
+    // Nor does the menu of a tab stay.
+    let row = h.bounds("tab-row-0").center();
+    h.cx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    h.chrome.update_in(h.cx, |c, window, cx| {
+        c.uncover_page(window, cx);
+        c.give_focus(&page, window, cx);
+    });
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h, "tab-menu"));
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+#[gpui::test]
+async fn a_page_gets_the_focus_only_after_the_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    let show = |h: &mut Harness<'_>| {
+        h.chrome
+            .update_in(h.cx, |c, window, cx| c.give_focus(&page, window, cx))
+    };
+    let focused = |h: &mut Harness<'_>| h.cx.update(|window, _| page.is_focused(window));
+    h.cx.simulate_keystrokes("ctrl-l");
+    show(&mut h);
+    assert!(h.bar_open() && !focused(&mut h));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!h.bar_open() && focused(&mut h));
+    // Without the bar at once.
+    h.cx.update(|window, cx| window.blur(cx));
+    show(&mut h);
+    assert!(focused(&mut h));
+}
+
+#[gpui::test]
+async fn a_page_does_not_end_the_rest_of_the_focus_behind_the_command_bar(cx: &mut TestAppContext) {
+    let h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.rest_focus(window, cx));
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.give_focus(&page, window, cx));
+    h.cx.simulate_keystrokes("escape");
+    let chrome = h.chrome.clone();
+    assert!(h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window)));
+}
+
+#[gpui::test]
+async fn a_page_takes_no_key_from_a_tab_menu(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let row = h.bounds("tab-row-0").center();
+    h.cx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.give_focus(&page, window, cx));
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    assert!(!h.cx.update(|window, _| page.is_focused(window)));
+}
+
+#[gpui::test]
+async fn a_page_takes_no_key_from_a_space_panel(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    let focused = |h: &mut Harness<'_>| h.cx.update(|window, _| page.is_focused(window));
+    click(&mut h, "space-title".into());
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.give_focus(&page, window, cx));
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "space-panel") && !focused(&mut h));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!shown(&mut h, "space-panel") && focused(&mut h));
+    // The app closes it before it shows a page the user asked for elsewhere.
+    click(&mut h, "space-title".into());
+    assert!(shown(&mut h, "space-panel"));
+    h.chrome
+        .update_in(h.cx, |c, window, cx| c.close_menus(window, cx));
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h, "space-panel") && focused(&mut h));
+}
+
+#[gpui::test]
+async fn a_sign_in_ended_under_a_tab_menu_leaves_the_focus_at_rest(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    let row = h.bounds("tab-row-0").center();
+    h.cx.simulate_mouse_down(row, gpui::MouseButton::Right, Modifiers::none());
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu") && dialog_focused(&mut h, &id));
+    h.chrome.update_in(h.cx, |c, window, cx| {
+        c.close_dialog(&id, cx);
+        c.rest_focus(window, cx);
+    });
+    h.cx.run_until_parked();
+    assert!(shown(&mut h, "tab-menu"));
+    h.cx.simulate_keystrokes("escape");
+    assert!(!shown(&mut h, "tab-menu"));
+    let chrome = h.chrome.clone();
+    assert!(h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window)));
+}
+
+#[gpui::test]
+async fn a_dialog_of_the_tab_shown_next_waits_for_the_command_bar(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    show_with(&mut h, &ids[0], dialog(SIGN_IN, ""), false);
+    h.cx.simulate_keystrokes("ctrl-l");
+    // The page on screen closes itself: the other tab shows, with its dialog.
+    let mut state = h.chrome.read_with(h.cx, |c, _| c.state().clone());
+    state.spaces[0].active_tab_id = Some(ids[0].clone());
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    h.cx.run_until_parked();
+    let bar = h.cx.update(|window, cx| window.focused(cx));
+    h.cx.simulate_input("x");
+    assert!(h.bar_open() && !dialog_focused(&mut h, &ids[0]));
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), bar);
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(dialog_focused(&mut h, &ids[0]));
+}
+
+#[gpui::test]
+async fn a_sign_in_behind_the_command_bar_still_counts_as_focused(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let id = tab_ids(&h)[0].clone();
+    show(&mut h, &id, dialog(SIGN_IN, ""));
+    h.cx.simulate_keystrokes("ctrl-l");
+    assert!(dialog_focused(&mut h, &id));
+    // The page ends it and asks again: neither gets the keys after the bar.
+    h.chrome.update_in(h.cx, |c, window, cx| {
+        c.close_dialog(&id, cx);
+        c.rest_focus(window, cx);
+    });
+    show_with(&mut h, &id, dialog(SIGN_IN, ""), false);
+    assert!(h.bar_open());
+    h.cx.simulate_input("x");
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    assert!(!h.bar_open() && !dialog_focused(&mut h, &id));
+    let chrome = h.chrome.clone();
+    assert!(h.cx.update(|window, cx| chrome.read(cx).is_focus_resting(window)));
 }
 
 #[gpui::test]

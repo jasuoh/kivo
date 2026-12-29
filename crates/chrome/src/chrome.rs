@@ -180,10 +180,8 @@ const SPLIT_GAP: f32 = 8.0;
 /// The hairline edge of a card; the page lies inside it.
 const CARD_EDGE: f32 = 1.0;
 
-/// The controls each tab has: its row, and those in its page's bar.
-const TAB_KEYS: [&str; 7] = [
-    "tab", "back", "forward", "reload", "address", "bookmark", "shield",
-];
+/// The controls in the bar on top of a tab's page.
+const PAGE_BAR_KEYS: [&str; 6] = ["back", "forward", "reload", "address", "bookmark", "shield"];
 
 /// Ratio change per arrow key on the split view divider.
 const SPLIT_STEP: f64 = 0.05;
@@ -636,10 +634,10 @@ impl Chrome {
             .iter()
             .flat_map(|s| {
                 std::iter::once(format!("space:{}", s.id)).chain(
-                    s.pinned
-                        .iter()
-                        .chain(&s.tabs)
-                        .flat_map(|t| TAB_KEYS.map(|key| format!("{key}:{}", t.id))),
+                    s.pinned.iter().chain(&s.tabs).flat_map(|t| {
+                        let keys = PAGE_BAR_KEYS.iter().chain(&["tab"]);
+                        keys.map(|key| format!("{key}:{}", t.id))
+                    }),
                 )
             })
             .chain(
@@ -782,7 +780,7 @@ impl Chrome {
         }
     }
 
-    /// Whether keyboard focus is on one of the controls of `tab_id`'s dialog.
+    /// Whether one of the controls of `tab_id`'s dialog has the focus ([`Chrome::has_focus`]).
     pub fn is_dialog_focused(&self, tab_id: &str, window: &Window, cx: &App) -> bool {
         self.dialog_ui.get(tab_id).is_some_and(|ui| {
             [
@@ -793,7 +791,7 @@ impl Chrome {
                 &ui.password.focus_handle(cx),
             ]
             .iter()
-            .any(|h| h.is_focused(window))
+            .any(|h| self.has_focus(h, window))
         })
     }
 
@@ -1029,12 +1027,53 @@ impl Chrome {
             let target = bar.return_focus.unwrap_or_else(|| self.focus.clone());
             window.focus(&target, cx);
             // Focus goes back to the tab: if the active tab's page waits on a dialog that
-            // never got focus, the dialog takes it (Escape, Enter must reach it).
-            if let Some(tab) = active_tab(&self.state).map(|t| t.id.clone()) {
+            // never got focus, the dialog takes it (Escape, Enter must reach it). Not after a
+            // page ended a sign-in.
+            if target != self.resting
+                && let Some(tab) = active_tab(&self.state).map(|t| t.id.clone())
+            {
                 self.focus_dialog_of(&tab, cx);
             }
             cx.notify();
         }
+    }
+
+    /// Whether an overlay of the chrome has the keyboard: no page may take it, also not a new one.
+    pub fn overlay_has_keys(&self) -> bool {
+        self.bar.is_some() || self.tab_menu.is_some() || self.space_panel.is_some()
+    }
+
+    /// Gives `target` (a page's view, or the chrome if no page is shown) the keyboard focus, or
+    /// leaves it for when the open command bar, tab menu or space panel closes.
+    pub fn give_focus(
+        &mut self,
+        target: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.overlay_has_keys() {
+            window.focus(target, cx);
+            return;
+        }
+        // Not after a page ended a sign-in: only the user ends that rest.
+        let bar = self.bar.as_mut().map(|bar| &mut bar.return_focus);
+        let menu = self.tab_menu.as_mut().map(|menu| &mut menu.return_focus);
+        let panel = self.space_panel.as_mut().map(|p| &mut p.return_focus);
+        for return_focus in bar.into_iter().chain(menu).chain(panel) {
+            if return_focus.as_ref() != Some(&self.resting) {
+                *return_focus = Some(target.clone());
+            }
+        }
+    }
+
+    /// Whether `handle` has the keyboard focus, or gets it when the command bar, tab menu or
+    /// space panel closes.
+    pub fn has_focus(&self, handle: &FocusHandle, window: &Window) -> bool {
+        let bar = self.bar.as_ref().map(|bar| &bar.return_focus);
+        let menu = self.tab_menu.as_ref().map(|menu| &menu.return_focus);
+        let panel = self.space_panel.as_ref().map(|p| &p.return_focus);
+        let mut later = bar.into_iter().chain(menu).chain(panel).flatten();
+        handle.is_focused(window) || later.any(|return_focus| return_focus == handle)
     }
 
     /// Focus is going to `tab_id`'s page (the app calls this when it focuses a page): if the
@@ -1058,12 +1097,12 @@ impl Chrome {
     /// Tab leads nowhere from here (it could reach that page) until Escape, a click or a shortcut.
     pub fn rest_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_focus_from_dialogs();
-        window.focus(&self.resting, cx);
+        self.give_focus(&self.resting.clone(), window, cx);
     }
 
-    /// Whether the focus is where [`Chrome::rest_focus`] put it.
+    /// Whether the focus is where [`Chrome::rest_focus`] put it ([`Chrome::has_focus`]).
     pub fn is_focus_resting(&self, window: &Window) -> bool {
-        self.resting.is_focused(window)
+        self.has_focus(&self.resting, window)
     }
 
     /// The query changed: new rows, and the first one is what Enter runs, if anything is typed.
@@ -1320,9 +1359,11 @@ impl Chrome {
             && active_tab(&self.state).is_some()
             && let Some(command) = page_command(&event.keystroke, cx)
         {
-            // In split view the find bar or dialog with the focus can be the other tab's.
+            // In split view the find bar, dialog or page bar with the focus can be the other tab's.
             let owner = visible_tab_ids(&self.state).into_iter().find(|id| {
-                self.find_focused(window, cx) == Some(id) || self.is_dialog_focused(id, window, cx)
+                self.find_focused(window, cx) == Some(id)
+                    || self.is_dialog_focused(id, window, cx)
+                    || self.is_page_bar_focused(id, window)
             });
             if let Some(tab_id) = owner
                 && active_tab(&self.state).is_some_and(|active| active.id != tab_id)
@@ -1333,7 +1374,9 @@ impl Chrome {
             cx.stop_propagation();
             return;
         }
-        if self.is_focus_resting(window) && matches!(event.keystroke.key.as_str(), "tab" | "escape")
+        if !self.overlay_has_keys()
+            && self.is_focus_resting(window)
+            && matches!(event.keystroke.key.as_str(), "tab" | "escape")
         {
             if event.keystroke.key == "escape" {
                 window.focus(&self.focus, cx);
@@ -2210,6 +2253,15 @@ impl Chrome {
         let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
         self.icon_button_on(self.look(), handle, key, icon, label)
             .debug_selector(move || format!("{key}{}", if active { "" } else { "-other" }))
+    }
+
+    /// Whether a button of the bar on top of `tab_id`'s page has the focus.
+    fn is_page_bar_focused(&self, tab_id: &str, window: &Window) -> bool {
+        PAGE_BAR_KEYS.iter().any(|key| {
+            self.handles
+                .get(&format!("{key}:{tab_id}"))
+                .is_some_and(|handle| handle.is_focused(window))
+        })
     }
 
     /// An address in a row, the host set off. The path gives way first, then the start of the host:
@@ -3724,9 +3776,10 @@ impl Render for Chrome {
             .then(|| self.settings_view(cx))
             .flatten();
         let confirm = self.confirm_view(cx);
-        // A page's dialog waits until the question is answered.
+        // A page's dialog waits until the question is answered or the command bar closed.
         if self.confirm.is_none()
             && self.settings.is_none()
+            && !self.overlay_has_keys()
             && let Some(tab_id) = self.focus_dialog.take()
             && visible_tab_ids(&self.state).contains(&tab_id)
             && let Some(target) = self.dialog_focus(&tab_id, cx)
