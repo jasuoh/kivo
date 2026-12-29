@@ -9,7 +9,7 @@ Run under Xvfb with a built binary (needs `xdotool`):
 The browser gets a home folder with the sample profiles of `data/sample/import`, their visits moved
 to today. The script imports Chrome's on the first-run screen and Firefox's in the settings, by
 keyboard, while it holds a lock on Firefox's database like a running Firefox. It checks what lands
-in the session and the history, that a second import adds only what is new, that the other browsers'
+in the bookmarks and the history, that a second import adds only what is new, that the other browsers'
 files stay as they are and that no copy of them is left.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
