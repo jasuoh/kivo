@@ -1004,6 +1004,23 @@ mod tests {
         assert_eq!(s.len(), 8);
         assert!(s[..7].iter().all(is_split) && s[7].kind == SuggestionKind::Search);
         assert!(is_split(&rows("split with n3")[0]));
+        // A split view of two other tabs is not on screen: it does not matter.
+        let mut hidden = state.clone();
+        hidden.spaces[0].split = Some(Split {
+            left: state.spaces[0].tabs[0].id.clone(),
+            right: state.spaces[0].tabs[1].id.clone(),
+            ratio: 0.5,
+        });
+        let s = suggestions(
+            SPLIT_WITH,
+            BarMode::Navigate,
+            &hidden,
+            &[],
+            &palette(),
+            200,
+            8,
+        );
+        assert!(is_split(&s[0]) && s[0].label != "Leave split view");
         // Other words are a search.
         for query in ["split without n3", "split n3", "split"] {
             assert_eq!(rows(query)[0].kind, SuggestionKind::Search, "{query}");

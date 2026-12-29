@@ -2421,7 +2421,8 @@ impl Chrome {
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
     /// pages only), split view (with another tab in the space) and blocking. A bar narrower than
-    /// `page_bar_narrow` leaves out back, forward, the star and split view, one narrower than half of that all but the address: it needs their room.
+    /// `page_bar_narrow` leaves out back, forward, the star and split view, one narrower than half
+    /// of that all but the address: it needs their room.
     fn page_bar(&mut self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let mut tab = tab.clone();
