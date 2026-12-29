@@ -44,6 +44,27 @@ pub async fn choose(request: Request) -> ashpd::Result<Option<Vec<PathBuf>>> {
     }
 }
 
+/// Asks for the folder of an extension (#94); `None` if the user cancelled.
+pub async fn choose_folder(parent: Option<u32>) -> ashpd::Result<Option<PathBuf>> {
+    let answer = SelectedFiles::open_file()
+        .identifier(parent.map(|id| WindowIdentifier::from_xid(id.into())))
+        .modal(true)
+        .title("Add Extension")
+        .accept_label("Add")
+        .directory(true)
+        .send()
+        .await?
+        .response();
+    match answer {
+        Ok(files) => Ok(files
+            .uris()
+            .first()
+            .and_then(|uri| url::Url::parse(uri.as_str()).ok()?.to_file_path().ok())),
+        Err(ashpd::Error::Response(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// The types the page takes, which the dialog shows first, and all files. None at all if the page
 /// takes everything.
 fn filters(accept: &AcceptedTypes) -> Vec<FileFilter> {

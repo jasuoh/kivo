@@ -9,6 +9,7 @@
 
 mod browser;
 mod downloads;
+mod extensions;
 mod filter_update;
 mod filters;
 mod history;
@@ -45,11 +46,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Read before CEF starts: protected content (#89) and security updates (#29) change CEF's
-    // switches.
+    // Read before CEF starts: protected content (#89), security updates (#29) and extensions (#94)
+    // change CEF's switches.
     let (session, mut state) = Session::open(root.join("session.json"));
     suvo_webview::set_protected_content(state.protected_content);
     suvo_webview::set_component_opt_ins(component_opt_ins(&state));
+    suvo_webview::set_extensions(extensions::start(&mut state));
     if !state.protected_content {
         remove_widevine_cdm(&root);
     }

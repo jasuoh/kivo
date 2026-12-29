@@ -87,9 +87,19 @@ the browser.** Therefore:
   from (`--load-extension`, `--disable-extensions-except`, `--load-apps`,
   `--load-and-launch-app`, `--install-isolated-web-app-from-file`/`-url`,
   `--apps-gallery-url`/`-update-url`/`-download-url`), and both remote-debugging switches.
-  Component extensions other than the PDF viewer stay off (`ApiGlicPrivate` disabled). No
-  extension loads in any shipped build until #93 is verified by a test. The list lives in
-  `crates/webview/src/runtime.rs` (`apply_switches`).
+  Component extensions other than the PDF viewer stay off (`ApiGlicPrivate` disabled). The
+  list lives in `crates/webview/src/runtime.rs` (`apply_switches`). Afterwards the app sets
+  `--load-extension` itself, only for folders the user added.
+- **The user adds extensions, in Developer mode only (#94, decision 0004).** Only the system's folder
+  dialog adds one; the settings show what its manifest lets it read. It loads at the next start, into every
+  storage. The manifest is untrusted text. An extension controls neither the chrome nor its settings:
+  `chrome.tabs` and `chrome.windows` see none of our tabs. It can change every page its line names, and
+  navigate a tab whose page it runs in, by the rules for page navigation: its own `chrome-extension:`
+  pages never open in a tab. Chromium cannot be kept from creating a window an extension asks for
+  (`windows.create`); it is closed at once, before it loads anything (#93). Its address is dropped: a page
+  could cause such a window too, and it would open in a space of the user's, not in the page's. An extension
+  that asks to change what Suvo sets for privacy (`privacy`, `proxy`, `contentSettings`) is refused.
+  `scripts/check_extensions.py` checks the loading, the windows, the tabs and the shield in the browser.
 - **Page-supplied URLs are never searched.** URLs that come from a page (popups, drops,
   context-menu "open link") are used only if they are `http:`, `https:` or `about:blank`;
   anything else is dropped, never sent to the search engine.
@@ -195,8 +205,8 @@ the browser.** Therefore:
     block the site for days without a trace in Suvo. The desktop shows the notifications, with the site's address added by Chromium.
     A page of an allowed site is never discarded. A click reaches the page and shows its tab (above).
     Not for notifications of a service worker: their click only reaches the worker.
-  - A window that Chromium opens by itself (its settings, after "Settings" in a notification) is closed
-    before it loads anything (`unwanted_window_client` in `page.rs`).
+  - A window that Chromium opens by itself (its settings, after "Settings" in a notification, or one an
+    extension asks for) is closed before it loads anything (`unwanted_window_client` in `page.rs`).
   - Every other permission (location, clipboard read, screen capture, MIDI, …) is refused without a
     prompt.
   - Protected content (#89): a page's Widevine request (see the exception above) shows "Play
@@ -313,10 +323,10 @@ the browser.** Therefore:
     that page has the keyboard focus: a page that answers after any other click, key, text or wheel in it,
     or after losing the focus, gets no menu.
   - It never opens over a dialog, sign-in or question on screen, nor over the command bar, the settings,
-    the menu of a tab or the Vim keys, and closes when one of them appears, when its page navigates or crashes, or when
-    its tab is no longer shown. The input delay of the protected content prompt starts again when it closes.
-    The menu of a tab restarts it too; it holds the keyboard focus itself, and copies the tab's own address,
-    without user info.
+    the menu of a tab, the space panel or the Vim keys, and closes when one of them appears,
+    when its page navigates or crashes, or when its tab is no longer shown. The input delay of the protected content prompt starts again when it closes.
+    The menu of a tab and the space panel restart it too, and hold the keyboard focus
+    themselves. The menu copies the tab's own address, without user info.
   - The page keeps the focus but gets no key or text while the menu is open, nor the click or the wheel
     that closes it. A page only sees keys and buttons come up that it saw go down.
   - Cut, copy, paste and select all act on the frame the menu was opened in, and only while that still has
@@ -357,7 +367,9 @@ open; true only for a profile without a readable session), `developer_mode` (boo
 hides developer-only UI), `vim_mode` (bool) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
 `google`), the last four also omitted at their defaults. `site_devices` holds the remembered answers about
 camera, microphone and notifications (each: `storage`, `origin`, `allowed`, `blocked`, and `notifications`,
-a bool omitted while not answered; the list is omitted when empty); an entry goes with its storage. Each `Space` has `id`, `name`, `color`
+a bool omitted while not answered; the list is omitted when empty); an entry goes with its storage. `extensions` holds the unpacked
+extensions the user added: only each `folder` is saved, the app reads `info` (`name`, `version`, `access`) from
+the manifest at every start and sets `loaded`; `extension_removed` is in memory only. Each `Space` has `id`, `name`, `color`
 (`#rrggbb`), `icon`, `pinned` and `tabs` (each `Tab`: `id`, `url`, `title`, `favicon`,
 `loading`), `active_tab_id`, `split`, `bookmarks` (each: `id`, `url`, `title`; `http(s)` only)
 `history` (bool, default `true`; whether the space records history) and `storage` (a UUID: the
@@ -411,6 +423,9 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `SetSecurityUpdates` | `enabled` | opt-in to CRLSet and certificate data from Google (#29); off stops requests at once, on takes effect at the next start |
 | `SetNewVersions` | `enabled` | opt-in to asking GitHub for new versions (#191); takes effect at once |
 | `SetDeveloperMode` | `enabled` | Developer or Everyday mode |
+| `ChooseExtension` | — | the app shows the folder dialog and sends `AddExtension` |
+| `AddExtension` | `folder`, `info` | from the app only; loads at the next start; `ExtensionFolder` for a path that is not absolute or has a comma, `ExtensionKnown` for one in the list |
+| `RemoveExtension` | `folder` | gone at the next start; the folder stays |
 | `SetSearchEngine` | `engine` | where the next search goes |
 | `ClearBrowsingData` | — | every space gets a new, empty storage and the whole history is deleted; tabs and bookmarks stay |
 | `FinishOnboarding` | — | the first-run screen closes for good |

@@ -2,7 +2,7 @@
 //! content card; the first-run screen covers the window and takes every key until it is done.
 
 use super::*;
-use suvo_model::{ImportSource, SearchEngine};
+use suvo_model::{ImportSource, PageAccess, SearchEngine};
 
 /// Longer names of spaces and of profiles are cut.
 const SPACE_NAME_CHARS: usize = 30;
@@ -12,6 +12,9 @@ const PROFILE_NAME_CHARS: usize = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stop {
     Mode,
+    /// "Remove" for the extension at this index of `State::extensions`.
+    Extension(usize),
+    AddExtension,
     Engine,
     SecurityUpdates,
     NewVersions,
@@ -31,13 +34,13 @@ pub(super) fn settings_stops(
     sources: &[ImportSource],
     first_run: bool,
 ) -> Vec<Stop> {
-    let mut stops = vec![
-        Stop::Mode,
-        Stop::Engine,
-        Stop::SecurityUpdates,
-        Stop::NewVersions,
-    ];
-    // A new profile has one space, no answers and no data to clear.
+    let mut stops = vec![Stop::Mode];
+    // A new profile has no extensions, one space, no answers and no data to clear.
+    if !first_run && shows_extensions(state) {
+        stops.extend((0..state.extensions.len()).map(Stop::Extension));
+        stops.push(Stop::AddExtension);
+    }
+    stops.extend([Stop::Engine, Stop::SecurityUpdates, Stop::NewVersions]);
     if !first_run {
         stops.extend((0..state.site_devices.len()).map(Stop::Site));
         if !sources.is_empty() && state.spaces.len() > 1 {
@@ -65,6 +68,30 @@ pub(super) struct ImportList {
     sources: Vec<ImportSource>,
     status: String,
     running: bool,
+}
+
+/// In Developer mode, and as long as an extension still runs after leaving it.
+fn shows_extensions(state: &State) -> bool {
+    state.developer_mode || state.extensions_need_restart()
+}
+
+/// At most this many hosts of an extension are named.
+const MAX_HOSTS: usize = 10;
+
+/// What an extension can do to pages, in words.
+fn access_text(access: &PageAccess) -> String {
+    match access {
+        PageAccess::Every => "Can read and change every page".into(),
+        PageAccess::Only(hosts) if hosts.is_empty() => "No access to pages".into(),
+        PageAccess::Only(hosts) => {
+            let (named, rest) = hosts.split_at(hosts.len().min(MAX_HOSTS));
+            let more = match rest.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            format!("Can read and change pages on {}{more}", named.join(", "))
+        }
+    }
 }
 
 pub(super) struct Settings {
@@ -309,6 +336,8 @@ impl Chrome {
                 Stop::NewVersions => self.toggle_new_versions(cx),
                 Stop::Site(index) => self.forget_site(index, cx),
                 Stop::Import(index) => self.import_from(index, cx),
+                Stop::Extension(index) => self.remove_extension(index, cx),
+                Stop::AddExtension => self.send(Command::ChooseExtension, cx),
                 Stop::ClearData => self.send(Command::ClearBrowsingData, cx),
                 Stop::Done => self.finish_settings(cx),
             },
@@ -377,12 +406,25 @@ impl Chrome {
     fn forget_site(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(site) = self.state.site_devices.get(index) {
             let (storage, origin) = (site.storage.clone(), site.origin.clone());
-            // A screen reader presses the button without a frame that would notice its focus.
-            if let Some(settings) = &mut self.settings {
-                let stop = |(stop, _): &(Stop, _)| *stop == Stop::Site(index);
-                settings.current = settings.stops.iter().position(stop).unwrap_or(0);
-            }
+            self.at_stop(Stop::Site(index));
             self.send(Command::ForgetSiteDevices { storage, origin }, cx);
+        }
+    }
+
+    fn remove_extension(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(extension) = self.state.extensions.get(index) {
+            let folder = extension.folder.clone();
+            self.at_stop(Stop::Extension(index));
+            self.send(Command::RemoveExtension { folder }, cx);
+        }
+    }
+
+    /// The user pressed the button of `stop`, which is about to go. A screen reader does that without
+    /// a frame that would notice its focus.
+    fn at_stop(&mut self, stop: Stop) {
+        if let Some(settings) = &mut self.settings {
+            let at = settings.stops.iter().position(|(s, _)| *s == stop);
+            settings.current = at.unwrap_or(0);
         }
     }
 
@@ -496,6 +538,9 @@ impl Chrome {
                     .child(self.choices("Mode", Stop::Mode, self.modes(), cx))
                     .child(self.hint("F12 opens DevTools in both.")),
             )
+            .when(!first_run && shows_extensions(&self.state), |d| {
+                d.child(self.extensions(cx))
+            })
             .child(
                 self.section("Search engine")
                     .child(self.choices("Search engine", Stop::Engine, self.engines(), cx))
@@ -823,8 +868,6 @@ impl Chrome {
 
     /// The remembered answers about camera, microphone and notifications (#150), each with "Remove".
     fn sites(&self, cx: &Context<Self>) -> impl IntoElement {
-        let t = &self.theme;
-        let look = self.look();
         let rows = self.state.site_devices.iter().enumerate();
         let rows = rows.map(|(index, site)| {
             let mut answers = Vec::new();
@@ -852,28 +895,7 @@ impl Chrome {
                 answers.push(format!("in {}", space.name));
             }
             let answers = answers.join(", ");
-            div()
-                .id(("site", index))
-                .role(Role::ListItem)
-                .aria_label(format!("{}. {answers}", site.origin))
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(t.font.row))
-                                .text_color(look.ink)
-                                .child(site.origin.clone()),
-                        )
-                        .child(self.hint(answers)),
-                )
+            self.row(("site", index), site.origin.clone(), answers)
                 .child(self.action(
                     format!("forget-site-{index}"),
                     "Remove",
@@ -886,6 +908,87 @@ impl Chrome {
             .debug_selector(|| "site-devices".into())
             .child(self.hint("Sites Suvo remembers your answer for. Removed, they ask again."))
             .children(rows.collect::<Vec<_>>())
+    }
+
+    /// The extensions (#94): what each can read, whether it runs, and "Remove".
+    fn extensions(&self, cx: &Context<Self>) -> impl IntoElement {
+        let rows = self.state.extensions.iter().enumerate();
+        let rows = rows.map(|(index, extension)| {
+            let (name, detail) = match &extension.info {
+                Some(info) => {
+                    let runs = match extension.loaded {
+                        true => "On",
+                        false if self.state.developer_mode => "On after a restart",
+                        false => "Off",
+                    };
+                    (
+                        format!("{} {}", info.name, info.version),
+                        format!("{runs}. {}.", access_text(&info.access)),
+                    )
+                }
+                None => (
+                    plain(&extension.folder, 300),
+                    "Off: it cannot be loaded. Remove it and add it again to see why.".into(),
+                ),
+            };
+            self.row(("extension", index), name, detail)
+                .debug_selector(move || format!("extension-{index}"))
+                .child(self.action(
+                    format!("remove-extension-{index}"),
+                    "Remove",
+                    Stop::Extension(index),
+                    move |this, cx| this.remove_extension(index, cx),
+                    cx,
+                ))
+        });
+        let rows = rows.collect::<Vec<_>>();
+        self.section("Extensions")
+            .debug_selector(|| "extensions".into())
+            .child(self.hint(
+                "Adds panels such as React, Vue or Redux DevTools to DevTools, from an unpacked \
+                 folder. An extension runs in every space.",
+            ))
+            .children(rows)
+            .when(self.state.extensions_need_restart(), |d| {
+                d.child(
+                    self.hint("Restart Suvo to apply the changes.")
+                        .debug_selector(|| "extensions-restart".into())
+                        .text_color(self.look().ink),
+                )
+            })
+            .child(div().flex().child(self.action(
+                "add-extension",
+                "Add extension\u{2026}",
+                Stop::AddExtension,
+                |this, cx| this.send(Command::ChooseExtension, cx),
+                cx,
+            )))
+    }
+
+    /// An entry of a list: its name over a line about it. The caller adds the button.
+    fn row(&self, id: impl Into<ElementId>, name: String, detail: String) -> Stateful<Div> {
+        div()
+            .id(id)
+            .role(Role::ListItem)
+            .aria_label(format!("{name}. {detail}"))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(self.theme.font.row))
+                            .text_color(self.look().ink)
+                            .child(name),
+                    )
+                    .child(self.hint(detail)),
+            )
     }
 
     fn action(
@@ -921,5 +1024,21 @@ impl Chrome {
             .focus_visible(move |s| s.border_color(look.ring))
             .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
             .child(label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_hosts_is_cut() {
+        let hosts = |n: usize| PageAccess::Only((0..n).map(|i| format!("h{i}")).collect());
+        assert_eq!(access_text(&hosts(0)), "No access to pages");
+        assert_eq!(
+            access_text(&hosts(2)),
+            "Can read and change pages on h0, h1"
+        );
+        assert!(access_text(&hosts(12)).ends_with("h9 and 2 more"));
     }
 }

@@ -105,6 +105,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   search), open tabs, bookmarks, history (at most 3 each of the last two), then
   actions. Tab, bookmark and history rows show their kind in words (`small`, `ink_3`) before
   the URL, next to their icon (arrow, star, clock).
+- Space panel (click on the space's name, or right click on it in the switcher): a small panel on `overlay`
+  like the menus: the name in a field, then the palette's colours and the icons, one row each of `icon_button`
+  choices, the chosen one on `fill_active`. Changes are saved at once. No animation.
 - Find bar: at the top right of the tab's slot, 8 px from its edges, 60 % of `command_bar_width`, on
   `overlay` with a `line` edge and `radius.overlay`: the text (`row`), "3 of 12" or "No matches"
   (`small`, `ink_3`) and a close button. No animation.
@@ -190,6 +193,8 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   click outside closes; a shortcut closes it and works.
 - Menu of a tab (right click; menu key or Shift+F10 on a focused tab): the same keys. It takes the focus and
   gives it back when it closes.
+- Space panel: Tab moves between name, colours and icons, the arrow keys choose, Esc, Enter or a click outside
+  closes. An empty name keeps the last one.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
   is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
   first-run screen Enter starts browsing, except on an Import button.
