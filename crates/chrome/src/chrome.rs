@@ -797,9 +797,10 @@ impl Chrome {
     pub fn set_downloads(&mut self, downloads: Vec<Download>, cx: &mut Context<Self>) {
         if self.downloads != downloads {
             let newest = downloads.first().map(|d| d.id);
+            // Only those the panel shows.
             let failed = |all: &[Download]| {
-                let failed = all.iter().filter(|d| d.state == DownloadState::Failed);
-                failed.count()
+                let shown = all.iter().take(DOWNLOADS_SHOWN);
+                shown.filter(|d| d.state == DownloadState::Failed).count()
             };
             let started = newest.is_some() && newest != self.downloads.first().map(|d| d.id);
             if started || failed(&downloads) > failed(&self.downloads) {
@@ -2746,33 +2747,42 @@ impl Chrome {
     /// Folds the downloads panel away and back. While folded, a line shows how far they are.
     fn downloads_toggle(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let folded = self.downloads_folded;
-        let running = self.downloads.iter().filter_map(|d| match d.state {
-            DownloadState::InProgress { received, total } => Some((received, total)),
-            _ => None,
-        });
-        let running: Vec<_> = running.collect();
-        // Nobody knows how far one of unknown size is.
-        let total: Option<u64> = running.iter().map(|(_, total)| *total).sum();
-        let done: u64 = running.iter().map(|(received, _)| received).sum();
-        let fraction = total
-            .filter(|t| *t > 0)
-            .map_or(0., |t| done.min(t) as f32 / t as f32);
-        let label = match (folded, running.len()) {
-            (false, _) => "Hide downloads".to_owned(),
-            (true, 0) => "Show downloads".to_owned(),
-            (true, n) => format!("Show downloads ({n} running)"),
+        let mut running = 0;
+        // Of those whose size is known. The sizes are what servers claim: no integer sum.
+        let (mut done, mut all) = (0., 0.);
+        for d in &self.downloads {
+            if let DownloadState::InProgress { received, total } = d.state {
+                running += 1;
+                if let Some(total) = total.filter(|t| *t > 0) {
+                    done += received.min(total) as f64;
+                    all += total as f64;
+                }
+            }
+        }
+        let fraction = (folded && all > 0.).then(|| (done / all) as f32);
+        let label = if folded {
+            "Show downloads"
+        } else {
+            "Hide downloads"
+        };
+        let name = match running {
+            0 => "Downloads".to_owned(),
+            n => format!("Downloads, {n} running"),
         };
         let look = self.ground_look();
         let icon_size = self.theme.size.icon;
         self.icon_button("toggle-downloads", "icons/download.svg", label, cx)
             .debug_selector(|| "toggle-downloads".into())
+            .aria_label(name)
             .aria_expanded(!folded)
+            // A click leaves the keys with the page.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .relative()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.downloads_folded = !this.downloads_folded;
                 cx.notify();
             }))
-            .when(folded && !running.is_empty(), |d| {
+            .when_some(fraction, |d, fraction| {
                 d.child(
                     div()
                         .debug_selector(|| "downloads-progress".into())

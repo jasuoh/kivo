@@ -4336,6 +4336,14 @@ async fn downloads_fold_away_and_a_new_one_brings_them_back(cx: &mut TestAppCont
     assert!(shown(&mut h, "downloads") && !shown(&mut h, "downloads-progress"));
     click(&mut h, "toggle-downloads".into());
     assert!(!shown(&mut h, "downloads") && shown(&mut h, "downloads-progress"));
+    // How far one of unknown size is, nobody knows; it does not hide how far the other is.
+    let mut unknown = file(1, 1);
+    unknown.state = DownloadState::InProgress {
+        received: 5,
+        total: None,
+    };
+    set_downloads(&mut h, vec![unknown]);
+    assert!(!shown(&mut h, "downloads") && !shown(&mut h, "downloads-progress"));
     // It goes on: still folded.
     let mut done = file(1, 10);
     set_downloads(&mut h, vec![file(1, 5)]);
@@ -4350,6 +4358,33 @@ async fn downloads_fold_away_and_a_new_one_brings_them_back(cx: &mut TestAppCont
     failed.state = DownloadState::Failed;
     set_downloads(&mut h, vec![failed, done]);
     assert!(shown(&mut h, "downloads"), "a failure is not hidden");
+    // Unless it is too old for the list.
+    let mut many: Vec<_> = (1..=6).rev().map(|id| file(id, 1)).collect();
+    set_downloads(&mut h, many.clone());
+    click(&mut h, "toggle-downloads".into());
+    many[5].state = DownloadState::Failed;
+    set_downloads(&mut h, many);
+    assert!(!shown(&mut h, "downloads"));
+}
+
+#[gpui::test]
+async fn the_downloads_button_leaves_the_keys_with_the_page(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let mut file = Download::new(1, "a.pdf", "http://a.example", "/d/a.pdf".into());
+    file.state = DownloadState::InProgress {
+        received: 1000,
+        total: Some(u64::MAX),
+    };
+    let mut second = file.clone();
+    second.id = 2;
+    set_downloads(&mut h, vec![second, file]);
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.cx.update(|window, cx| window.focus(&page, cx));
+    click(&mut h, "toggle-downloads".into());
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
+    assert!(shown(&mut h, "downloads-progress"));
+    assert!(a11y(&mut h).contains("Downloads, 2 running"));
 }
 
 #[gpui::test]

@@ -119,7 +119,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   (`small`, `ink_3`) and a close button. No animation.
 - Downloads: a button left of the settings, once there are any in this run. It folds the list in the sidebar
   away and back; a new download unfolds it, and one that failed. While folded, a 2 px line under the icon shows how far the
-  running ones are. No animation. More spaces than fit in the row below the tabs go to a second line.
+  running ones of known size are. No animation.
+- Space switcher: one row below the tabs; spaces that do not fit go to a second line, and the buttons for
+  downloads and settings stay at the right end of the last one.
 - Vim mode label: "Normal" or "Insert" at the bottom left of the active tab's slot, 8 px from its
   edges, on `overlay` with a `line` edge and `radius.small` (`small`, `ink_2`). It takes no clicks.
   Only while Vim mode is on, also in compact mode. No animation.
