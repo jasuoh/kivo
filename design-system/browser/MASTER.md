@@ -89,7 +89,7 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   card's; the bounds of that area are sent as `ContentBounds`.
 - Page bar: `page_bar_height` 42 px on top of every page, on `card` with a `line` below: back, forward
   and reload, the address, the bookmark star (web pages only) and blocking with its count
-  (`small`, `ink_2`). The address is the host (`row`, medium, `ink`) and the path (`ink_3`), without
+  (`small`, `ink_2`), which a click turns off or on for the site; off everywhere is in the settings. The address is the host (`row`, medium, `ink`) and the path (`ink_3`), without
   `https://`; `http://` stays, except on this computer. Too little room cuts the path first, then
   the start of the host, never its end. A click opens the command bar. In split view both halves have
   one, and a button means the page below it. With another tab in the space, a split view button follows

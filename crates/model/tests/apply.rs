@@ -1182,3 +1182,38 @@ fn clearing_history_or_site_data_or_deleting_the_space_forgets_its_closed_tabs()
     assert_eq!(deleted, [true, false, true]);
     assert_eq!(left(&|_| Command::ClearBrowsingData), [false; 3]);
 }
+
+#[test]
+fn blocking_goes_off_for_one_site() {
+    let mut state = State::default();
+    let mut set = |site: &str, enabled| {
+        let site = site.into();
+        let effect = state.apply(Command::SetSiteShield { site, enabled });
+        assert_eq!(effect, Ok(Effect::SendState));
+        state.shield.off_sites.clone()
+    };
+    assert_eq!(set("a.example", false), ["a.example"]);
+    assert_eq!(set("a.example", false), ["a.example"]);
+    assert_eq!(set("b.example", false), ["a.example", "b.example"]);
+    assert_eq!(set("a.example", true), ["b.example"]);
+    assert!(state.shield.enabled);
+    state.apply(Command::ClearBrowsingData).unwrap();
+    assert!(state.shield.off_sites.is_empty());
+}
+
+#[test]
+fn a_shield_site_is_the_host_without_www() {
+    let site = |url: &str| suvo_model::shield_site(url);
+    for (url, expected) in [
+        ("https://www.a.example/x?y", "a.example"),
+        ("http://A.example:8080/", "a.example"),
+        ("https://mail.a.example/", "mail.a.example"),
+        ("http://127.0.0.1:3000/", "127.0.0.1"),
+        ("http://[::1]:3000/", "[::1]"),
+    ] {
+        assert_eq!(site(url).as_deref(), Some(expected), "{url}");
+    }
+    for url in ["about:blank", "data:text/html,x", "file:///tmp/x", ""] {
+        assert_eq!(site(url), None, "{url}");
+    }
+}

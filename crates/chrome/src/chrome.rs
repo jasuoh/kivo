@@ -1693,15 +1693,16 @@ impl Chrome {
         handle: FocusHandle,
         key: &'static str,
         icon: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
     ) -> Stateful<Div> {
+        let label = label.into();
         let t = &self.theme;
         let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
         div()
             .id(key)
             .track_focus(&handle)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, t)))
             .size(px(size))
             .flex()
@@ -2313,7 +2314,7 @@ impl Chrome {
         tab: &Tab,
         key: &'static str,
         icon: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let handle = self.handle(format!("{key}:{}", tab.id), cx);
@@ -2501,12 +2502,33 @@ impl Chrome {
                     }
                 }))
         });
-        let enabled = self.state.shield.enabled;
-        let (icon, label) = if enabled {
-            ("icons/shield.svg", "Blocking ads and trackers: on")
-        } else {
-            ("icons/shield-off.svg", "Blocking ads and trackers: off")
+        let site = suvo_model::shield_site(&tab.url);
+        let everywhere = self.state.shield.enabled;
+        let off_sites = &self.state.shield.off_sites;
+        let enabled = everywhere && site.as_ref().is_none_or(|s| !off_sites.contains(s));
+        let max = t.size.title_max_chars;
+        let name = site.as_ref().map(|s| plain(s, max));
+        let (icon, label) = match (enabled, name.filter(|_| everywhere)) {
+            (true, Some(site)) => (
+                "icons/shield.svg",
+                format!("Ads and trackers are blocked. Click to reload {site} without blocking"),
+            ),
+            (true, None) => (
+                "icons/shield.svg",
+                "Ads and trackers are blocked. Click to turn this off everywhere".into(),
+            ),
+            (false, Some(site)) => (
+                "icons/shield-off.svg",
+                format!(
+                    "Ads and trackers are not blocked on {site}. Click to reload with blocking"
+                ),
+            ),
+            (false, None) => (
+                "icons/shield-off.svg",
+                "Ads and trackers are not blocked anywhere. Click to block them".into(),
+            ),
         };
+        let id = tab.id.clone();
         // The count is the active tab's.
         let blocked = Some(self.state.shield.blocked_on_active_tab)
             .filter(|count| enabled && active && *count > 0);
@@ -2525,7 +2547,14 @@ impl Chrome {
             }))
             .when(!enabled, |d| d.opacity(0.6))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.send(Command::SetShield { enabled: !enabled }, cx)
+                let command = match site.clone().filter(|_| everywhere) {
+                    Some(site) => Command::SetSiteShield {
+                        site,
+                        enabled: !enabled,
+                    },
+                    None => Command::SetShield { enabled: !enabled },
+                };
+                this.send_to_page(&id, command, cx)
             }));
         let address = self.shown_url(tab);
         let handle = self.handle(format!("address:{}", tab.id), cx);

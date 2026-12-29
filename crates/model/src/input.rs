@@ -100,6 +100,16 @@ pub fn origin(url: &str) -> String {
     }
 }
 
+/// The site of an `http(s)` page for which blocking can be turned off: its host without `www.`, on
+/// any port. Other subdomains are sites of their own.
+pub fn shield_site(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    let host = url
+        .host_str()
+        .filter(|_| url.scheme().starts_with("http"))?;
+    Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
+}
+
 /// A URL that did not come from [`resolve_input`] (a restored session, an address a page
 /// committed) in serialized form, if it may be loaded: `about:blank`, or an `http(s)://` URL that
 /// [`resolve_input`] would keep. Never a search: anything else is `None`.

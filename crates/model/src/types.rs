@@ -170,7 +170,11 @@ pub struct Split {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShieldState {
+    /// Off means off everywhere.
     pub enabled: bool,
+    /// The sites the user turned it off for ([`crate::shield_site`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off_sites: Vec<String>,
     pub blocked_on_active_tab: u32,
 }
 
@@ -259,6 +263,11 @@ pub enum Command {
     Print,
     OpenDevTools,
     SetShield {
+        enabled: bool,
+    },
+    /// Turn blocking on or off for the pages of one site ([`crate::shield_site`]).
+    SetSiteShield {
+        site: String,
         enabled: bool,
     },
     /// Bookmark the active tab in the active space, or remove its bookmark (Ctrl+D).

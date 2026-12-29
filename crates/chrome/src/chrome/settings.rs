@@ -18,6 +18,9 @@ pub(super) enum Stop {
     Engine,
     SecurityUpdates,
     NewVersions,
+    Blocking,
+    /// "Block again" for the site at this index of `ShieldState::off_sites`.
+    OffSite(usize),
     /// "Remove" for the site at this index of `State::site_devices`.
     Site(usize),
     /// The space to import into.
@@ -42,6 +45,8 @@ pub(super) fn settings_stops(
     }
     stops.extend([Stop::Engine, Stop::SecurityUpdates, Stop::NewVersions]);
     if !first_run {
+        stops.push(Stop::Blocking);
+        stops.extend((0..state.shield.off_sites.len()).map(Stop::OffSite));
         stops.extend((0..state.site_devices.len()).map(Stop::Site));
         if !sources.is_empty() && state.spaces.len() > 1 {
             stops.push(Stop::ImportSpace);
@@ -335,6 +340,8 @@ impl Chrome {
                 Stop::Mode | Stop::Engine | Stop::ImportSpace => {}
                 Stop::SecurityUpdates => self.toggle_security_updates(cx),
                 Stop::NewVersions => self.toggle_new_versions(cx),
+                Stop::Blocking => self.toggle_blocking(cx),
+                Stop::OffSite(index) => self.block_again(index, cx),
                 Stop::Site(index) => self.forget_site(index, cx),
                 Stop::Import(index) => self.import_from(index, cx),
                 Stop::Extension(index) => self.remove_extension(index, cx),
@@ -402,6 +409,19 @@ impl Chrome {
     fn toggle_new_versions(&mut self, cx: &mut Context<Self>) {
         let enabled = !self.state.new_versions;
         self.send(Command::SetNewVersions { enabled }, cx);
+    }
+
+    fn toggle_blocking(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.shield.enabled;
+        self.send(Command::SetShield { enabled }, cx);
+    }
+
+    fn block_again(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(site) = self.state.shield.off_sites.get(index).cloned() {
+            self.at_stop(Stop::OffSite(index));
+            let enabled = true;
+            self.send(Command::SetSiteShield { site, enabled }, cx);
+        }
     }
 
     fn forget_site(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -552,6 +572,7 @@ impl Chrome {
             )
             .child(self.security_updates(cx))
             .child(self.new_versions(cx))
+            .when(!first_run, |d| d.child(self.blocking(cx)))
             .when(!first_run && !self.state.site_devices.is_empty(), |d| {
                 d.child(self.sites(cx))
             })
@@ -734,6 +755,36 @@ impl Chrome {
         let (stop, on) = (Stop::NewVersions, self.state.new_versions);
         let toggle = Self::toggle_new_versions;
         self.switch("new-versions", LABEL, TEXT, stop, on, toggle, cx)
+    }
+
+    /// The switch for blocking everywhere, and the sites it is off for, each with "Block again".
+    fn blocking(&self, cx: &Context<Self>) -> impl IntoElement {
+        const LABEL: &str = "Block ads and trackers";
+        const TEXT: &str = "The shield next to the address turns it off for a single site.";
+        let (stop, on) = (Stop::Blocking, self.state.shield.enabled);
+        let toggle = Self::toggle_blocking;
+        let sites = self.state.shield.off_sites.iter().enumerate();
+        let sites = sites.map(|(index, site)| {
+            let name = plain(site, self.theme.size.title_max_chars);
+            self.row(
+                ("off-site", index),
+                name,
+                "Ads and trackers are not blocked".into(),
+            )
+            .child(self.action(
+                format!("block-again-{index}"),
+                "Block again",
+                Stop::OffSite(index),
+                move |this, cx| this.block_again(index, cx),
+                cx,
+            ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(self.switch("blocking", LABEL, TEXT, stop, on, toggle, cx))
+            .children(sites.collect::<Vec<_>>())
     }
 
     /// A setting that is on or off, with a text under its name.

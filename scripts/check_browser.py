@@ -27,6 +27,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     worker       the shield blocks a service worker in a space with its own storage
     collapsed    elements the shield blocked are hidden: images, frames, those a redirect led to a
                  blocked address, those added later; and no listener stays behind for each of them
+    site_off     blocking turned off for a site is off on its pages and in their frames, at once,
+                 and on again after it is turned on
     leave        "Leave site?" counts for the page that is left, not for the address typed
     origin       an empty popup is listed under the origin of the frame that opened it: a frame
                  without an address of its own, in a frame of another site than the tab's
@@ -89,6 +91,8 @@ BEAT = """<script>setInterval(async () => {
 }, 200)</script>"""
 FILL = "style='position:fixed;inset:0;width:100%;height:100%'"
 PAGES = {
+    "/ads": """<title>ads</title><script>const act = () => {}</script><img src=/tracker.js?page>
+        <iframe srcdoc="<img src=/tracker.js?frame>"></iframe>""" + BEAT,
     "/plain": "<title>plain</title><script>const act = () => {}</script>" + BEAT,
     "/ticker": """<title>ticker</title><script>let i = 0; const act = () => {};
         setInterval(() => document.title = 'ticker ' + ++i, 100)</script>""" + BEAT,
@@ -762,6 +766,40 @@ def collapsed(browser: Browser, site: Site) -> None:
     check("the shield blocked them", not site.count("/tracker.js"))
 
 
+def site_off(browser: Browser, site: Site) -> None:
+    def enter(text: str, *keys: str) -> None:
+        browser.key("ctrl+l")
+        time.sleep(1)
+        xdotool("type", text)
+        time.sleep(1)
+        xdotool("key", *keys)
+        browser.wait("the page was not loaded", lambda: site.count("/ads") > loads, 20)
+        time.sleep(3)
+
+    def turn(way: str) -> None:
+        enter(f"turn {way} blocking on", "Down", "Return")  # the first row searches the web
+
+    def go(host: str) -> None:
+        enter(f"http://{host}:{site.server_address[1]}/ads", "Return")
+
+    browser.wait("the page never opened", lambda: site.count("/beat/ads"), 60)
+    time.sleep(3)
+    loads = site.count("/ads")
+    check("the page is blocked at first", not site.count("/tracker.js"))
+    turn("off")
+    check("nothing is blocked on the site, nor in a frame",
+          site.count("/tracker.js?page") and site.count("/tracker.js?frame"))
+    loads, asked = site.count("/ads"), site.count("/tracker.js")
+    go("localhost")
+    check("another site opened from there is blocked", site.count("/tracker.js") == asked)
+    loads = site.count("/ads")
+    go("127.0.0.1")
+    check("and back on the first one nothing is", site.count("/tracker.js") >= asked + 2)
+    loads, asked = site.count("/ads"), site.count("/tracker.js")
+    turn("on")
+    check("and all of it again after it is turned on", site.count("/tracker.js") == asked)
+
+
 def leave(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/leave?visible"), 60)
     browser.click_until("the click never arrived", lambda: site.count("/asked"))
@@ -1141,6 +1179,7 @@ CHECKS = {
     navigated: ["/opener", "/plain"],
     closed: ["/opener", "/plain"],
     collapsed: ["/collapsed"],
+    site_off: ["/ads"],
     leave: ["/leave"],
     origin: ["/origin"],
     written: ["/writer"],

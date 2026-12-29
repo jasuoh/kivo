@@ -138,6 +138,7 @@ impl Default for State {
             compact: false,
             spaces: vec![space],
             shield: ShieldState {
+                off_sites: Vec::new(),
                 enabled: true,
                 blocked_on_active_tab: 0,
             },
@@ -368,6 +369,14 @@ impl State {
                 self.shield.enabled = enabled;
                 Ok(Effect::SendState)
             }
+            // The app knows which page is on screen, and loads it again.
+            Command::SetSiteShield { site, enabled } => {
+                self.shield.off_sites.retain(|s| *s != site);
+                if !enabled {
+                    self.shield.off_sites.push(site);
+                }
+                Ok(Effect::SendState)
+            }
             Command::ToggleBookmark => {
                 let tab_id = self.active_tab_id()?;
                 let space = self.active_space_mut();
@@ -429,6 +438,8 @@ impl State {
                 }
                 self.shared_storage = Some(new_id());
                 self.drop_unused_site_devices();
+                // They tell where the user was.
+                self.shield.off_sites.clear();
                 Ok(Effect::SendState)
             }
             Command::SetDeveloperMode { enabled } => {
