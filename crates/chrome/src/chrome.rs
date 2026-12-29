@@ -577,6 +577,7 @@ impl Chrome {
             self.peek.from = 0.0;
         }
         let was_active = active_tab(&self.state).map(|t| t.id.clone());
+        let was_at = active_row(&self.state);
         if state.active_space_id != self.state.active_space_id {
             // Another list starts at its top.
             self.tab_scroll.set_offset(gpui::Point::default());
@@ -585,7 +586,9 @@ impl Chrome {
         self.recolor_space_panel(cx);
         let visible = visible_tab_ids(&self.state);
         self.link_targets.retain(|id, _| visible.contains(id));
-        if was_active != active_tab(&self.state).map(|t| t.id.clone()) {
+        if was_active != active_tab(&self.state).map(|t| t.id.clone())
+            || was_at != active_row(&self.state)
+        {
             show_active_row(&self.state, &self.tab_scroll);
         }
         if let Some(tab) = active_tab(&self.state)
@@ -1404,11 +1407,16 @@ fn active_space(state: &State) -> &Space {
         .unwrap_or(&state.spaces[0])
 }
 
-/// Scrolls the tab rows until the active tab's is in view.
-fn show_active_row(state: &State, rows: &gpui::ScrollHandle) {
+/// The active tab's place among the rows; a pinned tab has none.
+fn active_row(state: &State) -> Option<usize> {
     let space = active_space(state);
     let active = space.active_tab_id.as_ref();
-    if let Some(index) = space.tabs.iter().position(|t| Some(&t.id) == active) {
+    space.tabs.iter().position(|t| Some(&t.id) == active)
+}
+
+/// Scrolls the tab rows until the active tab's is in view.
+fn show_active_row(state: &State, rows: &gpui::ScrollHandle) {
+    if let Some(index) = active_row(state) {
         rows.scroll_to_item(index);
     }
 }
@@ -2215,7 +2223,8 @@ impl Chrome {
             div()
                 .flex_none()
                 .text_color(look.ink_3)
-                .child(plain(scheme, max))
+                // A link can have any scheme: a long one must not push the host out.
+                .child(plain(scheme, 24))
                 .into_any_element(),
             div()
                 .debug_selector(host_selector)
@@ -2263,7 +2272,7 @@ impl Chrome {
             .debug_selector(|| "link-target".into())
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if let Some((_, right)) = this.link_targets.get_mut(&id).filter(|_| *over) {
-                    *right = true;
+                    *right = !*right;
                     cx.notify();
                 }
             }))
@@ -2275,6 +2284,7 @@ impl Chrome {
             })
             // The two places never overlap.
             .max_w(gpui::relative(0.48))
+            .overflow_hidden()
             .px(px(8.))
             .py(px(2.))
             .flex()

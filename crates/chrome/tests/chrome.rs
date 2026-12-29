@@ -2669,6 +2669,21 @@ async fn the_active_tab_is_scrolled_into_view(cx: &mut TestAppContext) {
         first.top() >= title.bottom() && first.bottom() < height,
         "{first:?}"
     );
+    // Unpinned to the end of the list, the active tab is shown there.
+    let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    let unpin = Command::MoveTab {
+        tab_id: state.spaces[1].pinned[0].id.clone(),
+        to_space_id: state.active_space_id.clone(),
+        index: 59,
+        pinned: false,
+    };
+    state.apply(unpin).unwrap();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let last = row(&mut h, 59);
+    assert!(
+        last.top() >= title.bottom() && last.bottom() < height,
+        "{last:?}"
+    );
 }
 
 #[gpui::test]
@@ -2694,6 +2709,18 @@ async fn a_link_under_the_pointer_shows_where_it_leads(cx: &mut TestAppContext) 
     h.cx.run_until_parked();
     let moved = h.cx.debug_bounds("link-target").unwrap();
     assert!(f32::from(moved.right()) > x + width - 20., "{moved:?}");
+    // And back.
+    h.cx.simulate_mouse_move(moved.center(), None, Modifiers::none());
+    h.cx.run_until_parked();
+    let back = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(back.left()) < x + 20., "{back:?}");
+    // A made-up scheme does not push the host out.
+    let long = format!("{}://shop.example/", "a".repeat(200));
+    target(&mut h, &ids[1], &long);
+    h.cx.run_until_parked();
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    let host = h.cx.debug_bounds("link-target-host").unwrap();
+    assert!(host.size.width > px(40.) && host.right() < label.right());
     // Only the page that shows the link takes it away.
     target(&mut h, &ids[0], "https://behind.example/");
     target(&mut h, &ids[0], "");

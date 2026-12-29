@@ -705,6 +705,8 @@ impl Browser {
                 if !loaded {
                     // New tab, or CEF has not created the browser yet: a fresh webview.
                     self.pages.remove(&tab_id);
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.set_link_target(&tab_id, "", cx));
                     self.open_page(&tab_id, &url, window, cx);
                 }
                 self.focus_tab(&tab_id, window, cx);
@@ -1567,6 +1569,7 @@ impl Browser {
         self.chrome.update(cx, |chrome, cx| {
             chrome.clear_find_result(tab_id, cx);
             chrome.close_page_menu(tab_id, cx);
+            chrome.set_link_target(tab_id, "", cx);
         });
         // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {
