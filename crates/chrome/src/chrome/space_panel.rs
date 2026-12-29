@@ -277,6 +277,7 @@ impl Chrome {
             let id = space.id.clone();
             icons = icons.child(
                 choice(format!("space-icon-{i}"), label.into(), selected)
+                    .tooltip(tooltip(label, t))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.update_space(&id, None, None, Some(icon), cx)
                     }))

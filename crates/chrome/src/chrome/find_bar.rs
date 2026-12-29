@@ -278,6 +278,7 @@ impl Chrome {
             .debug_selector(|| "find-close".into())
             .role(Role::Button)
             .aria_label("Close find bar")
+            .tooltip(tooltip("Close find bar (Escape)", t))
             .size(px(t.size.icon_button))
             .flex()
             .flex_none()
