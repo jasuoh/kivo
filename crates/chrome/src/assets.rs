@@ -19,6 +19,7 @@ icons!(
     "close",
     "code",
     "command",
+    "download",
     "folder",
     "forward",
     "globe",
