@@ -438,8 +438,10 @@ pub fn suggestions(
         }
     }
 
-    if let Some(space) = active.filter(|_| !split)
+    if let Some(space) = active
         && let Some(current) = space.active_tab_id.as_deref()
+        // A split view of two other tabs is not on screen: a new one takes its place.
+        && !(space.split.as_ref()).is_some_and(|s| s.left == current || s.right == current)
         && let Some(rest) = split_query(&needle)
     {
         for tab in space.pinned.iter().chain(&space.tabs) {
@@ -465,9 +467,17 @@ pub fn suggestions(
         }
     }
 
+    // Asked for in full ([`SPLIT_WITH`]), the tabs to split with come before a search for it.
+    if needle.starts_with("split with") {
+        out.sort_by_key(|s| !matches!(s.command, Command::Split { split: Some(_) }));
+    }
+
     out.truncate(limit);
     out
 }
+
+/// What the split view button types into the command bar.
+pub(crate) const SPLIT_WITH: &str = "Split with ";
 
 /// For a lowercase query that asks for split view (at least "spl": "split", "split with ex",
 /// "split ex"),

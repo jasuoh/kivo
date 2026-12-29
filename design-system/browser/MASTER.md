@@ -92,8 +92,11 @@ Page-supplied text is plain text: control and bidi characters removed, at most
   (`small`, `ink_2`). The address is the host (`row`, medium, `ink`) and the path (`ink_3`), without
   `https://`; `http://` stays, except on this computer. Too little room cuts the path first, then
   the start of the host, never its end. A click opens the command bar. In split view both halves have
-  one, and a button means the page below it. Narrower than `page_bar_narrow` (320 px) it leaves out back,
-  forward and the star, and below half of that everything but the address, so the address stays readable.
+  one, and a button means the page below it. With another tab in the space, a split view button follows
+  the star: it opens the command bar with "Split with " and the other tabs, or ends the split view and
+  keeps the page below it. Both tabs of a split view carry the same sign in their rows, and the half
+  without the focus has the hover fill. Narrower than `page_bar_narrow` (320 px) the bar leaves out back,
+  forward, the star and split view, and below half of that everything but the address, so the address stays readable.
 - Radii: `small` 6 (icon buttons, letter tiles), `row` 8 (rows), `card` 12 (cards, pinned
   tiles), `overlay` 12 (command bar, toast).
 - Pinned tabs: a `pinned_columns` (4) column grid of `pinned_tile_height` 44 px tiles,

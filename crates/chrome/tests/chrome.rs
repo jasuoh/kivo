@@ -1474,6 +1474,67 @@ async fn a_long_host_stays_inside_the_address(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_button_starts_and_ends_split_view(cx: &mut TestAppContext) {
+    // Nothing to split with.
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    assert!(!shown(&mut h, "split"));
+    let mut state = state_with_tabs(&["a.example", "b.example", "c.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    let mut h = open(state.clone(), cx).await;
+    assert!(!shown(&mut h, "tab-split-0"));
+    // It asks for the other tab: Enter takes the first, and typing finds another.
+    let at = h.bounds("split").center();
+    h.cx.simulate_mouse_move(at, None, Modifiers::none());
+    click(&mut h, "split".into());
+    assert!(h.bar_open());
+    // A quick click, and the pointer stays: no tooltip over what it opened.
+    h.cx.executor().advance_clock(Duration::from_secs(2));
+    h.cx.run_until_parked();
+    assert!(!shown(&mut h, "tooltip"));
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [split(&ids[2], &ids[0], 0.5)]);
+    h.sent.borrow_mut().clear();
+    // The chosen tabs are marked in the list, the button of a half ends it with that page.
+    state.apply(split(&ids[2], &ids[0], 0.5)).unwrap();
+    h.cx.update(|_, cx| {
+        h.chrome
+            .update(cx, |chrome, cx| chrome.set_state(state, cx))
+    });
+    assert!(shown(&mut h, "tab-split-0") && shown(&mut h, "tab-split-2"));
+    assert!(!shown(&mut h, "tab-split-1"));
+    h.cx.simulate_resize(gpui::size(px(1400.), px(800.)));
+    h.sent.borrow_mut().clear();
+    click(&mut h, "split-other".into());
+    assert_eq!(
+        h.user_commands(),
+        [activate(&ids[0]), Command::Split { split: None }]
+    );
+}
+
+#[gpui::test]
+async fn typing_after_the_split_button_finds_the_other_tab(cx: &mut TestAppContext) {
+    let state = state_with_tabs(&["a.example", "b.example", "c.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    let mut h = open(state, cx).await;
+    click(&mut h, "split".into());
+    h.cx.simulate_input("b.ex");
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [split(&ids[2], &ids[1], 0.5)]);
+}
+
+#[gpui::test]
+async fn a_new_split_view_replaces_one_that_is_not_on_screen(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example", "c.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
+    state.apply(activate(&ids[2])).unwrap();
+    let mut h = open(state, cx).await;
+    click(&mut h, "split".into());
+    h.cx.simulate_keystrokes("enter");
+    assert_eq!(h.user_commands(), [split(&ids[2], &ids[0], 0.5)]);
+}
+
+#[gpui::test]
 async fn in_split_view_each_page_has_its_own_bar(cx: &mut TestAppContext) {
     let mut state = state_with_tabs(&["a.example", "b.example"]);
     let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
