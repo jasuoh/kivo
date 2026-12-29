@@ -2507,15 +2507,26 @@ impl Chrome {
         let off_sites = &self.state.shield.off_sites;
         let enabled = everywhere && site.as_ref().is_none_or(|s| !off_sites.contains(s));
         let max = t.size.title_max_chars;
-        let on_site = site.as_ref().map(|s| format!(" on {}", plain(s, max)));
-        let on_site = on_site.unwrap_or_else(|| " everywhere".into());
-        let (icon, label) = if enabled {
-            let label = format!("Ads and trackers are blocked. Click to turn this off{on_site}");
-            ("icons/shield.svg", label)
-        } else {
-            let place = if everywhere { &on_site } else { " anywhere" };
-            let label = format!("Ads and trackers are not blocked{place}. Click to block them");
-            ("icons/shield-off.svg", label)
+        let name = site.as_ref().map(|s| plain(s, max));
+        let (icon, label) = match (enabled, name.filter(|_| everywhere)) {
+            (true, Some(site)) => (
+                "icons/shield.svg",
+                format!("Ads and trackers are blocked. Click to reload {site} without blocking"),
+            ),
+            (true, None) => (
+                "icons/shield.svg",
+                "Ads and trackers are blocked. Click to turn this off everywhere".into(),
+            ),
+            (false, Some(site)) => (
+                "icons/shield-off.svg",
+                format!(
+                    "Ads and trackers are not blocked on {site}. Click to reload with blocking"
+                ),
+            ),
+            (false, None) => (
+                "icons/shield-off.svg",
+                "Ads and trackers are not blocked anywhere. Click to block them".into(),
+            ),
         };
         let id = tab.id.clone();
         // The count is the active tab's.

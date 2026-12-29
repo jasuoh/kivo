@@ -729,6 +729,22 @@ impl Browser {
         }
         // Before a page is loaded again because of it.
         self.sync_shield();
+        let effect = match effect {
+            // The new page is on its way, and follows the new setting. Loading the tab again would
+            // bring the last page back.
+            Effect::Reload { tab_id }
+                if matches!(user_command, Command::SetSiteShield { .. })
+                    && navigation_pending(
+                        &self.state,
+                        &self.committed,
+                        self.pages.contains_key(&tab_id),
+                        &tab_id,
+                    ) =>
+            {
+                Effect::SendState
+            }
+            effect => effect,
+        };
         match effect {
             Effect::SendState => {}
             // The webviews sit in the chrome's content slots; GPUI lays them out there.

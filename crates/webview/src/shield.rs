@@ -26,7 +26,8 @@ pub fn set_shield_enabled(enabled: bool) {
 }
 
 /// Turns blocking off for the pages of these sites ([`suvo_model::shield_site`]), and on again for
-/// every other. A page notices when it is loaded again.
+/// every other. It counts for the next request of an open page too; what is hidden in it already
+/// stays hidden until it is loaded again.
 pub fn set_shield_off_sites(sites: &[String]) {
     let sites = (!sites.is_empty()).then(|| sites.iter().cloned().collect());
     *OFF_SITES.write().unwrap_or_else(|e| e.into_inner()) = sites;
@@ -40,6 +41,21 @@ pub(crate) fn is_off_for(page_url: &str) -> bool {
         return false;
     };
     suvo_model::shield_site(page_url).is_some_and(|site| sites.contains(&site))
+}
+
+/// The page whose site decides about a request ([`is_off_for`]): the document that asks, if it is in
+/// the main frame, since a new one can ask before the browser knows its address; else the page
+/// around the frame. `initiator` is the origin of the document that asks.
+pub(crate) fn deciding_page<'a>(
+    main_frame: bool,
+    initiator: &'a str,
+    page_url: &'a str,
+) -> &'a str {
+    if main_frame && initiator.starts_with("http") {
+        initiator
+    } else {
+        page_url
+    }
 }
 
 /// The decision for one request. `source_url` is the page that makes it; empty for a main-frame
@@ -308,6 +324,14 @@ mod tests {
         ] {
             assert!(!is_off_for(url), "{url}");
         }
+        // The page before was of that site, and the other way round.
+        let (off, on) = ("https://off.example", "https://on.example");
+        assert!(!is_off_for(deciding_page(true, on, off)));
+        assert!(is_off_for(deciding_page(true, off, on)));
+        // A frame follows its page, and so does a request without an origin.
+        assert!(!is_off_for(deciding_page(false, off, on)));
+        assert!(is_off_for(deciding_page(false, on, off)));
+        assert!(is_off_for(deciding_page(true, "null", off)));
         set_shield_off_sites(&[]);
         assert!(!is_off_for("https://off.example/"));
     }

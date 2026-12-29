@@ -58,7 +58,8 @@ pub fn question(state: &State, command: &Command) -> Option<Question> {
         Command::ClearBrowsingData => Some(Question {
             title: "Clear the data of all spaces?".into(),
             message: "This deletes the history, cookies and site data of every space. You are \
-                      logged out of every site, and all open tabs reload."
+                      logged out of every site, all open tabs reload, and ads and trackers are \
+                      blocked again on the sites where you turned that off."
                 .into(),
             accept: "Clear data",
         }),

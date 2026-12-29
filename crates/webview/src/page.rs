@@ -1763,7 +1763,8 @@ wrap_resource_request_handler! {
             }
             let main_frame = kind == ResourceType::MAIN_FRAME;
             let page_url = if main_frame { url.clone() } else { main_frame_url(browser) };
-            if shield::is_off_for(&page_url) {
+            let in_main = !main_frame && frame.as_ref().is_some_and(|f| f.is_main() == 1);
+            if shield::is_off_for(shield::deciding_page(in_main, &self.initiator, &page_url)) {
                 return ReturnValue::CONTINUE;
             }
             let source = if main_frame { "" } else { &self.initiator };

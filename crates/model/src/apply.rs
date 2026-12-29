@@ -374,11 +374,13 @@ impl State {
                 if !enabled {
                     self.shield.off_sites.push(site.clone());
                 }
-                // The user turns it off because the page on screen is broken.
-                let shown = self.active_tab_id().ok().filter(|id| {
-                    self.tab_mut(id)
-                        .is_some_and(|t| crate::shield_site(&t.url) == Some(site))
-                });
+                // The user turns it off because the page on screen is broken. While it is off
+                // everywhere, nothing changes for a page.
+                let on_site = |tab: &mut Tab| crate::shield_site(&tab.url) == Some(site);
+                let shown = self
+                    .active_tab_id()
+                    .ok()
+                    .filter(|id| self.shield.enabled && self.tab_mut(id).is_some_and(on_site));
                 Ok(match shown {
                     Some(tab_id) => Effect::Reload { tab_id },
                     None => Effect::SendState,

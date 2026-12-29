@@ -4302,10 +4302,10 @@ async fn blocking_goes_off_for_a_site_and_comes_back_in_the_settings(cx: &mut Te
         site: "a.example".into(),
         enabled,
     };
-    assert!(a11y(&mut h).contains("blocked. Click to turn this off on a.example"));
+    assert!(a11y(&mut h).contains("blocked. Click to reload a.example without"));
     click(&mut h, "shield".into());
     assert_eq!(h.user_commands(), [set(false)]);
-    assert!(a11y(&mut h).contains("not blocked on a.example. Click"));
+    assert!(a11y(&mut h).contains("not blocked on a.example. Click to reload"));
     click(&mut h, "shield".into());
     assert_eq!(h.user_commands().last(), Some(&set(true)));
     click(&mut h, "shield".into());

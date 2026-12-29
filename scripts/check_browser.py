@@ -726,14 +726,20 @@ def collapsed(browser: Browser, site: Site) -> None:
 
 
 def site_off(browser: Browser, site: Site) -> None:
-    def turn(way: str) -> None:
+    def enter(text: str, *keys: str) -> None:
         browser.key("ctrl+l")
         time.sleep(1)
-        xdotool("type", f"turn {way} blocking on")
+        xdotool("type", text)
         time.sleep(1)
-        xdotool("key", "Down", "Return")  # the first row searches the web
-        browser.wait("the page was not loaded again", lambda: site.count("/ads") > loads, 20)
+        xdotool("key", *keys)
+        browser.wait("the page was not loaded", lambda: site.count("/ads") > loads, 20)
         time.sleep(3)
+
+    def turn(way: str) -> None:
+        enter(f"turn {way} blocking on", "Down", "Return")  # the first row searches the web
+
+    def go(host: str) -> None:
+        enter(f"http://{host}:{site.server_address[1]}/ads", "Return")
 
     browser.wait("the page never opened", lambda: site.count("/beat/ads"), 60)
     time.sleep(3)
@@ -742,6 +748,12 @@ def site_off(browser: Browser, site: Site) -> None:
     turn("off")
     check("nothing is blocked on the site, nor in a frame",
           site.count("/tracker.js?page") and site.count("/tracker.js?frame"))
+    loads, asked = site.count("/ads"), site.count("/tracker.js")
+    go("localhost")
+    check("another site opened from there is blocked", site.count("/tracker.js") == asked)
+    loads = site.count("/ads")
+    go("127.0.0.1")
+    check("and back on the first one nothing is", site.count("/tracker.js") >= asked + 2)
     loads, asked = site.count("/ads"), site.count("/tracker.js")
     turn("on")
     check("and all of it again after it is turned on", site.count("/tracker.js") == asked)

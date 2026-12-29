@@ -1205,7 +1205,8 @@ fn blocking_goes_off_for_one_site() {
     assert_eq!(state.shield.off_sites, ["a.example", "b.example"]);
     assert_eq!(state.apply(set("a.example", true)), reload);
     assert_eq!(state.shield.off_sites, ["b.example"]);
-    assert!(state.shield.enabled);
+    state.apply(Command::SetShield { enabled: false }).unwrap();
+    assert_eq!(state.apply(set("a.example", false)), Ok(Effect::SendState));
     state.apply(Command::ClearBrowsingData).unwrap();
     assert!(state.shield.off_sites.is_empty());
 }
