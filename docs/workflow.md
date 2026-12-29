@@ -235,6 +235,7 @@ workflows run and put the results into the PR:
 | Change | Run |
 |---|---|
 | Rust code | lint and test commands of `AGENTS.md`, section 2 |
+| Anything the browser does | `cargo build -p suvo`, then `scripts/check_all.sh target/debug/suvo` (as root with `-- --no-sandbox`): all of the browser scripts below, in about four minutes |
 | Anything that can cause a request, a new switch or preference, startup | `cargo build -p suvo`, then `scripts/check_network.py` and `scripts/check_filter_update.py` (how: top of each file) |
 | Tabs, downloads, uploads, session, storage, the shield, start-up | `cargo build -p suvo`, then `scripts/check_browser.py --need-portal` (how: top of the file) |
 | Extensions, windows Chromium opens by itself | `cargo build -p suvo`, then `scripts/check_extensions.py`, and `scripts/check_network.py --extension scripts/extension` |
@@ -275,11 +276,7 @@ stay closed (#146). The local-state preference is only checked for the shared st
    has the release date of the new Chromium.
 3. Check that the switches, features and preferences in `docs/privacy.md` still exist in the new
    Chromium, and change the version named there and in `THIRD_PARTY_NOTICES.md`.
-4. Run `scripts/check_network.py`, `scripts/check_filter_update.py`, `scripts/check_browser.py`,
-   `scripts/check_sign_in.py`, `scripts/check_context_menu.py`, `scripts/check_devices.py`,
-   `scripts/check_notifications.py`, `scripts/check_drop.py` and `scripts/check_extensions.py` (Chromium
-   could drop the switch extensions depend on, decision 0004), and repeat the measurement in
-   `docs/privacy.md`, "Component updates".
+4. Run `scripts/check_all.sh`, and repeat the measurement in `docs/privacy.md`, "Component updates".
 5. From CEF 160 on: remove the wheel event in `crates/webview/src/find.rs`; CEF scrolls to a match itself.
 6. Open a page with an untrusted certificate: "Turn on enhanced protection" must not show. The check
    `certificate` knows only today's color of that box (`HIDE_ENHANCED` in `crates/webview/src/page.rs`).
