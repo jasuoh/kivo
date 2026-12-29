@@ -257,6 +257,8 @@ pub enum Command {
     },
     /// Print the active page.
     Print,
+    /// Show the article of the active page as plain text, or the page again (#102).
+    ToggleReader,
     OpenDevTools,
     SetShield {
         enabled: bool,

@@ -23,6 +23,7 @@ mod permission;
 pub mod policy;
 mod print;
 mod profile;
+mod reader;
 mod runtime;
 mod shield;
 mod storage;
@@ -39,6 +40,7 @@ pub use page::{DialogKind, Event, FileChooser, JsDialog, Page, Popup, SignIn};
 pub use permission::{DeviceRequest, NotificationRequest};
 pub use policy::AcceptedTypes;
 pub use print::{PrintRequest, Printed};
+pub use reader::{Article, ReaderColors};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
     relaunches, run_subprocess, set_extensions, set_protected_content, shutdown,

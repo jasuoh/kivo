@@ -11,6 +11,8 @@ suvo-hardening = { version = "0.1.0", path = "../hardening" }
 suvo-model = { version = "0.1.0", path = "../model" }
 suvo-shield = { version = "0.1.0", path = "../shield" }
 cef = "=158.1.1"
+# The page of reader mode as a `data:` URL; same version as in the chrome.
+base64 = "0.22.1"
 # Event channel from CEF's UI thread to GPUI's main thread; already in the tree through gpui.
 futures = "0.3.34"
 # GPUI is pre-1.0 and breaks between releases: pin exactly (decision 0002).

@@ -27,6 +27,7 @@ use crate::hints::{Hinting, Hints, Typed};
 use crate::keys;
 use crate::page::{Event, Msg, Page, PaintedFrame};
 use crate::policy::{self, DropRefused};
+use crate::reader::{Article, ReaderColors};
 use crate::vim::{Step, Vim, VimAction, VimMode, types_text, without_hints};
 
 /// Pixels per wheel "line" (GTK's tick size in cefclient).
@@ -37,6 +38,10 @@ const VIM_SCROLL: i32 = 60;
 const VIM_ANSWER: Duration = Duration::from_millis(150);
 /// How long a page may take to say where its links are; nothing else waits for that.
 const HINTS_ANSWER: Duration = Duration::from_secs(1);
+/// How long a page may take to give its article.
+const ARTICLE_ANSWER: Duration = Duration::from_secs(5);
+/// After a load or a new address: a page may still write its text.
+const READABLE_AFTER: Duration = Duration::from_millis(500);
 
 struct FileDrag {
     paths: ExternalPaths,
@@ -117,6 +122,12 @@ pub struct WebView {
     hinting: Option<Hinting>,
     /// The last question about hints.
     hint_question: u64,
+    /// The last question for the article or whether there is one; a new document voids it.
+    article_question: u64,
+    /// [`WebView::read_article`] waits for the answer.
+    reading: bool,
+    article_task: Task<()>,
+    readable_task: Task<()>,
     _pump: Task<()>,
     _focus: [Subscription; 2],
 }
@@ -148,6 +159,50 @@ impl WebView {
     ) -> Self {
         let page = Page::create(url, storage, 800, 600, window.scale_factor());
         Self::from_page(page, window, cx)
+    }
+
+    /// The article of a page as a page of its own, without scripts and requests; `None` if it is too
+    /// long. `site` is the host it is from. The user's clicks on links are [`Event::Followed`].
+    pub fn reader(
+        article: &Article,
+        site: &str,
+        colors: &ReaderColors,
+        storage: Option<&str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<Self>> {
+        let url = article.url(site, colors)?;
+        let page = Page::create_reader(url, storage, 800, 600, window.scale_factor());
+        Some(cx.new(|cx| Self::from_page(page, window, cx)))
+    }
+
+    /// Asks the page for its text; one [`Event::Article`] follows, unless a new document comes first.
+    pub fn read_article(&mut self, cx: &mut Context<Self>) {
+        self.article_question += 1;
+        self.reading = true;
+        self.page.ask(self.article_question, Question::Article);
+        self.article_task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARTICLE_ANSWER).await;
+            this.update(cx, |this, cx| this.article_read(None, cx)).ok();
+        });
+    }
+
+    fn article_read(&mut self, article: Option<Article>, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.reading) {
+            cx.emit(Event::Article(article.map(Arc::new)));
+        }
+    }
+
+    /// Asks soon whether the page looks like an article; [`Event::Readable`] follows.
+    fn look_for_article(&mut self, cx: &mut Context<Self>) {
+        if self.page.is_reader() {
+            return;
+        }
+        self.readable_task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(READABLE_AFTER).await;
+            this.update(cx, |this, _| this.page.ask(this.article_question, Question::Readable))
+                .ok();
+        });
     }
 
     /// Wraps an existing page, e.g. one adopted from an [`Event::Popup`] ([`crate::Popup::adopt`]).
@@ -193,6 +248,10 @@ impl WebView {
             vim_quiet: Task::ready(()),
             hinting: None,
             hint_question: 0,
+            article_question: 0,
+            reading: false,
+            article_task: Task::ready(()),
+            readable_task: Task::ready(()),
             _pump: pump,
             _focus: subscriptions,
         }
@@ -231,6 +290,9 @@ impl WebView {
             Msg::Event(event) => {
                 let loaded = matches!(event, Event::LoadingChanged { loading: false, .. });
                 self.crashed |= matches!(event, Event::Crashed);
+                if loaded || matches!(event, Event::AddressChanged(_)) {
+                    self.look_for_article(cx);
+                }
                 cx.emit(event);
                 if loaded {
                     self.vim(cx, Vim::loaded);
@@ -238,6 +300,9 @@ impl WebView {
             }
             Msg::NewDocument => {
                 self.crashed = false;
+                self.article_question += 1;
+                self.reading = false;
+                cx.emit(Event::Readable(false));
                 self.lose_hints(cx);
                 self.vim(cx, |vim| vim.new_document(Instant::now()))
             }
@@ -255,6 +320,13 @@ impl WebView {
                     Answer::Left => {}
                     Answer::Hints(targets) => self.hints_found(id, targets, cx),
                     Answer::Where(target) => self.hint_click(id, target, cx),
+                    Answer::Readable(yes) if id == self.article_question => {
+                        cx.emit(Event::Readable(yes))
+                    }
+                    Answer::Article(article) if id == self.article_question => {
+                        self.article_read(article, cx)
+                    }
+                    Answer::Readable(_) | Answer::Article(_) => {}
                 }
             }
         }

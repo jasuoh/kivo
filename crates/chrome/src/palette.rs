@@ -300,6 +300,12 @@ pub fn suggestions(
         ),
         ("Print", "Ctrl+P", Command::Print, typed && has_tab),
         (
+            "Toggle reader mode",
+            "Ctrl+Alt+R",
+            Command::ToggleReader,
+            web_page.is_some(),
+        ),
+        (
             "Open DevTools",
             "",
             Command::OpenDevTools,

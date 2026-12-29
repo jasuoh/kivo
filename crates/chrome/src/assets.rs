@@ -27,6 +27,7 @@ icons!(
     "music",
     "open",
     "plus",
+    "reader",
     "reload",
     "search",
     "settings",

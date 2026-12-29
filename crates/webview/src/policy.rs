@@ -53,6 +53,27 @@ pub fn navigation_allowed(main_frame: Option<bool>, url: &str) -> bool {
     }
 }
 
+/// What a reader does with a navigation.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReaderStep {
+    Load,
+    /// The page under it goes there.
+    Follow(String),
+    Nothing,
+}
+
+/// A reader loads only its own page (`own`); a link in it that the user clicked is one for the page
+/// under it.
+pub fn reader_navigation(own: &str, url: &str, user_gesture: bool) -> ReaderStep {
+    if url == own {
+        return ReaderStep::Load;
+    }
+    match page_url(url).filter(|_| user_gesture) {
+        Some(url) => ReaderStep::Follow(url),
+        None => ReaderStep::Nothing,
+    }
+}
+
 /// Whether a page may open this kind of file dialog: files only, no folders and no writing to a file
 /// the page asks for. With a folder Chromium 158 opens its own question about the number of files,
 /// which ends an off-screen browser (`FileSelectHelper::OnListDone`, SIGTRAP; #176).
@@ -259,6 +280,19 @@ pub(crate) fn dropped_files(paths: &[PathBuf]) -> Result<Vec<String>, DropRefuse
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reader_stays_on_its_page() {
+        let own = "data:text/html;charset=utf-8;base64,eA==";
+        let step = |url: &str, gesture| reader_navigation(own, url, gesture);
+        assert_eq!(step(own, false), ReaderStep::Load);
+        let link = "https://a.example/x";
+        assert_eq!(step(link, true), ReaderStep::Follow(link.into()));
+        assert_eq!(step(link, false), ReaderStep::Nothing);
+        for url in ["data:text/html,other", "javascript:alert(1)", "file:///etc/passwd", ""] {
+            assert_eq!(step(url, true), ReaderStep::Nothing, "{url}");
+        }
+    }
 
     #[test]
     fn a_link_target_never_ends_inside_its_user_info() {

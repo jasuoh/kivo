@@ -27,8 +27,9 @@ use crate::notification_click;
 use crate::permission::{DeviceRequest, NotificationRequest, PagePermissions};
 use crate::policy::{
     self, AcceptedTypes, DropRefused, FAVICON_MAX_BYTES, FAVICON_MAX_EDGE, TEXT_MAX_CHARS,
-    TITLE_MAX_CHARS,
+    TITLE_MAX_CHARS, ReaderStep,
 };
+use crate::reader::Article;
 use crate::print::{PagePrintHandler, PrintRequest};
 use crate::runtime::{OPEN_BROWSERS, SHUTTING_DOWN};
 use crate::shield::{self, COLLAPSE_LISTENS};
@@ -114,6 +115,13 @@ pub enum Event {
     Vim(VimAction),
     /// The link hints to show over the page; empty hides them.
     Hints(Vec<Hint>),
+    /// Whether the page looks like an article, for reader mode. A new document starts without one.
+    Readable(bool),
+    /// The answer to [`crate::WebView::read_article`]; `None`: the page has no article, or gave no
+    /// answer.
+    Article(Option<Arc<Article>>),
+    /// The user clicked a link in a reader ([`crate::WebView::reader`]), which itself goes nowhere.
+    Followed(String),
     /// The page's Vim mode changed; it starts as [`VimMode::Normal`].
     VimMode(VimMode),
     /// Distinct requests the shield blocked on the current page so far; sent again when a new
@@ -348,6 +356,8 @@ pub(crate) struct Shared {
     pub(crate) gesture: Arc<Mutex<GestureGate>>,
     /// The user asked the browser to print the page, and Chromium has not begun yet.
     pub(crate) print_asked: AtomicBool,
+    /// The one URL a reader loads ([`Page::create_reader`]); no other page has one.
+    reader: OnceLock<String>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -403,6 +413,7 @@ impl Page {
             sign_in_asked: AtomicBool::new(false),
             gesture: Arc::default(),
             print_asked: AtomicBool::new(false),
+            reader: OnceLock::new(),
         })
     }
 
@@ -411,12 +422,34 @@ impl Page {
     /// where it keeps cookies and site data (`crate::storage`); if that cannot be opened there
     /// is no browser and [`Event::Closed`] follows.
     pub fn create(url: &str, storage: Option<&str>, width: i32, height: i32, scale: f32) -> Page {
-        let shared = Self::new_shared(width, height, scale);
         let url = if policy::top_level_allowed(url) {
             url
         } else {
             "about:blank"
         };
+        Self::open(Self::new_shared(width, height, scale), url, storage)
+    }
+
+    /// Like [`Page::create`], for a page of our own: the `data:` URL of an article
+    /// (`crate::reader`). No script runs in it, and it stays there: a link the user clicks is
+    /// [`Event::Followed`].
+    pub(crate) fn create_reader(
+        url: String,
+        storage: Option<&str>,
+        width: i32,
+        height: i32,
+        scale: f32,
+    ) -> Page {
+        let shared = Self::new_shared(width, height, scale);
+        let url = shared.reader.get_or_init(|| url).clone();
+        Self::open(shared, &url, storage)
+    }
+
+    pub(crate) fn is_reader(&self) -> bool {
+        self.0.reader.get().is_some()
+    }
+
+    fn open(shared: Arc<Shared>, url: &str, storage: Option<&str>) -> Page {
         let (page, url) = (Page(shared.clone()), url.to_owned());
         crate::storage::with_context(
             storage,
@@ -439,12 +472,16 @@ impl Page {
             runtime_style: RuntimeStyle::ALLOY,
             ..Default::default()
         };
+        let mut settings = browser_settings();
+        if shared.reader.get().is_some() {
+            settings.javascript = State::DISABLED;
+        }
         let mut client = PageClient::new(shared.clone());
         let ok = browser_host_create_browser(
             Some(&window_info),
             Some(&mut client),
             Some(&CefString::from(url)),
-            Some(&browser_settings()),
+            Some(&settings),
             None,
             context.as_mut(),
         );
@@ -1580,12 +1617,19 @@ wrap_request_handler! {
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
-            _user_gesture: i32,
+            user_gesture: i32,
             _is_redirect: i32,
         ) -> i32 {
             let url = request
                 .map(|r| CefString::from(&r.url()).to_string())
                 .unwrap_or_default();
+            if let Some(reader) = self.shared.reader.get() {
+                let step = policy::reader_navigation(reader, &url, user_gesture == 1);
+                if let ReaderStep::Follow(url) = &step {
+                    self.shared.send(Event::Followed(url.clone()));
+                }
+                return (step != ReaderStep::Load).into();
+            }
             let main = frame.map(|f| f.is_main() == 1);
             let allowed = policy::navigation_allowed(main, &url);
             if !allowed {

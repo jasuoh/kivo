@@ -69,6 +69,8 @@ pub enum PageShortcut {
     ZoomOut,
     ZoomReset,
     Print,
+    /// Reader mode on or off.
+    Reader,
 }
 
 /// The shortcut of a CEF key event, unless the page uses it. These are not reserved, so web
@@ -102,6 +104,7 @@ pub fn page_shortcut(windows_key_code: i32, modifiers: u32) -> Option<PageShortc
         (MINUS | PAD_MINUS, true, _, false) => Some(ZoomOut),
         (ZERO, true, false, false) => Some(ZoomReset),
         (P, true, false, false) => Some(Print),
+        (R, true, false, true) => Some(Reader),
         _ => None,
     }
 }
@@ -364,6 +367,7 @@ mod tests {
             ("ctrl-subtract", PageShortcut::ZoomOut),
             ("ctrl-0", PageShortcut::ZoomReset),
             ("ctrl-p", PageShortcut::Print),
+            ("ctrl-alt-r", PageShortcut::Reader),
         ] {
             assert_eq!(shortcut(name), Some(expected), "{name}");
         }
@@ -378,7 +382,7 @@ mod tests {
             "ctrl-shift-f",
             "ctrl-alt-f",
             "ctrl-g",
-            "ctrl-alt-r",
+            "ctrl-shift-alt-r",
             "p",
             "ctrl-shift-p",
             "ctrl-left",

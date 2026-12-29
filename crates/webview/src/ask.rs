@@ -1,9 +1,10 @@
-//! What Vim mode asks a page: whether a text field has the focus, and where its links are.
+//! What the browser asks a page: for Vim mode whether a text field has the focus and where its links
+//! are, for reader mode whether it has an article, and for its text (`article.js`).
 //!
 //! A named exception to "no JavaScript-to-native bridge" (contract, Trust). The browser asks over
 //! CEF's in-process DevTools protocol (no port is open) and `ask.js` answers from an isolated
 //! world, which the page can neither see nor change. The answer is untrusted data all the same:
-//! only yes or no and places inside the view come out of [`parse`].
+//! only yes or no, places inside the view and the text of an [`Article`] come out of [`parse`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
@@ -13,12 +14,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::page::{Msg, Page, Shared, lock};
+use crate::reader::Article;
 
 const SCRIPT: &str = include_str!("ask.js");
+const ARTICLE_SCRIPT: &str = include_str!("article.js");
 /// The world's name, as DevTools shows it.
 const WORLD: &str = "suvo";
 /// Larger answers are dropped unread; none needs nearly as much.
 const MAX_ANSWER: usize = 256 * 1024;
+/// The same for the text of an article, which `article.js` cuts at 250,000 characters.
+const MAX_ARTICLE: usize = 4 * 1024 * 1024;
 const MAX_TARGETS: usize = 1000;
 /// Questions a page may leave open (it hangs, or waits in the debugger); older ones are forgotten.
 const MAX_OPEN: usize = 32;
@@ -33,9 +38,13 @@ pub(crate) enum Question {
     Hints,
     /// Where is the target with this number of the last [`Question::Hints`] now?
     Where(u32),
+    /// Does the page look like an article?
+    Readable,
+    /// Its text.
+    Article,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Answer {
     Focus {
         editing: bool,
@@ -44,6 +53,9 @@ pub(crate) enum Answer {
     Hints(Vec<Target>),
     /// `None`: it is gone, hidden, covered or something else by now.
     Where(Option<Target>),
+    Readable(bool),
+    /// `None`: there is none.
+    Article(Option<Article>),
 }
 
 /// Something to click, in view pixels: where to click, and the corner for its label.
@@ -201,6 +213,8 @@ fn expression(question: Question) -> String {
         Question::LeaveField => ("leave", 0),
         Question::Hints => ("hints", 0),
         Question::Where(number) => ("where", number),
+        Question::Readable => return format!("({ARTICLE_SCRIPT})(\"readable\")"),
+        Question::Article => return format!("({ARTICLE_SCRIPT})(\"article\")"),
     };
     format!("({SCRIPT})(\"{what}\", {number})")
 }
@@ -208,7 +222,11 @@ fn expression(question: Question) -> String {
 /// Reads the result of `Runtime.evaluate`; `None` for anything unexpected. Targets outside the `view`
 /// are dropped.
 fn parse(question: Question, json: &[u8], view: (i32, i32), zoom: f64) -> Option<Answer> {
-    if json.len() > MAX_ANSWER {
+    let most = match question {
+        Question::Article => MAX_ARTICLE,
+        _ => MAX_ANSWER,
+    };
+    if json.len() > most {
         return None;
     }
     let result: Value = serde_json::from_slice(json).ok()?;
@@ -236,6 +254,11 @@ fn parse(question: Question, json: &[u8], view: (i32, i32), zoom: f64) -> Option
                 target.map(|t| t.zoomed(zoom)).filter(|t| t.is_inside(view)),
             ))
         }
+        Question::Readable => Some(Answer::Readable(value.get("readable")?.as_bool()?)),
+        Question::Article => Some(Answer::Article(match value.get("article")? {
+            Value::Null => None,
+            article => Some(Article::parse(article)?),
+        })),
     }
 }
 
@@ -321,6 +344,37 @@ mod tests {
         let long = "x".repeat(MAX_ANSWER);
         let big = json!({ "editing": true, "more": long });
         assert_eq!(focus(&evaluated(big)), None);
+    }
+
+    #[test]
+    fn an_article_is_text_or_nothing() {
+        let ask = |question, value: Value| parse(question, &evaluated(value), VIEW, 1.0);
+        let readable = json!({ "readable": true });
+        assert_eq!(
+            ask(Question::Readable, readable),
+            Some(Answer::Readable(true))
+        );
+        assert_eq!(ask(Question::Readable, json!({ "readable": 1 })), None);
+        let none = json!({ "article": null });
+        assert_eq!(ask(Question::Article, none), Some(Answer::Article(None)));
+        let article = |text: &str| {
+            json!({ "article": { "title": "t", "byline": "", "lang": "en", "rtl": false, "cut": false,
+                "body": [["p", {}, text]] } })
+        };
+        let long = "x".repeat(MAX_ANSWER);
+        let got = ask(Question::Article, article(&long));
+        assert!(
+            matches!(got, Some(Answer::Article(Some(_)))),
+            "longer than other answers"
+        );
+        assert_eq!(
+            ask(Question::Article, article(&"x".repeat(MAX_ARTICLE))),
+            None
+        );
+        assert_eq!(
+            ask(Question::Article, json!({ "article": { "title": "t" } })),
+            None
+        );
     }
 
     #[test]
