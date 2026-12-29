@@ -121,6 +121,9 @@ extern "C" fn on_signal(signal: c_int) {
         {
             let record = file.as_raw_fd();
             write_line(record, b"signal ", signal as usize);
+            // Should `backtrace` wait for a lock that the crash left held: end anyway, soon.
+            libc::signal(libc::SIGALRM, libc::SIG_DFL);
+            libc::alarm(5);
             let mut frames = [std::ptr::null_mut::<c_void>(); FRAMES];
             let count = libc::backtrace(frames.as_mut_ptr(), FRAMES as c_int);
             for frame in frames.iter().take(count.max(0) as usize) {
@@ -173,6 +176,8 @@ fn read(path: &Path) -> Option<Crash> {
 fn parse(record: &str) -> Option<(Vec<String>, Vec<String>)> {
     let (mut how, mut frames, mut maps) = (Vec::new(), Vec::new(), Vec::new());
     let mut crashed = false;
+    // A line without its end was cut off, by a full disk for example.
+    let (record, _) = record.rsplit_once('\n').unwrap_or_default();
     for line in record.lines() {
         let number = |text| usize::from_str_radix(text, 16).ok();
         if let Some((thread, place)) = line
@@ -180,7 +185,7 @@ fn parse(record: &str) -> Option<(Vec<String>, Vec<String>)> {
             .and_then(|rest| rest.split_once(' '))
         {
             crashed |= thread == "main";
-            how.push(format!("panic at {place}"));
+            how.push(format!("panic at {}", without_folder(place)));
         } else if let Some(signal) = line.strip_prefix("signal ").and_then(number) {
             crashed = true;
             let name = SIGNALS.iter().find(|(s, _)| *s as usize == signal);
@@ -208,6 +213,21 @@ fn parse(record: &str) -> Option<(Vec<String>, Vec<String>)> {
     crashed.then(|| (how, frames.into_iter().map(place).collect()))
 }
 
+/// The place of a panic. Those in our own code are relative; those in a dependency start with a folder
+/// of the computer that built the browser, which can hold the user's name.
+fn without_folder(place: &str) -> &str {
+    if !place.starts_with('/') {
+        return place;
+    }
+    let package = place
+        .split_once("/registry/src/")
+        .and_then(|(_, rest)| rest.split_once('/'));
+    let (_, short) = package
+        .or_else(|| place.rsplit_once('/'))
+        .unwrap_or_default();
+    short
+}
+
 /// A line of `/proc/self/maps` about a file: from, to, path.
 fn mapping(line: &str) -> Option<(usize, usize, &str)> {
     let (range, rest) = line.split_once(' ')?;
@@ -232,6 +252,29 @@ mod tests {
         let (how, frames) = parse(record).unwrap();
         assert_eq!(how, ["signal 11 (SIGSEGV)"]);
         assert_eq!(frames, ["libcef.so+0x1010", "?", "?"]);
+    }
+
+    #[test]
+    fn the_place_of_a_panic_has_no_folder_of_this_computer() {
+        for (place, shown) in [
+            (
+                "/home/ada/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gpui-0.3.0/src/app.rs:1:2",
+                "gpui-0.3.0/src/app.rs:1:2",
+            ),
+            ("/home/ada/My code/zed/src/app.rs:1:2", "app.rs:1:2"),
+            ("app/src/main.rs:1:2", "app/src/main.rs:1:2"),
+        ] {
+            let (how, _) = parse(&format!("panic main {place}\n")).unwrap();
+            assert_eq!(how, [format!("panic at {shown}")]);
+        }
+    }
+
+    #[test]
+    fn a_line_that_was_cut_off_does_not_count() {
+        let record = "signal 000000000000000b\nframe 0000000000004010\n\
+                      4000-5000 r--p 00000000 00:00 1    /home/ada";
+        assert_eq!(parse(record).unwrap().1, ["?"]);
+        assert_eq!(parse("panic main /home/ada"), None);
     }
 
     #[test]
