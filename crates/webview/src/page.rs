@@ -20,6 +20,7 @@ use crate::eme;
 use crate::find::{PageFindHandler, PageKeyboardHandler};
 use crate::hints::Hint;
 use crate::keys::{self, PageShortcut};
+use crate::local_server::{self, LocalServer};
 use crate::log::address;
 use crate::menu::{ContextMenu, MenuGate, PageContextMenu};
 use crate::notification_click;
@@ -303,6 +304,11 @@ pub(crate) struct Shared {
     download_ids: crate::download::DownloadIds,
     /// A certificate was refused since the last load ended.
     certificate_error: AtomicBool,
+    /// The server on this computer that refused the page that is loading.
+    refused: Mutex<Option<LocalServer>>,
+    /// Counts the documents and error pages of the main frame: the next one ends the waiting for
+    /// that server. A load that leaves the page as it is (Chromium trying again) does not.
+    documents: AtomicU64,
     /// The user sent keys or IME text to the current document (it may hold unsubmitted input).
     pub(crate) typed: AtomicBool,
     /// A search is active in the current document.
@@ -381,6 +387,8 @@ impl Page {
             played_audio: AtomicBool::new(false),
             download_ids: Default::default(),
             certificate_error: AtomicBool::new(false),
+            refused: Mutex::default(),
+            documents: AtomicU64::new(0),
             opener: Mutex::new(None),
             load: AtomicU64::new(eme::next_load_id()),
             eme_reported: AtomicU64::new(0),
@@ -1403,6 +1411,35 @@ wrap_download_image_callback! {
 const HIDE_ENHANCED: &str = "if (location.protocol === 'chrome-error:') \
     document.getElementById('enhanced-protection-message')?.style.setProperty('display', 'none')";
 
+/// Reloads the page once `server` is there, unless the tab shows something else by then or is gone.
+fn reload_when_there(shared: &Arc<Shared>, server: LocalServer) {
+    let document = shared.documents.load(Ordering::SeqCst);
+    let shared = Arc::downgrade(shared);
+    let waiting = move || {
+        shared.upgrade().filter(|s| {
+            s.documents.load(Ordering::SeqCst) == document
+                && !s.close_requested.load(Ordering::SeqCst)
+        })
+    };
+    std::thread::spawn(move || {
+        while waiting().is_some() {
+            if server.answers()
+                && let Some(page) = waiting().map(Page)
+                && let Some(browser) = page.browser()
+                // Something else may be loading, and a reload would stop it.
+                && browser.is_loading() == 0
+                // Back to a page Chromium kept: no new document, but not the error page either.
+                && browser.main_frame().is_some_and(|f| {
+                    CefString::from(&f.url()).to_string() == server.url
+                })
+            {
+                page.reload();
+            }
+            std::thread::sleep(local_server::LOOK_EVERY);
+        }
+    });
+}
+
 wrap_load_handler! {
     struct PageLoadHandler {
         shared: Arc<Shared>,
@@ -1425,6 +1462,7 @@ wrap_load_handler! {
                 self.shared.send(Event::ContextMenuReset);
             }
             if main {
+                self.shared.documents.fetch_add(1, Ordering::SeqCst);
                 self.shared.load.store(eme::next_load_id(), Ordering::SeqCst);
                 // A new document: nothing typed into it and no sound yet.
                 self.shared.print_asked.store(false, Ordering::SeqCst);
@@ -1451,6 +1489,31 @@ wrap_load_handler! {
             }
         }
 
+        fn on_load_error(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            _error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            // Aborted: the page stays as it is.
+            if frame.is_none_or(|f| f.is_main() != 1)
+                || error_code == sys::cef_errorcode_t::ERR_ABORTED.into()
+            {
+                return;
+            }
+            self.shared.documents.fetch_add(1, Ordering::SeqCst);
+            if error_code != sys::cef_errorcode_t::ERR_CONNECTION_REFUSED.into() {
+                return;
+            }
+            // A form would be sent a second time.
+            let entry = browser.and_then(|b| b.host()).and_then(|h| h.visible_navigation_entry());
+            if entry.is_some_and(|e| e.has_post_data() == 0) {
+                *lock(&self.shared.refused) = LocalServer::of(&text(failed_url));
+            }
+        }
+
         fn on_loading_state_change(
             &self,
             browser: Option<&mut Browser>,
@@ -1467,9 +1530,17 @@ wrap_load_handler! {
                 }
                 // Chromium reports no load of its warning page.
                 if self.shared.certificate_error.swap(false, Ordering::SeqCst)
-                    && let Some(frame) = browser.and_then(|b| b.main_frame())
+                    && let Some(frame) = browser.as_ref().and_then(|b| b.main_frame())
                 {
                     frame.execute_java_script(Some(&CefString::from(HIDE_ENHANCED)), None, 0);
+                }
+                let refused = lock(&self.shared.refused).take();
+                if let Some(server) = refused
+                    && let Some(frame) = browser.and_then(|b| b.main_frame())
+                {
+                    let script = CefString::from(server.script().as_str());
+                    frame.execute_java_script(Some(&script), None, 0);
+                    reload_when_there(&self.shared, server);
                 }
                 lock(&self.shared.blocked).load_ended();
                 lock(&self.shared.navigating_to).clear();
@@ -1583,6 +1654,7 @@ wrap_request_handler! {
             // only the user can.
             eprintln!("webview: certificate error for {}", address(text(request_url)));
             self.shared.certificate_error.store(true, Ordering::SeqCst);
+            self.shared.documents.fetch_add(1, Ordering::SeqCst);
             0
         }
 

@@ -33,6 +33,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     popup        a popup opened while the user types in the command bar gets no key before it closes
     popup_menu   and one opened under the menu of a tab gets none meant for the menu
     certificate  the warning page about a certificate does not offer "enhanced protection"
+    local_server a page of this computer opens by itself once its server runs
     framed       a file chosen for a page in a frame that navigated meanwhile arrives nowhere
     upload       the offered file types, cancel, choose, choose after the page navigated or its tab
                  closed, a field for a folder
@@ -264,9 +265,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Site(http.server.ThreadingHTTPServer):
     """The local server of one check, and what it saw."""
 
-    def __init__(self, certificate: Path | None = None):
-        """With `certificate`, a file to write one to that no browser trusts, it speaks HTTPS."""
-        super().__init__(("127.0.0.1", 0), Handler)
+    def __init__(self, certificate: Path | None = None, late: bool = False):
+        """With `certificate`, a file to write one to that no browser trusts, it speaks HTTPS.
+        `late`: it has its port, but refuses connections until `begin`."""
+        super().__init__(("127.0.0.1", 0), Handler, bind_and_activate=not late)
         self.hits: list[str] = []
         self.command = ""
         self.files = 0
@@ -282,6 +284,13 @@ class Site(http.server.ThreadingHTTPServer):
             context.load_cert_chain(certificate)
             self.socket = context.wrap_socket(self.socket, server_side=True)
             self.scheme = "https"
+        if late:
+            self.server_bind()
+        else:
+            self.begin()
+
+    def begin(self) -> None:
+        self.server_activate()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def handle_error(self, request, client_address):
@@ -817,6 +826,20 @@ def certificate(browser: Browser, site: Site) -> None:
     check("the page behind it did not load", not site.hits)
 
 
+def local_server(browser: Browser, site: Site) -> None:
+    try:
+        # The button "Reload" has the color of "Back to safety".
+        browser.wait("no error page", lambda: screen_has(BACK_COLOR, 250, 10, 1020, 780), 60)
+        # Chromium tries again after one second and five more, then not for half a minute.
+        time.sleep(9)
+    finally:
+        site.begin()
+    browser.wait("the page did not open", lambda: site.count("/beat/plain"), 10)
+    check("the page opens by itself once its server runs", True)
+    time.sleep(3)
+    check("and only once", site.count("/plain") == 1)
+
+
 def recovered(browser: Browser, site: Site) -> None:
     browser.wait("no notice about the session", notice_shown, 60)
     check("a notice says that something was left out", True)
@@ -1063,6 +1086,7 @@ CHECKS = {
     popup: ["/late"],
     popup_menu: ["/late"],
     certificate: ["/plain"],
+    local_server: ["/plain"],
     crash: ["/plain"],
     worker: ["/worker"],
     framed: ["/frame"],
@@ -1074,7 +1098,8 @@ CHECKS = {
 def run(run_check, args) -> bool:
     """Runs one check with its own server, profile and browser; returns whether it passed."""
     tmp = Path(tempfile.mkdtemp(prefix="suvo-check-browser-"))
-    site = Site(tmp / "certificate.pem" if run_check is certificate else None)
+    site = Site(tmp / "certificate.pem" if run_check is certificate else None,
+                late=run_check is local_server)
     browser = None
     try:
         storage = str(uuid.uuid4()) if run_check in (spaces, worker) else None
