@@ -38,7 +38,7 @@ no telemetry.
 
 <p align="center">
   <img src="docs/assets/readme/demo.gif" width="720"
-       alt="Ctrl+L opens the command bar, typing split puts a second tab next to the first, then Suvo switches to two other spaces and back.">
+       alt="A click on the split view button asks for the other tab and puts it next to the first, then Suvo switches to two other spaces and back.">
 </p>
 
 <p align="center">
