@@ -33,6 +33,8 @@ no telemetry.
 - **Split view and pinned tabs.** Two tabs sit side by side; the ones you always need stay on top.
 - **No setup marathon.** The first start asks four things: Everyday or Developer mode, the search
   engine (DuckDuckGo unless you pick another), security updates and news of new versions. Ctrl+, changes them later.
+- **Bring your bookmarks and history.** Suvo copies them from Chrome, Chromium, Brave or Firefox on the
+  same computer, into the space you choose.
 
 <p align="center">
   <img src="docs/assets/readme/demo.gif" width="720"
@@ -113,7 +115,7 @@ not start on current Ubuntu without it.
   above all, do not ([decision 0004](docs/decisions/0004-extensions.md)).
 - **Automatic updates.** Suvo tells you when its Chromium is more than 60 days old; you install the
   new version yourself.
-- **Sync, import from other browsers, macOS and Windows.**
+- **Sync, macOS and Windows.**
 
 The plan for the beta and what follows is in [#120](https://github.com/jasuoh/kivo/issues/120).
 
@@ -153,6 +155,7 @@ formatting, lint and tests. [`docs/docker.md`](docs/docker.md) has the details, 
 | [`crates/webview`](crates/webview) | Chromium through CEF off-screen rendering, drawn into the interface. |
 | [`crates/model`](crates/model) | The single source of truth: commands in, state and effects out. |
 | [`crates/shield`](crates/shield) | Network and cosmetic filtering. |
+| [`crates/import`](crates/import) | Bookmarks and history from Chrome, Chromium, Brave and Firefox. |
 | [`crates/hardening`](crates/hardening) | The switches and preferences that keep Chromium quiet. |
 | [`app`](app) | Puts them together in one window and saves the session. |
 

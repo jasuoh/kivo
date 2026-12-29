@@ -11,11 +11,11 @@ use gpui::{
 };
 use suvo_chrome::{
     Chrome, DeviceReply, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    FindAction, FindKind, Hint, NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction,
-    PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
+    FindAction, FindKind, Hint, ListImportSources, NotificationReply, PROMPT_INPUT_DELAY,
+    PageMenuAction, PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use suvo_model::downloads::{Download, DownloadState};
-use suvo_model::{Command, ExtensionInfo, PageAccess, SearchEngine, State, Zoom};
+use suvo_model::{Command, ExtensionInfo, ImportSource, PageAccess, SearchEngine, State, Zoom};
 use suvo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
@@ -3667,4 +3667,155 @@ async fn a_screen_reader_removes_a_site_and_the_focus_stays_in_the_settings(
     h.cx.simulate_keystrokes("escape");
     h.cx.run_until_parked();
     assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+fn sources(names: &[&str]) -> Vec<ImportSource> {
+    let source = |name: &&str| ImportSource {
+        id: format!("id-{name}"),
+        browser: (*name).into(),
+        profile: format!("{name} profile"),
+    };
+    names.iter().map(source).collect()
+}
+
+fn set_sources(h: &mut Harness<'_>, names: &[&str]) {
+    let sources = sources(names);
+    h.chrome
+        .update(h.cx, |c, cx| c.set_import_sources(sources, cx));
+}
+
+fn import(name: &str, space_id: &str) -> Command {
+    Command::Import {
+        source_id: format!("id-{name}"),
+        space_id: space_id.into(),
+    }
+}
+
+#[gpui::test]
+async fn the_settings_import_from_a_found_browser(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let asked = Rc::new(RefCell::new(0));
+    let count = asked.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, _: &ListImportSources, _| {
+            *count.borrow_mut() += 1
+        })
+        .detach()
+    });
+    h.cx.run_until_parked();
+    assert_eq!(*asked.borrow(), 0, "nobody looks before the settings open");
+    h.cx.simulate_keystrokes("ctrl-,");
+    h.cx.run_until_parked();
+    assert_eq!(*asked.borrow(), 1);
+    assert!(shown(&mut h, "import") && !shown(&mut h, "import-0"));
+    set_sources(&mut h, &["Chrome", "Firefox"]);
+    // One space: nothing to choose.
+    assert!(shown(&mut h, "import-1") && !shown(&mut h, "import-space-0"));
+    click(&mut h, "import-1".into());
+    // By keyboard: mode, engine, security updates, new versions, then the first source.
+    h.cx.simulate_keystrokes("shift-tab enter");
+    let space = h.state.borrow().active_space_id.clone();
+    assert_eq!(
+        h.user_commands(),
+        [import("Firefox", &space), import("Chrome", &space)]
+    );
+    assert!(shown(&mut h, "settings"), "they stay open");
+}
+
+#[gpui::test]
+async fn an_import_goes_into_the_chosen_space(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let first = state.active_space_id.clone();
+    state
+        .apply(Command::NewSpace {
+            name: "Work".into(),
+            color: "#112233".into(),
+            icon: suvo_model::Icon::Work,
+            isolated: false,
+        })
+        .unwrap();
+    let second = state.active_space_id.clone();
+    let mut h = open(state, cx).await;
+    h.cx.simulate_keystrokes("ctrl-,");
+    set_sources(&mut h, &["Chrome"]);
+    h.cx.run_until_parked();
+    // The active space, until another one is chosen.
+    click(&mut h, "import-0".into());
+    click(&mut h, "import-space-0".into());
+    click(&mut h, "import-0".into());
+    // The arrow keys choose too.
+    h.cx.simulate_keystrokes("shift-tab down tab enter");
+    assert_eq!(
+        h.user_commands(),
+        [
+            import("Chrome", &second),
+            import("Chrome", &first),
+            import("Chrome", &second)
+        ]
+    );
+    // The chosen space goes: the active one again.
+    let mut state = h.state.borrow().clone();
+    state
+        .apply(Command::DeleteSpace {
+            space_id: second.clone(),
+        })
+        .unwrap();
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    if !shown(&mut h, "settings") {
+        h.cx.simulate_keystrokes("ctrl-,");
+    }
+    click(&mut h, "import-0".into());
+    assert_eq!(h.user_commands().last(), Some(&import("Chrome", &first)));
+}
+
+#[gpui::test]
+async fn the_first_run_screen_offers_an_import_only_if_there_is_one(cx: &mut TestAppContext) {
+    let mut h = open(first_run(), cx).await;
+    assert!(!shown(&mut h, "import"));
+    set_sources(&mut h, &["Chrome"]);
+    assert!(shown(&mut h, "import"));
+    // Enter starts browsing, except on the button itself.
+    h.cx.simulate_keystrokes("tab tab tab tab enter");
+    let space = h.state.borrow().active_space_id.clone();
+    assert_eq!(h.user_commands(), [import("Chrome", &space)]);
+    assert!(shown(&mut h, "onboarding"));
+    h.cx.simulate_keystrokes("tab enter");
+    assert_eq!(h.user_commands().last(), Some(&Command::FinishOnboarding));
+}
+
+#[gpui::test]
+async fn the_result_of_an_import_shows_in_the_settings_or_as_a_toast(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let status = |h: &mut Harness<'_>, text: &str, running| {
+        h.chrome
+            .update(h.cx, |c, cx| c.set_import_status(text, running, cx))
+    };
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "import-status"));
+    status(&mut h, "Importing", true);
+    assert!(shown(&mut h, "import-status"));
+    // Closed and opened again while it runs.
+    h.cx.simulate_keystrokes("escape ctrl-,");
+    assert!(shown(&mut h, "import-status"));
+    status(&mut h, "Imported", false);
+    assert!(shown(&mut h, "import-status") && !shown(&mut h, "toast"));
+    h.cx.simulate_keystrokes("escape");
+    status(&mut h, "Importing", true);
+    assert!(!shown(&mut h, "toast"));
+    status(&mut h, "Imported", false);
+    assert!(shown(&mut h, "toast"));
+    // Old news the next time.
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "import-status"));
+}
+
+#[gpui::test]
+async fn the_command_bar_leads_to_the_import(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.cx.simulate_input("import");
+    h.cx.simulate_keystrokes("down enter");
+    assert!(shown(&mut h, "settings"));
 }

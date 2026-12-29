@@ -9,7 +9,7 @@ This file is the single source of rules; `CLAUDE.md` only imports it.
 A privacy-first desktop browser: Chromium (embedded via CEF) for full compatibility and full
 DevTools, everything we write ourselves in Rust, the browser chrome included (native UI on
 GPUI, web pages drawn into it via CEF off-screen rendering). Rust crates live in `crates/`
-(`model`, `shield`, `hardening`, `chrome`, `webview`), the binary in `app/`, which runs the
+(`model`, `shield`, `hardening`, `import`, `chrome`, `webview`), the binary in `app/`, which runs the
 Rust chrome with one webview per tab; the chrome alone also runs as a demo (below).
 M1 design: [`docs/superpowers/specs/2026-12-14-browser-m1-design.md`](docs/superpowers/specs/2026-12-14-browser-m1-design.md);
 chrome ↔ app ↔ web content contract and Trust rules: [`docs/contracts/bridge.md`](docs/contracts/bridge.md).

@@ -75,7 +75,7 @@ tabs, bookmarks and logins.
 - Notifications come only from sites open in a tab. A click on one shows its tab, except for sites
   whose service worker shows it. Its button "Settings" does nothing: the sites are in Suvo's own settings.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
-- Extensions only for DevTools (see above), no sync, no import from other browsers.
+- Extensions only for DevTools (see above), no sync.
 - Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only
   about 40 at once.
 - Files whose names are not valid UTF-8 cannot be uploaded.

@@ -1,0 +1,49 @@
+{
+ "checksum": "0",
+ "roots": {
+  "bookmark_bar": {
+   "type": "folder",
+   "name": "Bookmarks bar",
+   "children": [
+    {
+     "type": "url",
+     "name": "Garden club",
+     "url": "https://garden.example/"
+    },
+    {
+     "type": "folder",
+     "name": "Recipes",
+     "children": [
+      {
+       "type": "url",
+       "name": "Plum cake",
+       "url": "https://recipes.example/plum-cake"
+      },
+      {
+       "type": "url",
+       "name": "Bookmarklet",
+       "url": "javascript:void(0)"
+      }
+     ]
+    }
+   ]
+  },
+  "other": {
+   "type": "folder",
+   "name": "Other bookmarks",
+   "children": [
+    {
+     "type": "url",
+     "name": "Garden club again",
+     "url": "https://garden.example/"
+    }
+   ]
+  },
+  "synced": {
+   "type": "folder",
+   "name": "Mobile bookmarks",
+   "children": []
+  }
+ },
+ "version": 1
+}

@@ -18,8 +18,8 @@ pub use assets::Assets;
 pub use blur::x11_window;
 pub use chrome::{
     Chrome, DeviceReply, DownloadAction, ExitFullscreen, FindAction, FindKind, Hint,
-    NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem, PageMenuReply,
-    ProtectedContentReply, VimLabel,
+    ListImportSources, NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction, PageMenuItem,
+    PageMenuReply, ProtectedContentReply, VimLabel,
 };
 pub use dialog::{DialogKind, DialogReply, DialogRequest};
 pub use palette::{BarMode, without_userinfo};

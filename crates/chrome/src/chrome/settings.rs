@@ -2,11 +2,15 @@
 //! content card; the first-run screen covers the window and takes every key until it is done.
 
 use super::*;
-use suvo_model::{PageAccess, SearchEngine};
+use suvo_model::{ImportSource, PageAccess, SearchEngine};
+
+/// Longer names of spaces and of profiles are cut.
+const SPACE_NAME_CHARS: usize = 30;
+const PROFILE_NAME_CHARS: usize = 60;
 
 /// The controls in focus order. A group of choices is one stop: the arrow keys choose in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stop {
+pub(super) enum Stop {
     Mode,
     /// "Remove" for the extension at this index of `State::extensions`.
     Extension(usize),
@@ -16,31 +20,54 @@ enum Stop {
     NewVersions,
     /// "Remove" for the site at this index of `State::site_devices`.
     Site(usize),
+    /// The space to import into.
+    ImportSpace,
+    /// "Import" for the source at this index of [`ImportList::sources`].
+    Import(usize),
     ClearData,
     Done,
 }
 
-/// The controls in the order they are drawn.
-fn stops(first_run: bool, state: &State) -> Vec<Stop> {
-    if first_run {
-        // A new profile has no data to clear and no extensions.
-        return vec![
-            Stop::Mode,
-            Stop::Engine,
-            Stop::SecurityUpdates,
-            Stop::NewVersions,
-            Stop::Done,
-        ];
-    }
+/// The controls the settings or the first-run screen have now, in focus order.
+pub(super) fn settings_stops(
+    state: &State,
+    sources: &[ImportSource],
+    first_run: bool,
+) -> Vec<Stop> {
     let mut stops = vec![Stop::Mode];
-    if shows_extensions(state) {
+    // A new profile has no extensions, one space, no answers and no data to clear.
+    if !first_run && shows_extensions(state) {
         stops.extend((0..state.extensions.len()).map(Stop::Extension));
         stops.push(Stop::AddExtension);
     }
     stops.extend([Stop::Engine, Stop::SecurityUpdates, Stop::NewVersions]);
-    stops.extend((0..state.site_devices.len()).map(Stop::Site));
-    stops.extend([Stop::ClearData, Stop::Done]);
+    if !first_run {
+        stops.extend((0..state.site_devices.len()).map(Stop::Site));
+        if !sources.is_empty() && state.spaces.len() > 1 {
+            stops.push(Stop::ImportSpace);
+        }
+    }
+    stops.extend((0..sources.len()).map(Stop::Import));
+    if !first_run {
+        stops.push(Stop::ClearData);
+    }
+    stops.push(Stop::Done);
     stops
+}
+
+/// The settings or the first-run screen show what can be imported: the app answers with
+/// [`Chrome::set_import_sources`]. Until then nobody looks for other browsers (#101).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListImportSources;
+
+impl EventEmitter<ListImportSources> for Chrome {}
+
+/// What can be imported from other browsers, and how the last import went.
+#[derive(Default)]
+pub(super) struct ImportList {
+    sources: Vec<ImportSource>,
+    status: String,
+    running: bool,
 }
 
 /// In Developer mode, and as long as an extension still runs after leaving it.
@@ -76,40 +103,43 @@ pub(super) struct Settings {
     moved: bool,
     /// What had the focus before.
     return_focus: Option<FocusHandle>,
+    /// The id of the space chosen for an import; until then it is the active one.
+    import_into: Option<String>,
 }
 
 impl Settings {
-    pub(super) fn new(first_run: bool, state: &State, cx: &App) -> Self {
+    pub(super) fn new(first_run: bool, stops: Vec<Stop>, cx: &App) -> Self {
         let mut settings = Self {
             first_run,
             stops: Vec::new(),
             current: 0,
             moved: false,
             return_focus: None,
+            import_into: None,
         };
-        settings.set_state(state, cx);
+        settings.set_stops(stops, cx);
         settings
     }
 
-    /// The controls `state` shows now. The focus of one that is gone moves to the stop before it.
-    pub(super) fn set_state(&mut self, state: &State, cx: &App) {
-        let old = std::mem::take(&mut self.stops);
-        let current = old.get(self.current).map(|(stop, _)| *stop);
-        self.stops = stops(self.first_run, state)
-            .into_iter()
+    /// The controls are these now. The focus of one that is gone moves to the one before it.
+    fn set_stops(&mut self, stops: Vec<Stop>, cx: &App) {
+        let place = |stop: Stop| stops.iter().position(|s| *s == stop);
+        if let Some((current, _)) = self.stops.get(self.current) {
+            let before = self.stops[..self.current].iter().rev();
+            self.moved |= place(*current).is_none();
+            self.current = std::iter::once(current)
+                .chain(before.map(|(stop, _)| stop))
+                .find_map(|stop| place(*stop))
+                .unwrap_or(0);
+        }
+        self.stops = stops
+            .iter()
             .map(|stop| {
-                let kept = old.iter().find(|(s, _)| *s == stop);
-                let new = || cx.focus_handle().tab_stop(true);
-                (stop, kept.map_or_else(new, |(_, h)| h.clone()))
+                let handle = self.handle(*stop).cloned();
+                let handle = handle.unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                (*stop, handle)
             })
             .collect();
-        let at = |stop| self.stops.iter().position(|(s, _)| *s == stop);
-        let Some(current) = current else { return };
-        self.current = at(current).unwrap_or_else(|| {
-            self.moved = true;
-            let before = old[..self.current].iter().rev();
-            before.filter_map(|(s, _)| at(*s)).next().unwrap_or(0)
-        });
     }
 
     fn focused(&self, window: &Window) -> Option<usize> {
@@ -162,10 +192,18 @@ pub(super) fn shows_a_page(command: &Command) -> bool {
 /// One choice of a group.
 struct Choice {
     key: String,
-    label: &'static str,
+    label: SharedString,
     detail: Option<&'static str>,
     selected: bool,
-    command: Command,
+    pick: Pick,
+}
+
+/// What a choice does.
+#[derive(Clone)]
+enum Pick {
+    Send(Command),
+    /// The next import goes into the space with this id.
+    ImportInto(String),
 }
 
 impl Chrome {
@@ -190,10 +228,49 @@ impl Chrome {
             Some(settings) if settings.first_run => {}
             Some(_) => self.close_settings(cx),
             None => {
-                self.settings = Some(Settings::new(false, &self.state, cx));
+                if !self.import.running {
+                    self.import.status.clear();
+                }
+                let stops = settings_stops(&self.state, &self.import.sources, false);
+                self.settings = Some(Settings::new(false, stops, cx));
+                cx.emit(ListImportSources);
                 cx.notify();
             }
         }
+    }
+
+    /// After the state or the sources changed.
+    pub(super) fn update_settings_stops(&mut self, cx: &mut Context<Self>) {
+        if let Some(settings) = &mut self.settings {
+            let first_run = settings.first_run;
+            settings.set_stops(
+                settings_stops(&self.state, &self.import.sources, first_run),
+                cx,
+            );
+        }
+    }
+
+    /// The profiles of other browsers on this machine: the answer to [`ListImportSources`].
+    pub fn set_import_sources(&mut self, sources: Vec<ImportSource>, cx: &mut Context<Self>) {
+        self.import.sources = sources;
+        self.update_settings_stops(cx);
+        cx.notify();
+    }
+
+    /// How the import goes, or how it went (then `running` is false). The settings show it; the end
+    /// is a toast if they are closed.
+    pub fn set_import_status(
+        &mut self,
+        status: impl Into<String>,
+        running: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.import.status = status.into();
+        self.import.running = running;
+        if !running && self.settings.is_none() {
+            self.show_error(self.import.status.clone(), cx);
+        }
+        cx.notify();
     }
 
     /// Closes the settings or the first-run screen and gives the focus back, before the app gets a
@@ -252,12 +329,13 @@ impl Chrome {
                 cx.notify();
             }
             // Like the default button of a dialog: the defaults are one key away.
-            "enter" if first_run => self.finish_settings(cx),
+            "enter" if first_run && !matches!(stop, Stop::Import(_)) => self.finish_settings(cx),
             "enter" | "space" => match stop {
-                Stop::Mode | Stop::Engine => {}
+                Stop::Mode | Stop::Engine | Stop::ImportSpace => {}
                 Stop::SecurityUpdates => self.toggle_security_updates(cx),
                 Stop::NewVersions => self.toggle_new_versions(cx),
                 Stop::Site(index) => self.forget_site(index, cx),
+                Stop::Import(index) => self.import_from(index, cx),
                 Stop::Extension(index) => self.remove_extension(index, cx),
                 Stop::AddExtension => self.send(Command::ChooseExtension, cx),
                 Stop::ClearData => self.send(Command::ClearBrowsingData, cx),
@@ -274,11 +352,45 @@ impl Chrome {
         let choices = match stop {
             Stop::Mode => self.modes(),
             Stop::Engine => self.engines(),
+            Stop::ImportSpace => self.import_spaces(),
             _ => return,
         };
         let selected = choices.iter().position(|c| c.selected).unwrap_or(0);
         let next = (selected as isize + step).rem_euclid(choices.len() as isize) as usize;
-        self.send(choices[next].command.clone(), cx);
+        self.pick(choices[next].pick.clone(), cx);
+    }
+
+    fn pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        match pick {
+            Pick::Send(command) => self.send(command, cx),
+            Pick::ImportInto(space_id) => {
+                if let Some(settings) = &mut self.settings {
+                    settings.import_into = Some(space_id);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// The space an import goes to: the chosen one while it exists, else the active one.
+    fn import_space(&self) -> &Space {
+        let chosen = self.settings.as_ref().and_then(|s| s.import_into.as_ref());
+        chosen
+            .and_then(|id| self.state.spaces.iter().find(|s| s.id == *id))
+            .unwrap_or_else(|| active_space(&self.state))
+    }
+
+    fn import_from(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(source) = self.import.sources.get(index) {
+            let (source_id, space_id) = (source.id.clone(), self.import_space().id.clone());
+            self.send(
+                Command::Import {
+                    source_id,
+                    space_id,
+                },
+                cx,
+            );
+        }
     }
 
     fn toggle_security_updates(&mut self, cx: &mut Context<Self>) {
@@ -329,10 +441,10 @@ impl Chrome {
         let developer = self.state.developer_mode;
         let mode = |enabled, key: &str, label, detail| Choice {
             key: key.into(),
-            label,
+            label: SharedString::new_static(label),
             detail: Some(detail),
             selected: enabled == developer,
-            command: Command::SetDeveloperMode { enabled },
+            pick: Pick::Send(Command::SetDeveloperMode { enabled }),
         };
         vec![
             mode(
@@ -355,10 +467,24 @@ impl Chrome {
             .into_iter()
             .map(|engine| Choice {
                 key: format!("engine-{}", engine.name()),
-                label: engine.name(),
+                label: engine.name().into(),
                 detail: None,
                 selected: engine == self.state.search_engine,
-                command: Command::SetSearchEngine { engine },
+                pick: Pick::Send(Command::SetSearchEngine { engine }),
+            })
+            .collect()
+    }
+
+    fn import_spaces(&self) -> Vec<Choice> {
+        let selected = &self.import_space().id;
+        let spaces = self.state.spaces.iter().enumerate();
+        spaces
+            .map(|(index, space)| Choice {
+                key: format!("import-space-{index}"),
+                label: plain(&space.name, SPACE_NAME_CHARS).into(),
+                detail: None,
+                selected: space.id == *selected,
+                pick: Pick::ImportInto(space.id.clone()),
             })
             .collect()
     }
@@ -427,6 +553,10 @@ impl Chrome {
             .child(self.new_versions(cx))
             .when(!first_run && !self.state.site_devices.is_empty(), |d| {
                 d.child(self.sites(cx))
+            })
+            // A new user without another browser has nothing to import.
+            .when(!first_run || !self.import.sources.is_empty(), |d| {
+                d.child(self.import_section(first_run, cx))
             })
             .when(!first_run, |d| {
                 d.child(
@@ -530,7 +660,7 @@ impl Chrome {
                     label,
                     detail,
                     selected,
-                    command,
+                    pick,
                 } = choice;
                 let selector = key.clone();
                 let focus = handle.clone();
@@ -540,7 +670,7 @@ impl Chrome {
                     .when_some(focus.clone().filter(|_| selected), |d, h| d.track_focus(&h))
                     .role(Role::RadioButton)
                     .aria_toggled(selected.into())
-                    .aria_label(label)
+                    .aria_label(label.clone())
                     .when_some(detail, |d, detail| d.aria_description(detail))
                     .min_w_0()
                     .min_h(px(t.size.row_height))
@@ -575,7 +705,7 @@ impl Chrome {
                         if let Some(handle) = &focus {
                             window.focus(handle, cx);
                         }
-                        this.send(command.clone(), cx);
+                        this.pick(pick.clone(), cx);
                     }))
                     .child(label)
                     .when_some(detail, |d, detail| d.child(self.hint(detail)))
@@ -667,6 +797,73 @@ impl Chrome {
                         look.ink_2
                     })),
             )
+    }
+
+    /// "Import bookmarks and history" (#101): where to, and a row for each profile found.
+    fn import_section(&self, first_run: bool, cx: &Context<Self>) -> impl IntoElement {
+        let look = self.look();
+        let sources = &self.import.sources;
+        let rows = sources.iter().enumerate().map(|(index, source)| {
+            let profile = plain(&source.profile, PROFILE_NAME_CHARS);
+            div()
+                .id(("import", index))
+                .role(Role::ListItem)
+                .aria_label(format!("{}. {profile}", source.browser))
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(self.theme.font.row))
+                                .text_color(look.ink)
+                                .child(source.browser.clone()),
+                        )
+                        .child(self.hint(profile)),
+                )
+                .child(self.action(
+                    format!("import-{index}"),
+                    "Import",
+                    Stop::Import(index),
+                    move |this, cx| this.import_from(index, cx),
+                    cx,
+                ))
+        });
+        let text = if sources.is_empty() {
+            "No profile of Chrome, Chromium, Brave or Firefox was found on this computer."
+        } else {
+            "Copies the bookmarks and the last 90 days of history. Passwords and cookies are not \
+             read, and nothing leaves this computer."
+        };
+        let pick_space = !first_run && !sources.is_empty() && self.state.spaces.len() > 1;
+        self.section("Import bookmarks and history")
+            .debug_selector(|| "import".into())
+            .child(self.hint(text))
+            .when(pick_space, |d| {
+                d.child(self.hint("Into the space")).child(self.choices(
+                    "Into the space",
+                    Stop::ImportSpace,
+                    self.import_spaces(),
+                    cx,
+                ))
+            })
+            .children(rows.collect::<Vec<_>>())
+            .when(!self.import.status.is_empty(), |d| {
+                d.child(
+                    self.hint(self.import.status.clone())
+                        .id("import-status")
+                        .debug_selector(|| "import-status".into())
+                        .role(Role::Status)
+                        .aria_label(self.import.status.clone())
+                        .text_color(look.ink_2),
+                )
+            })
     }
 
     /// The remembered answers about camera, microphone and notifications (#150), each with "Remove".
