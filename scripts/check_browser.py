@@ -706,6 +706,8 @@ def leave(browser: Browser, site: Site) -> None:
 def origin(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/origin?visible"), 60)
     browser.click_until("the popup never opened", lambda: site.count("/beat/blank?visible"))
+    # Its page runs before its tab is there: Ctrl+Tab would have no other tab to go to.
+    browser.wait("the popup got no tab", lambda: len(browser.space()["tabs"]) == 2)
     browser.key("ctrl+Tab")
     site.hits.clear()
     browser.wait("the opener is not on screen", lambda: site.count("/beat/origin?visible"))
