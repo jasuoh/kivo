@@ -276,8 +276,10 @@ the browser.** Therefore:
       as a user gesture, so a download behind it can start.
   - Certificate errors: an interstitial, no silent bypass.
   - A server on this computer that refuses the connection (`localhost`, `*.localhost`, loopback
-    addresses): Chromium's error page says so, and the page is loaded again once the server accepts
-    one. Only this computer is asked; a page that came from a form is not sent again.
+    addresses): Chromium's error page says so, and the page is loaded again, once, when the server
+    is there. Until then Suvo opens a connection to its port every second and closes it without
+    sending anything, for a tab in the background too. Not for a page that came from a form, which
+    would be sent again: that one keeps Chromium's words.
 - **Separate logins (#10).** A space with its own `storage` runs its pages in its own CEF
   request context: cookies, site data, cache and permissions are never shared with another space.
   Popups and links opened in a new tab stay in their opener's space and storage. The profile
