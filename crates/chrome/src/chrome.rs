@@ -19,11 +19,11 @@ use gpui::{
     CursorStyle, Div, DragMoveEvent, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
     RenderImage, Role, SharedString, Stateful, Subscription, Transformation, Window,
-    WindowBackgroundAppearance, canvas, div, ease_out_quint, img, percentage, point, prelude::*,
-    px, relative, svg,
+    WindowAppearance, WindowBackgroundAppearance, canvas, div, ease_out_quint, img, percentage,
+    point, prelude::*, px, relative, svg,
 };
 use suvo_model::downloads::{Download, DownloadState, can_open, status_text};
-use suvo_model::{Command, DeviceUse, History, Icon, Space, Split, State, Tab, Zoom};
+use suvo_model::{Appearance, Command, DeviceUse, History, Icon, Space, Split, State, Tab, Zoom};
 
 use crate::confirm::{self, Question};
 use crate::dialog::{DialogKind, DialogReply, DialogRequest, Dialogs, OpenDialog, origin, says};
@@ -54,6 +54,8 @@ pub use vim::{Hint, VimLabel};
 pub struct Chrome {
     state: State,
     theme: Theme,
+    /// The desktop is set to dark colours; it counts for [`Appearance::Desktop`].
+    desktop_dark: bool,
     focus: FocusHandle,
     /// Has the focus after a page ended a sign-in ([`Chrome::rest_focus`]).
     resting: FocusHandle,
@@ -359,7 +361,9 @@ fn page_command(k: &gpui::Keystroke, cx: &App) -> Option<Command> {
 }
 
 impl Chrome {
-    pub fn new(state: State, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let desktop_dark = is_dark(window.appearance());
+        let theme = theme_for(state.appearance, desktop_dark);
         let colors = input_colors(&theme, &active_space(&state).color);
         let input = cx.new(|cx| {
             TextInput::new("Search or enter address", colors, cx)
@@ -397,6 +401,9 @@ impl Chrome {
                 this.prompts.wait_again();
             }
         });
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| {
+            this.set_desktop(window.appearance(), cx);
+        });
         let ground = theme.ground(&active_space(&state).color);
         let tab_scroll = gpui::ScrollHandle::new();
         show_active_row(&state, &tab_scroll);
@@ -408,6 +415,7 @@ impl Chrome {
         Self {
             state,
             theme,
+            desktop_dark,
             focus,
             input,
             bar: None,
@@ -464,7 +472,7 @@ impl Chrome {
             downloads_folded: false,
             prompts,
             devices_in_use: Vec::new(),
-            _subscriptions: [subscription, interceptor, activation]
+            _subscriptions: [subscription, interceptor, activation, appearance]
                 .into_iter()
                 .chain(prompt_focus)
                 .collect(),
@@ -580,6 +588,38 @@ impl Chrome {
         palette::tab_label(tab, &self.openers)
     }
 
+    /// The desktop has light or dark colours now.
+    fn set_desktop(&mut self, appearance: WindowAppearance, cx: &mut Context<Self>) {
+        self.desktop_dark = is_dark(appearance);
+        self.retheme(cx);
+    }
+
+    /// Takes the colours that the setting and the desktop ask for now, at once and everywhere.
+    fn retheme(&mut self, cx: &mut Context<Self>) {
+        let theme = theme_for(self.state.appearance, self.desktop_dark);
+        if theme == self.theme {
+            return;
+        }
+        self.theme = theme;
+        let color = active_space(&self.state).color.clone();
+        let ground = self.theme.ground(&color);
+        self.fade = Fade {
+            from: ground,
+            to: ground,
+            started: Instant::now(),
+            generation: self.fade.generation + 1,
+        };
+        let colors = input_colors(&self.theme, &color);
+        let finds = self.finds.values().map(|find| &find.input);
+        let dialogs = self.dialog_ui.values();
+        let dialogs = dialogs.flat_map(|ui| [&ui.input, &ui.password]);
+        for input in finds.chain(dialogs).chain([&self.input]) {
+            input.update(cx, |input, _| input.colors = colors);
+        }
+        self.recolor_space_panel(cx);
+        cx.notify();
+    }
+
     /// Shows a new state (after every applied command or webview event).
     pub fn set_state(&mut self, state: State, cx: &mut Context<Self>) {
         let old_color = active_space(&self.state).color.clone();
@@ -615,7 +655,11 @@ impl Chrome {
             // Another list starts at its top.
             self.tab_scroll.set_offset(gpui::Point::default());
         }
+        let recolored = state.appearance != self.state.appearance;
         self.state = state;
+        if recolored {
+            self.retheme(cx);
+        }
         self.recolor_space_panel(cx);
         let visible = visible_tab_ids(&self.state);
         self.link_targets.retain(|id, _| visible.contains(id));
@@ -1580,6 +1624,19 @@ fn address_parts(url: &str) -> (&str, &str, &str) {
         &url[..scheme.len() + "://".len()]
     };
     (scheme, host, if rest == "/" { "" } else { rest })
+}
+
+fn is_dark(desktop: WindowAppearance) -> bool {
+    use WindowAppearance::*;
+    matches!(desktop, Dark | VibrantDark)
+}
+
+fn theme_for(appearance: Appearance, desktop_dark: bool) -> Theme {
+    match appearance {
+        Appearance::Light => Theme::default(),
+        Appearance::Desktop if !desktop_dark => Theme::default(),
+        Appearance::Dark | Appearance::Desktop => Theme::dark(),
+    }
 }
 
 fn input_colors(theme: &Theme, space_color: &str) -> InputColors {
@@ -4036,7 +4093,7 @@ impl Render for Chrome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, VisualTestContext};
 
     #[gpui::test]
     fn a_long_address_scrolls_inside_the_bar(cx: &mut TestAppContext) {
@@ -4048,8 +4105,7 @@ mod tests {
                 input: Some(url.clone()),
             })
             .unwrap();
-        let (chrome, cx) =
-            cx.add_window_view(|window, cx| Chrome::new(state, Theme::default(), window, cx));
+        let (chrome, cx) = cx.add_window_view(|window, cx| Chrome::new(state, window, cx));
         cx.simulate_keystrokes("ctrl-l");
         cx.run_until_parked();
         let input = chrome.read_with(cx, |chrome, _| chrome.input.clone());
@@ -4145,9 +4201,8 @@ mod tests {
 
     #[gpui::test]
     fn glass_reaches_the_window_ground_only(cx: &mut TestAppContext) {
-        let (chrome, cx) = cx.add_window_view(|window, cx| {
-            Chrome::new(State::default(), Theme::default(), window, cx)
-        });
+        let (chrome, cx) =
+            cx.add_window_view(|window, cx| Chrome::new(State::default(), window, cx));
         chrome.update(cx, |chrome, cx| {
             let c = chrome.theme.color.clone();
             assert_eq!(chrome.ground_opacity(), c.glass_opacity);
@@ -4172,6 +4227,44 @@ mod tests {
         chrome.read_with(cx, |chrome, _| assert_eq!(chrome.glass_shown, Some(false)));
     }
 
+    #[gpui::test]
+    fn the_window_is_light_dark_or_like_the_desktop(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (chrome, cx) =
+            cx.add_window_view(|window, cx| Chrome::new(State::default(), window, cx));
+        let desktop = |appearance, cx: &mut VisualTestContext| {
+            chrome.update(cx, |chrome, cx| chrome.set_desktop(appearance, cx));
+        };
+        let set = |appearance, cx: &mut VisualTestContext| {
+            chrome.update(cx, |chrome, cx| {
+                let mut state = chrome.state.clone();
+                state.appearance = appearance;
+                chrome.set_state(state, cx);
+            });
+        };
+        let assert_shows = |theme: Theme, cx: &mut VisualTestContext| {
+            chrome.read_with(cx, |chrome, cx| {
+                assert_eq!(chrome.theme.name, theme.name);
+                let color = active_space(&chrome.state).color.clone();
+                // At once, also what is typed in the command bar.
+                assert_eq!(chrome.current_ground(), theme.ground(&color));
+                let text = chrome.input.read(cx).colors.text;
+                assert_eq!(text, theme.color.ink.into());
+            });
+        };
+        // Light, whatever the desktop says, until the user wants something else.
+        desktop(WindowAppearance::Dark, cx);
+        assert_shows(Theme::default(), cx);
+        set(Appearance::Desktop, cx);
+        assert_shows(Theme::dark(), cx);
+        desktop(WindowAppearance::Light, cx);
+        assert_shows(Theme::default(), cx);
+        set(Appearance::Dark, cx);
+        assert_shows(Theme::dark(), cx);
+        set(Appearance::Light, cx);
+        assert_shows(Theme::default(), cx);
+    }
+
     fn one_tab(url: &str) -> State {
         let mut state = State::default();
         state
@@ -4185,9 +4278,8 @@ mod tests {
     #[gpui::test]
     fn a_finished_filter_update_keeps_the_selected_row(cx: &mut TestAppContext) {
         cx.update(crate::init);
-        let (chrome, cx) = cx.add_window_view(|window, cx| {
-            Chrome::new(State::default(), Theme::default(), window, cx)
-        });
+        let (chrome, cx) =
+            cx.add_window_view(|window, cx| Chrome::new(State::default(), window, cx));
         cx.simulate_keystrokes("ctrl-l");
         cx.simulate_input("update filter");
         cx.simulate_keystrokes("down");
@@ -4209,7 +4301,7 @@ mod tests {
         state.spaces[0].tabs[0].favicon = Some(icon.clone());
         let (chrome, cx) = cx.add_window_view({
             let state = state.clone();
-            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+            |window, cx| Chrome::new(state, window, cx)
         });
         cx.run_until_parked();
         let decoded = chrome.read_with(cx, |chrome, _| chrome.favicons.get(&icon).cloned());
@@ -4235,7 +4327,7 @@ mod tests {
         state.tab_mut(&popup).unwrap().favicon = Some(crate::favicon::tests::png_data_url(16, 16));
         let (chrome, cx) = cx.add_window_view({
             let state = state.clone();
-            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+            |window, cx| Chrome::new(state, window, cx)
         });
         let shown = |chrome: &Entity<Chrome>, cx: &mut gpui::VisualTestContext| {
             chrome.read_with(cx, |chrome, _| {
@@ -4321,7 +4413,7 @@ mod tests {
         let opener = state.spaces[0].tabs[0].id.clone();
         let (chrome, cx) = cx.add_window_view({
             let state = state.clone();
-            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+            |window, cx| Chrome::new(state, window, cx)
         });
         let asked = "https://asked.example/x";
         let popup = state.open_page_tab(&opener, asked, true).unwrap();
@@ -4363,7 +4455,7 @@ mod tests {
             .unwrap();
         let (chrome, cx) = cx.add_window_view({
             let state = state.clone();
-            |window, cx| Chrome::new(state, Theme::default(), window, cx)
+            |window, cx| Chrome::new(state, window, cx)
         });
         // Nobody applies the commands: the ActivateSpace from Ctrl+1 never lands.
         cx.simulate_keystrokes("ctrl-1");

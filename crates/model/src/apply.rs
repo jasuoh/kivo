@@ -7,7 +7,8 @@ use std::sync::Arc;
 use crate::devices::{Devices, SiteDevices};
 use crate::input::{SearchEngine, loadable_url, origin, resolve_input};
 use crate::types::{
-    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab, Zoom,
+    Appearance, Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State,
+    Tab, Zoom,
 };
 
 /// What the app has to do after [`State::apply`] succeeded.
@@ -153,6 +154,7 @@ impl Default for State {
             extension_removed: false,
             vim_mode: false,
             search_engine: SearchEngine::default(),
+            appearance: Appearance::default(),
             site_devices: Vec::new(),
             closed: Vec::new(),
         }
@@ -457,6 +459,10 @@ impl State {
             }
             Command::SetSearchEngine { engine } => {
                 self.search_engine = engine;
+                Ok(Effect::SendState)
+            }
+            Command::SetAppearance { appearance } => {
+                self.appearance = appearance;
                 Ok(Effect::SendState)
             }
             Command::FinishOnboarding => {

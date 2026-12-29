@@ -1,0 +1,44 @@
+# The dark colours of the browser chrome. The tokens are those of `default.toml`, which also has the
+# sizes, fonts, radii and times of both; they are described in design-system/browser/MASTER.md.
+name = "Default dark"
+
+[color]
+# Window ground before the space tint; less of the space colour than by day, so that it stays calm.
+base = "#131218"
+ground_tint = 0.17
+ink = "#eceaf2"
+ink_2 = "#c8c5d3"
+ink_3 = "#aeabba"
+# On the window ground (the sidebar): the active row is the brightest.
+fill_hover = "#ffffff12"
+fill_active = "#ffffff24"
+# On the surfaces: card, command bar, dialogs, menus.
+surface_hover = "#ffffff12"
+surface_active = "#ffffff1c"
+# The active pinned tile: a stronger fill and a hairline edge.
+pinned_active = "#ffffff29"
+pinned_edge = "#ffffff33"
+line = "#ffffff1f"
+card = "#24222b"
+overlay = "#292731"
+# Focus ring, space icons, cursor: the space colour mixed with `ink` by this share of `ink`.
+focus_ink = 0.35
+danger = "#f07f6c"
+# Glass: the inks keep 4.5:1 contrast on it over a white desktop.
+glass_opacity = 0.94
+glass_ink_2 = "#d2cfdc"
+glass_ink_3 = "#b9b6c5"
+shadow = "#00000040"
+# Over what a dialog, a question or the Vim keys keep from the pointer.
+scrim = "#0000008c"
+# The same as by day: a space keeps its colour.
+space_palette = [
+  "#4f9d8a",
+  "#d0894b",
+  "#5b8def",
+  "#c46b8f",
+  "#8a9a5b",
+  "#9a7fe0",
+  "#5aa9c9",
+  "#c9a04a",
+]

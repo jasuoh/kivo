@@ -635,10 +635,10 @@ VERSION_HEADERS = {"Host", "Connection", "Accept-Language", "User-Agent", "Sec-F
 
 def version(browser: Browser, site: Site) -> None:
     def switch() -> None:
-        # The first control has the focus; "New versions" is the fourth.
+        # The first control has the focus; "New versions" is the fifth.
         browser.key("ctrl+comma")
         time.sleep(0.5)
-        for key in ["Tab", "Tab", "Tab", "space"]:
+        for key in ["Tab", "Tab", "Tab", "Tab", "space"]:
             xdotool("key", key)
             time.sleep(0.1)
         xdotool("key", "Escape")

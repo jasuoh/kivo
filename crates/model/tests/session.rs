@@ -2,7 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use suvo_model::{Command, Icon, SearchEngine, Space, Split, State, Tab, resolve_input};
+use suvo_model::{
+    Appearance, Command, Icon, SearchEngine, Space, Split, State, Tab, resolve_input,
+};
 
 /// A fresh, empty directory under the system temp dir, removed again on drop.
 struct TempDir(PathBuf);
@@ -532,18 +534,21 @@ fn only_a_profile_without_a_session_gets_the_onboarding() {
             engine: SearchEngine::Kagi,
         })
         .unwrap();
+    let appearance = Appearance::Dark;
+    state.apply(Command::SetAppearance { appearance }).unwrap();
     state.apply(Command::FinishOnboarding).unwrap();
     state.save(&path, None).unwrap();
     let state = load(&path);
     assert!(!state.onboarding);
     assert_eq!(state.search_engine, SearchEngine::Kagi);
+    assert_eq!(state.appearance, Appearance::Dark);
     // A corrupt file loses the choices, so it asks again.
     std::fs::write(&path, "{").unwrap();
     assert!(load(&path).onboarding);
     // A session from before the settings existed: no onboarding, the defaults.
     let old = serde_json::to_string(&State::default()).unwrap();
     assert!(!old.contains("onboarding") && !old.contains("developerMode"));
-    assert!(!old.contains("searchEngine"));
+    assert!(!old.contains("searchEngine") && !old.contains("appearance"));
     std::fs::write(&path, old).unwrap();
     assert!(!load(&path).onboarding);
     std::fs::remove_dir_all(&dir).unwrap();

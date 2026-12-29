@@ -29,5 +29,6 @@ pub use protected::ProtectedContentPrompts;
 pub use releases::{newer_version, release_page};
 pub use session::{Loaded, Repair};
 pub use types::{
-    Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab, Zoom,
+    Appearance, Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State,
+    Tab, Zoom,
 };

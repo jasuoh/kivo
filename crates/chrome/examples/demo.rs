@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_platform::application;
-use suvo_chrome::{Assets, Chrome, Theme, in_memory};
+use suvo_chrome::{Assets, Chrome, in_memory};
 use suvo_model::{Command, State};
 
 fn demo_state() -> State {
@@ -101,7 +101,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            let chrome = cx.new(|cx| Chrome::new(initial, Theme::default(), window, cx));
+            let chrome = cx.new(|cx| Chrome::new(initial, window, cx));
             in_memory::connect(&chrome, state, cx).detach();
             chrome
         })

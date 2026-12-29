@@ -15,7 +15,9 @@ use suvo_chrome::{
     PageMenuAction, PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use suvo_model::downloads::{Download, DownloadState};
-use suvo_model::{Command, ExtensionInfo, ImportSource, PageAccess, SearchEngine, State, Zoom};
+use suvo_model::{
+    Appearance, Command, ExtensionInfo, ImportSource, PageAccess, SearchEngine, State, Zoom,
+};
 use suvo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
@@ -34,7 +36,7 @@ async fn open(initial: State, cx: &mut TestAppContext) -> Harness<'_> {
         .update(|cx| {
             let (state, log) = (state.clone(), sent.clone());
             cx.open_window(Default::default(), move |window, cx| {
-                let chrome = cx.new(|cx| Chrome::new(initial, Theme::default(), window, cx));
+                let chrome = cx.new(|cx| Chrome::new(initial, window, cx));
                 cx.subscribe(&chrome, move |_, command: &Command, _| {
                     log.borrow_mut().push(command.clone())
                 })
@@ -2187,6 +2189,16 @@ async fn settings_open_by_shortcut_command_bar_and_sidebar(cx: &mut TestAppConte
     click(&mut h, "open-settings".into());
     assert!(shown(&mut h, "settings"));
     assert_eq!(h.user_commands(), [], "the app never hears of it");
+}
+
+#[gpui::test]
+async fn the_settings_choose_the_colours_of_the_window(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    // After the mode and the search engine.
+    h.cx.simulate_keystrokes("ctrl-, tab tab right");
+    assert_eq!(h.state.borrow().appearance, Appearance::Dark);
+    click(&mut h, "appearance-Like the desktop".into());
+    assert_eq!(h.state.borrow().appearance, Appearance::Desktop);
 }
 
 #[gpui::test]

@@ -16,7 +16,7 @@ use gpui::{
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
     FindAction, FindKind, Hint, ListImportSources, NotificationReply, PageMenuAction,
-    PageMenuReply, ProtectedContentReply, Theme, VimLabel, without_userinfo,
+    PageMenuReply, ProtectedContentReply, VimLabel, without_userinfo,
 };
 use suvo_model::downloads::Downloads;
 use suvo_model::{
@@ -190,7 +190,7 @@ impl Browser {
     ) -> Self {
         let history = Rc::new(RefCell::new(history));
         let chrome = cx.new(|cx| {
-            let mut chrome = Chrome::new(state.clone(), Theme::default(), window, cx);
+            let mut chrome = Chrome::new(state.clone(), window, cx);
             chrome.set_history(history.clone());
             chrome
         });

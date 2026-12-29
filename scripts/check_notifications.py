@@ -135,8 +135,9 @@ def run(session: Path, bus: Path, log: Path, shots: Path | None) -> None:
 
     key("ctrl+comma", 1)
     shot("settings")
-    # Mode, search engine, security updates, new versions, blocking, "Remove"; then back to the page.
-    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Return")
+    # Mode, search engine, appearance, security updates, new versions, blocking, "Remove"; then back
+    # to the page.
+    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "Return")
     time.sleep(1)
     key("Escape", 1)
     wait("the session file keeps the site", lambda: not saved())

@@ -2,7 +2,7 @@
 //! content card; the first-run screen covers the window and takes every key until it is done.
 
 use super::*;
-use suvo_model::{ImportSource, PageAccess, SearchEngine};
+use suvo_model::{Appearance, ImportSource, PageAccess, SearchEngine};
 
 /// Longer names of spaces and of profiles are cut.
 const SPACE_NAME_CHARS: usize = 30;
@@ -16,6 +16,7 @@ pub(super) enum Stop {
     Extension(usize),
     AddExtension,
     Engine,
+    Appearance,
     SecurityUpdates,
     NewVersions,
     Blocking,
@@ -43,7 +44,11 @@ pub(super) fn settings_stops(
         stops.extend((0..state.extensions.len()).map(Stop::Extension));
         stops.push(Stop::AddExtension);
     }
-    stops.extend([Stop::Engine, Stop::SecurityUpdates, Stop::NewVersions]);
+    stops.push(Stop::Engine);
+    if !first_run {
+        stops.push(Stop::Appearance);
+    }
+    stops.extend([Stop::SecurityUpdates, Stop::NewVersions]);
     if !first_run {
         stops.push(Stop::Blocking);
         stops.extend((0..state.shield.off_sites.len()).map(Stop::OffSite));
@@ -337,7 +342,7 @@ impl Chrome {
             // Like the default button of a dialog: the defaults are one key away.
             "enter" if first_run && !matches!(stop, Stop::Import(_)) => self.finish_settings(cx),
             "enter" | "space" => match stop {
-                Stop::Mode | Stop::Engine | Stop::ImportSpace => {}
+                Stop::Mode | Stop::Engine | Stop::Appearance | Stop::ImportSpace => {}
                 Stop::SecurityUpdates => self.toggle_security_updates(cx),
                 Stop::NewVersions => self.toggle_new_versions(cx),
                 Stop::Blocking => self.toggle_blocking(cx),
@@ -360,6 +365,7 @@ impl Chrome {
         let choices = match stop {
             Stop::Mode => self.modes(),
             Stop::Engine => self.engines(),
+            Stop::Appearance => self.appearances(),
             Stop::ImportSpace => self.import_spaces(),
             _ => return,
         };
@@ -496,6 +502,19 @@ impl Chrome {
             .collect()
     }
 
+    fn appearances(&self) -> Vec<Choice> {
+        Appearance::ALL
+            .into_iter()
+            .map(|appearance| Choice {
+                key: format!("appearance-{}", appearance.name()),
+                label: appearance.name().into(),
+                detail: None,
+                selected: appearance == self.state.appearance,
+                pick: Pick::Send(Command::SetAppearance { appearance }),
+            })
+            .collect()
+    }
+
     fn import_spaces(&self) -> Vec<Choice> {
         let selected = &self.import_space().id;
         let spaces = self.state.spaces.iter().enumerate();
@@ -570,6 +589,13 @@ impl Chrome {
                          account.",
                     )),
             )
+            .when(!first_run, |d| {
+                d.child(
+                    self.section("Appearance")
+                        .child(self.choices("Appearance", Stop::Appearance, self.appearances(), cx))
+                        .child(self.hint("The colours of the window. Pages choose their own.")),
+                )
+            })
             .child(self.security_updates(cx))
             .child(self.new_versions(cx))
             .when(!first_run, |d| d.child(self.blocking(cx)))

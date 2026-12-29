@@ -14,6 +14,7 @@
 ## Principles
 
 1. **Daylight and calm.** One light ground in the colour of the active space; nothing else is coloured.
+   Light is the default; a dark window is a choice in the settings (below).
 2. **The page is the hero.** The web page sits in a floating rounded card; the sidebar is part of
    the ground, not a separate panel. No borders between sidebar and ground.
 3. **You always see where you are.** Every page has its address on top, also side by side.
@@ -53,6 +54,12 @@ black desktop (tested in `theme.rs`). KDE Plasma
 blurs the desktop behind the window (`blur.rs` asks for it, also under XWayland); elsewhere it
 shows through sharp, and without a compositor the ground looks solid. The card, the command bar,
 dialogs and the compact sidebar overlay stay opaque: pages never let the desktop through.
+
+**Dark** (Settings, Appearance: "Light", "Dark" or "Like the desktop", which also follows a change
+while the browser runs): [`dark.toml`](../../crates/chrome/themes/dark.toml) replaces the `[color]`
+tokens above and nothing else; sizes, fonts, radii and times stay. The ground is `#131218` with 17 %
+of the space colour, `card` (`#24222b`) and `overlay` (`#292731`) are lighter than it, and fills are
+white at 7 to 16 %. The same contrast test holds for both files. Pages keep their own colours.
 
 Saturated colour covers under 5 % of the chrome's pixels: the space icon and the focus ring. The
 ground is a pale tint.

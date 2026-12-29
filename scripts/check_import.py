@@ -84,8 +84,8 @@ def run(profile: Path, databases: tuple[Path, Path], firefox: sqlite3.Connection
 
     xdotool("key", "ctrl+comma")
     time.sleep(2)
-    # As above, with blocking after new versions, and Chrome before Firefox.
-    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "Return")
+    # As above, with the appearance after the search engine, blocking after new versions, and Chrome before Firefox.
+    xdotool("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "Return")
     both = sorted(chrome + ["https://trains.example/"] * 2 + ["https://maps.example/"])
     wait("nothing was imported from Firefox", lambda: len(visits(profile)) > len(chrome))
     check("the settings import the history of a running Firefox", visits(profile) == both)

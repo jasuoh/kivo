@@ -377,7 +377,8 @@ the browser.** Therefore:
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
 hides developer-only UI), `vim_mode` (bool) and `search_engine` (`duckDuckGo`, `startpage`, `brave`, `kagi`,
-`google`), the last four also omitted at their defaults. `site_devices` holds the remembered answers about
+`google`) and `appearance` (`light`, `dark`, `desktop`: the colours of the window, `desktop` follows the
+desktop's setting; pages are not told), the last five also omitted at their defaults. `site_devices` holds the remembered answers about
 camera, microphone and notifications (each: `storage`, `origin`, `allowed`, `blocked`, and `notifications`,
 a bool omitted while not answered; the list is omitted when empty); an entry goes with its storage. `extensions` holds the unpacked
 extensions the user added: only each `folder` is saved, the app reads `info` (`name`, `version`, `access`) from
@@ -441,6 +442,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `AddExtension` | `folder`, `info` | from the app only; loads at the next start; `ExtensionFolder` for a path that is not absolute or has a comma, `ExtensionKnown` for one in the list |
 | `RemoveExtension` | `folder` | gone at the next start; the folder stays |
 | `SetSearchEngine` | `engine` | where the next search goes |
+| `SetAppearance` | `appearance` | light or dark window, or like the desktop; takes effect at once |
 | `ClearBrowsingData` | — | every space gets a new, empty storage and the whole history is deleted; tabs and bookmarks stay |
 | `FinishOnboarding` | — | the first-run screen closes for good |
 | `OpenSettings` | — | the chrome opens its settings page; never reaches the app |

@@ -9,6 +9,9 @@ use serde::Deserialize;
 /// The built-in default theme file.
 pub const DEFAULT_THEME: &str = include_str!("../themes/default.toml");
 
+/// The colours of the built-in dark theme; everything else is as in [`DEFAULT_THEME`].
+const DARK_COLORS: &str = include_str!("../themes/dark.toml");
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
@@ -101,6 +104,14 @@ pub struct Motion {
     pub sidebar_slide_ms: u64,
 }
 
+/// A theme file with colours only.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ColorFile {
+    name: String,
+    color: Colors,
+}
+
 /// A theme file that cannot be used.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeError(pub String);
@@ -120,6 +131,17 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// The built-in dark theme.
+    pub fn dark() -> Self {
+        let ColorFile { name, color } =
+            toml::from_str(DARK_COLORS).expect("the built-in dark colours are valid");
+        Self {
+            name,
+            color,
+            ..Self::default()
+        }
+    }
+
     /// Parses and validates a theme file.
     pub fn from_toml(text: &str) -> Result<Self, ThemeError> {
         let theme: Theme = toml::from_str(text).map_err(|e| ThemeError(e.to_string()))?;
@@ -269,6 +291,25 @@ mod tests {
     }
 
     #[test]
+    fn the_dark_theme_differs_in_its_colours_only() {
+        let (light, dark) = (Theme::default(), Theme::dark());
+        dark.validate().unwrap();
+        assert_eq!(dark.name, "Default dark");
+        assert_ne!(dark.color, light.color);
+        // A new space gets the same colour in both.
+        assert_eq!(dark.color.space_palette, light.color.space_palette);
+        let (name, color) = (light.name.clone(), light.color.clone());
+        assert_eq!(
+            Theme {
+                name,
+                color,
+                ..dark
+            },
+            light
+        );
+    }
+
+    #[test]
     fn unknown_keys_are_rejected() {
         let text = DEFAULT_THEME.replace("[radius]", "[radius]\nweird = 1.0");
         assert!(Theme::from_toml(&text).is_err());
@@ -340,7 +381,12 @@ mod tests {
 
     #[test]
     fn text_and_icons_stay_readable_on_every_ground() {
-        let theme = Theme::default();
+        for theme in [Theme::default(), Theme::dark()] {
+            stays_readable(&theme);
+        }
+    }
+
+    fn stays_readable(theme: &Theme) {
         let c = &theme.color;
         let over = |fill: Rgba, below: Rgba| mix(below, Rgba { a: 1.0, ..fill }, fill.a);
         for space in &c.space_palette {

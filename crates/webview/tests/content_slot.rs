@@ -13,7 +13,7 @@ use gpui::{
     MouseButton, Pixels, Render, TestAppContext, VisualTestContext, Window, div, point, prelude::*,
     px, size,
 };
-use suvo_chrome::{Chrome, Theme};
+use suvo_chrome::Chrome;
 use suvo_model::{Command, Split, State};
 
 #[derive(Default)]
@@ -99,7 +99,7 @@ async fn open<'a>(cx: &'a mut TestAppContext, urls: &[&str], split: bool) -> Har
     let window = cx
         .update(|cx| {
             cx.open_window(Default::default(), move |window, cx| {
-                let chrome = cx.new(|cx| Chrome::new(state, Theme::default(), window, cx));
+                let chrome = cx.new(|cx| Chrome::new(state, window, cx));
                 let mut views: HashMap<String, AnyView> = HashMap::new();
                 for (id, name) in ids.iter().zip(names) {
                     let seen = Rc::new(RefCell::new(Seen::default()));

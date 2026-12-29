@@ -1,7 +1,7 @@
 //! What assistive technology sees of the chrome's text fields (GPUI's AccessKit tree).
 
 use gpui::{TestAppContext, VisualTestContext};
-use suvo_chrome::{Chrome, DialogKind, DialogRequest, Theme};
+use suvo_chrome::{Chrome, DialogKind, DialogRequest};
 use suvo_model::{Command, State};
 
 fn state_with_a_tab() -> State {
@@ -29,9 +29,8 @@ fn focused_text_field(cx: &mut VisualTestContext) -> serde_json::Value {
 #[gpui::test]
 fn the_command_bar_field_is_named_with_its_shortcut(cx: &mut TestAppContext) {
     cx.update(suvo_chrome::init);
-    let (_chrome, cx) = cx.add_window_view(|window, cx| {
-        Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
-    });
+    let (_chrome, cx) =
+        cx.add_window_view(|window, cx| Chrome::new(state_with_a_tab(), window, cx));
     cx.simulate_accessibility_activation();
     cx.simulate_keystrokes("ctrl-l");
     cx.run_until_parked();
@@ -44,9 +43,7 @@ fn the_command_bar_field_is_named_with_its_shortcut(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_address_is_the_page_shown(cx: &mut TestAppContext) {
     cx.update(suvo_chrome::init);
-    let (chrome, cx) = cx.add_window_view(|window, cx| {
-        Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
-    });
+    let (chrome, cx) = cx.add_window_view(|window, cx| Chrome::new(state_with_a_tab(), window, cx));
     cx.simulate_accessibility_activation();
     let tab = chrome.read_with(cx, |chrome, _| chrome.state().spaces[0].tabs[0].id.clone());
     let mut shown = |url: &str| {
@@ -88,9 +85,7 @@ fn prompt(message: &str) -> DialogRequest {
 
 fn show_prompt(cx: &mut TestAppContext, message: &str) -> serde_json::Value {
     cx.update(suvo_chrome::init);
-    let (chrome, cx) = cx.add_window_view(|window, cx| {
-        Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
-    });
+    let (chrome, cx) = cx.add_window_view(|window, cx| Chrome::new(state_with_a_tab(), window, cx));
     cx.simulate_accessibility_activation();
     let tab = chrome.read_with(cx, |chrome, _| chrome.state().spaces[0].tabs[0].id.clone());
     cx.update(|window, cx| {
@@ -119,9 +114,7 @@ fn a_prompt_without_a_message_is_named_by_its_origin(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_sign_in_names_its_fields_and_who_asks(cx: &mut TestAppContext) {
     cx.update(suvo_chrome::init);
-    let (chrome, cx) = cx.add_window_view(|window, cx| {
-        Chrome::new(state_with_a_tab(), Theme::default(), window, cx)
-    });
+    let (chrome, cx) = cx.add_window_view(|window, cx| Chrome::new(state_with_a_tab(), window, cx));
     cx.simulate_accessibility_activation();
     let tab = chrome.read_with(cx, |chrome, _| chrome.state().spaces[0].tabs[0].id.clone());
     for (proxy, url, title) in [

@@ -57,6 +57,9 @@ pub struct State {
     /// Where typed words are searched.
     #[serde(default, skip_serializing_if = "SearchEngine::is_default")]
     pub search_engine: SearchEngine,
+    /// The colours of the window: light, dark, or as the desktop is set.
+    #[serde(default, skip_serializing_if = "Appearance::is_default")]
+    pub appearance: Appearance,
     /// The remembered answers about camera, microphone and notifications (#150), one entry per site
     /// and storage.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,6 +67,33 @@ pub struct State {
     /// The tabs the user closed, newest last, for [`Command::ReopenTab`]. In memory only.
     #[serde(skip)]
     pub closed: Vec<ClosedTab>,
+}
+
+/// The colours of the browser window. Web pages choose their own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Appearance {
+    #[default]
+    Light,
+    Dark,
+    /// Light or dark as the desktop is set, also when that changes.
+    Desktop,
+}
+
+impl Appearance {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::Desktop];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+            Self::Desktop => "Like the desktop",
+        }
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A tab the user closed: what it takes to open it again at its place.
@@ -304,6 +334,10 @@ pub enum Command {
     },
     SetSearchEngine {
         engine: SearchEngine,
+    },
+    /// The colours of the window; takes effect at once.
+    SetAppearance {
+        appearance: Appearance,
     },
     /// Turns Vim mode on or off; takes effect at once.
     SetVimMode {
