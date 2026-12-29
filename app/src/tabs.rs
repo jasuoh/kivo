@@ -506,6 +506,20 @@ pub fn page_urls<'a>(
         .collect()
 }
 
+/// Whether the tab still shows the empty page its opener can write (see [`page_urls`]): a title of
+/// that page is the opener's, and must not be saved under the address the popup asked for.
+pub fn shows_openers_page(
+    tab_id: &String,
+    shown: &HashMap<String, String>,
+    committed: &HashMap<String, String>,
+    opened_by_page: &HashMap<String, String>,
+) -> bool {
+    opened_by_page.contains_key(tab_id)
+        && page_urls(std::iter::once(tab_id), shown, committed, opened_by_page)
+            .get(tab_id)
+            .is_some_and(|url| url == "about:blank")
+}
+
 /// Whether the tab shows a URL its page has not committed: a typed navigation that is still
 /// loading (or never commits), or a page opened in this run (`has_page`) that has committed
 /// nothing yet. A restored tab without a page shows its saved, committed URL. A bookmark is
@@ -642,6 +656,19 @@ mod tests {
                 (ids[3].clone(), url),
             ])
         );
+    }
+
+    #[test]
+    fn a_popup_shows_its_openers_page_until_its_own_commits() {
+        let (popup, tab) = ("p".to_owned(), "t".to_owned());
+        let opened = HashMap::from([(popup.clone(), tab.clone())]);
+        let (none, mut shown) = (HashMap::new(), HashMap::new());
+        assert!(shows_openers_page(&popup, &shown, &none, &opened));
+        assert!(!shows_openers_page(&tab, &shown, &none, &opened));
+        let blank = HashMap::from([(popup.clone(), "about:blank".to_owned())]);
+        assert!(shows_openers_page(&popup, &shown, &blank, &opened));
+        record_shown(&mut shown, &popup, "https://asked.example/");
+        assert!(!shows_openers_page(&popup, &shown, &none, &opened));
     }
     use suvo_model::Split;
 
