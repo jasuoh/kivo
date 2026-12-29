@@ -2093,10 +2093,11 @@ impl Drop for Browser {
 impl Browser {
     /// `button` came up: a hidden page it went down on sees no mouse events.
     fn tell_hidden_pages(&self, button: MouseButton, cx: &mut Context<Self>) {
+        let dragging = cx.has_active_drag();
         let visible = visible_tabs(&self.state);
         for (_, page) in self.pages.iter().filter(|(id, _)| !visible.contains(id)) {
             page.view
-                .update(cx, |view, _| view.released_while_hidden(button));
+                .update(cx, |view, _| view.released_while_hidden(button, dragging));
         }
     }
 }
@@ -2111,8 +2112,7 @@ impl Render for Browser {
             |_, _, _| {},
             move |_, _, window, _| {
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
-                    // The end of a file drag is no release of a button.
-                    if phase == DispatchPhase::Capture && !cx.has_active_drag() {
+                    if phase == DispatchPhase::Capture {
                         browser.update(cx, |this, cx| this.tell_hidden_pages(e.button, cx));
                     }
                 })
