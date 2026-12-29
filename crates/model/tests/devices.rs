@@ -106,8 +106,8 @@ fn answers_survive_a_restart_and_a_damaged_file_adds_none() {
         state.site_devices.push(bad.clone());
     }
     let path = std::env::temp_dir().join(format!("suvo-devices-{}.json", std::process::id()));
-    state.save(&path).unwrap();
-    let loaded = State::load(&path).unwrap();
+    state.save(&path, None).unwrap();
+    let loaded = load(&path);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(loaded.site_devices, kept);
 }
@@ -128,8 +128,8 @@ fn notifications_are_answered_per_site_and_storage() {
     assert_eq!(allowed(&state, &shared), Some(CAMERA));
 
     let path = std::env::temp_dir().join(format!("suvo-notify-{}.json", std::process::id()));
-    state.save(&path).unwrap();
-    let mut loaded = State::load(&path).unwrap();
+    state.save(&path, None).unwrap();
+    let mut loaded = load(&path);
     std::fs::remove_file(&path).unwrap();
     assert_eq!(loaded.site_devices, state.site_devices);
 
@@ -138,4 +138,11 @@ fn notifications_are_answered_per_site_and_storage() {
         .apply(Command::ForgetSiteDevices { storage, origin })
         .unwrap();
     assert_eq!(loaded.site_notifications(&shared, SITE), None);
+}
+
+/// Reads the state as a start does.
+fn load(path: &std::path::Path) -> State {
+    let loaded = State::load(path).unwrap();
+    loaded.repair.run(&loaded.state, path).unwrap();
+    loaded.state
 }

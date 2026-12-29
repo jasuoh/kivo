@@ -91,10 +91,11 @@ pub struct Space {
     pub tabs: Vec<Tab>,
     pub active_tab_id: Option<String>,
     pub split: Option<Split>,
-    /// The space's bookmarks, separate from its pinned tabs (an older session has none).
+    /// The space's bookmarks, separate from its pinned tabs. They have their own file
+    /// (`bookmarks.rs`); only the session of an older version holds them.
     /// Shared between copies of the state: the app copies and compares it on every page event, and
     /// an import (#101) can bring thousands. Change them with [`Arc::make_mut`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing)]
     pub bookmarks: Arc<Vec<Bookmark>>,
     /// Whether the app records the space's history (default on).
     #[serde(default = "on", skip_serializing_if = "is_on")]

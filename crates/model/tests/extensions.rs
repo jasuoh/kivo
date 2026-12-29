@@ -106,7 +106,7 @@ fn the_session_keeps_only_valid_folders() {
         list.push(serde_json::json!({"folder": folder}));
     }
     std::fs::write(&path, saved.to_string()).unwrap();
-    let restored = State::load(&path).unwrap();
+    let restored = State::load(&path).unwrap().state;
     assert_eq!(restored.extensions.len(), 1);
     assert_eq!(restored.extensions[0].folder, "/ext/react");
     assert!(!restored.extensions[0].loaded && restored.extensions[0].info.is_none());
