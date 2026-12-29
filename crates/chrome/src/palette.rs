@@ -481,6 +481,14 @@ pub fn suggestions(
         out = tabs;
     }
 
+    // Enter runs the first row.
+    let typed = [SuggestionKind::Open, SuggestionKind::Search];
+    for row in out.iter_mut().skip(1).filter(|s| typed.contains(&s.kind)) {
+        if row.detail == "Enter" {
+            row.detail.clear();
+        }
+    }
+
     out.truncate(limit);
     out
 }
@@ -1003,6 +1011,7 @@ mod tests {
         let s = rows(SPLIT_WITH);
         assert_eq!(s.len(), 8);
         assert!(s[..7].iter().all(is_split) && s[7].kind == SuggestionKind::Search);
+        assert_eq!(s[7].detail, "", "Enter runs the first row");
         assert!(is_split(&rows("split with n3")[0]));
         // A split view of two other tabs is not on screen: it does not matter.
         let mut hidden = state.clone();
@@ -1112,7 +1121,7 @@ mod tests {
             rows[..4],
             [
                 (SuggestionKind::Tab, "https://rust-lang.org/"),
-                (SuggestionKind::Search, "Enter"),
+                (SuggestionKind::Search, ""),
                 (SuggestionKind::Bookmark, "https://docs.rs/"),
                 (SuggestionKind::History, "https://crates.io/"),
             ],
