@@ -18,7 +18,7 @@ pub struct Session {
     /// What the files need before the first write ([`Session::repair`]).
     repair: Option<Repair>,
     /// What the user must know about reading the files; shown once.
-    notice: Option<&'static str>,
+    notice: Option<String>,
 }
 
 const NOT_READ: &str = "Your tabs and bookmarks could not be read. Nothing is saved until Suvo can read \
@@ -87,10 +87,11 @@ impl Session {
                 repair,
             }) => {
                 let state = restored(state);
-                let notice = damaged.then_some(
+                let notice = damaged.then(|| {
                     "Some saved tabs, bookmarks or settings do not fit this version and were left \
-                     out. The old file is kept in the profile folder.",
-                );
+                     out. The old file is kept in the profile folder."
+                        .to_owned()
+                });
                 (state.clone(), Some(state), Some(repair), notice)
             }
             Err(error) => {
@@ -99,7 +100,7 @@ impl Session {
                      run is not saved",
                     path.display()
                 );
-                (State::default(), None, None, Some(NOT_READ))
+                (State::default(), None, None, Some(NOT_READ.into()))
             }
         };
         let session = Session {
@@ -130,13 +131,21 @@ impl Session {
             eprintln!("app: cannot repair the session: {error}; this run is not saved");
             files.written = None;
             self.saved = None;
-            self.notice = Some(NOT_SAVED);
+            self.notice = Some(NOT_SAVED.into());
         }
     }
 
     /// What the user must know about reading the files, the first time it is asked.
-    pub fn take_notice(&mut self) -> Option<&'static str> {
+    pub fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
+    }
+
+    /// One more thing to say with [`Session::take_notice`].
+    pub fn add_notice(&mut self, notice: String) {
+        self.notice = Some(match self.notice.take() {
+            Some(before) => format!("{before} {notice}"),
+            None => notice,
+        });
     }
 
     /// Whether `state` differs from the file in anything that is saved (not the loading
@@ -328,7 +337,7 @@ mod tests {
         fs::create_dir(dir.0.join("session.json.bak.tmp")).unwrap();
         let (mut session, mut state) = Session::open(path.clone());
         session.repair();
-        assert_eq!(session.take_notice(), Some(NOT_SAVED));
+        assert_eq!(session.take_notice().as_deref(), Some(NOT_SAVED));
         new_tab(&mut state, "https://a.example/");
         assert!(!session.changed(&state));
         session.save(&state);
@@ -374,7 +383,8 @@ mod tests {
         assert_eq!(Session::open(path.clone()).0.take_notice(), None);
         fs::write(&path, "{ broken").unwrap();
         let (mut session, _) = Session::open(path);
-        assert!(session.take_notice().is_some());
+        session.add_notice("And this.".into());
+        assert!(session.take_notice().unwrap().ends_with(" And this."));
         assert_eq!(session.take_notice(), None);
     }
 

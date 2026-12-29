@@ -408,6 +408,7 @@ pub fn suggestions(
             Command::UpdateFilterLists,
             typed,
         ),
+        ("Open crash note", "", Command::OpenCrashNote, typed),
         (
             &site_blocking,
             "",
@@ -673,6 +674,23 @@ mod tests {
                 .all(|c| *c != Command::UpdateFilterLists),
             "the empty bar stays short"
         );
+    }
+
+    #[test]
+    fn the_crash_note_opens_from_the_command_bar() {
+        let has = |query| {
+            commands(&suggestions(
+                query,
+                BarMode::Navigate,
+                &State::default(),
+                &[],
+                &palette(),
+                200,
+                8,
+            ))
+            .contains(&Command::OpenCrashNote)
+        };
+        assert!(has("crash") && !has(""));
     }
 
     fn state_with_tabs() -> State {
