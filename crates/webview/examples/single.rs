@@ -1,7 +1,8 @@
 //! One web page in a plain GPUI window: `cargo run -p suvo-webview --example single [URL]`.
 //!
 //! Without a URL it serves `spikes/rust-ui/testpage/` on 127.0.0.1 and shows it (never an
-//! external site). F12 opens DevTools. Containers running as root: append `-- --no-sandbox`.
+//! external site). F12 opens DevTools. `--extension=<folder>` loads an unpacked
+//! extension (absolute path, repeatable). Containers running as root: append `-- --no-sandbox`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -93,6 +94,9 @@ fn main() {
         .skip(1)
         .find(|a| !a.starts_with("--"))
         .unwrap_or_else(serve_test_page);
+    let extensions =
+        std::env::args().filter_map(|a| a.strip_prefix("--extension=").map(Into::into));
+    suvo_webview::set_extensions(extensions.collect());
     if let Err(error) = suvo_webview::initialize() {
         eprintln!("{error}");
         std::process::exit(1);

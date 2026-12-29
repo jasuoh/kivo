@@ -40,7 +40,7 @@ pub use policy::AcceptedTypes;
 pub use print::{PrintRequest, Printed};
 pub use runtime::{
     CHROMIUM_RELEASED, InitError, Relaunches, initialize, initialize_with_profile, profile_root,
-    relaunches, run_subprocess, set_protected_content, shutdown,
+    relaunches, run_subprocess, set_extensions, set_protected_content, shutdown,
 };
 pub use shield::{set_shield, set_shield_enabled};
 pub use storage::{delete_storage, set_notifications, shared_storage_blocked};

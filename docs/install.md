@@ -41,6 +41,22 @@ On most other distributions Suvo also runs from any folder, without `sudo`:
 
 Do not start Suvo with `--no-sandbox`: every page could then reach your files.
 
+## React, Vue and Redux DevTools
+
+Suvo loads unpacked DevTools extensions in Developer mode. Their panels appear in DevTools (F12).
+
+1. Get the extension's folder, the one with `manifest.json` in it. Either build it from its source, or
+   copy it from a Chrome or Chromium that has it installed:
+   `~/.config/google-chrome/Default/Extensions/<ID>/<version>` (`~/.config/chromium/…` for Chromium;
+   `chrome://extensions` shows the ID in its developer mode). Copy it: Chrome deletes the folder when it
+   updates the extension.
+2. In Suvo, open Settings (Ctrl+,), choose "Developer", then "Add extension…" and the folder.
+3. Restart Suvo.
+
+Comments in `manifest.json` are not supported. Settings show which pages an extension can read and change. DevTools extensions need every page, in every
+space, so add only ones you trust. They are not updated on their own, and their toolbar buttons and
+popups do not exist in Suvo. Removing one takes effect at the next start too.
+
 ## Update and remove
 
 There is no automatic update. Suvo tells you when its Chromium is older than 60 days, and when there
@@ -59,7 +75,7 @@ tabs, bookmarks and logins.
 - Notifications come only from sites open in a tab. A click on one shows its tab, except for sites
   whose service worker shows it. Its button "Settings" does nothing: the sites are in Suvo's own settings.
 - No phishing warnings: Google Safe Browsing is off, because it contacts Google.
-- No extensions, no sync, no import from other browsers.
+- Extensions only for DevTools (see above), no sync, no import from other browsers.
 - Uploading a whole folder does not work yet. Files can be dropped into a page, but no folders and only
   about 40 at once.
 - Files whose names are not valid UTF-8 cannot be uploaded.

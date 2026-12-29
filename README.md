@@ -108,8 +108,9 @@ not start on current Ubuntu without it.
   work: Suvo asks you first. Notifications come only from sites open in a tab.
 - **Phishing warnings.** Google Safe Browsing is off, because it contacts Google. The filter lists do not
   replace it.
-- **Extensions and a password manager.** Extensions start with a developer mode
-  ([decision 0004](docs/decisions/0004-extensions.md)).
+- **Extensions and a password manager.** React, Vue and Redux DevTools work in Developer mode
+  ([how to add them](docs/install.md#react-vue-and-redux-devtools)); other extensions, password managers
+  above all, do not ([decision 0004](docs/decisions/0004-extensions.md)).
 - **Automatic updates.** Suvo tells you when its Chromium is more than 60 days old; you install the
   new version yourself.
 - **Sync, import from other browsers, macOS and Windows.**
