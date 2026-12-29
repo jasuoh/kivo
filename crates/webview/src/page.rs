@@ -167,30 +167,20 @@ pub(crate) struct PaintedFrame {
     pub bgra: Vec<u8>,
 }
 
-/// What a `<select>` and other widgets that CEF draws outside the page changed to.
-pub(crate) enum PopupChange {
-    /// Its new image, and where it is: logical pixels of the view.
-    Painted {
-        x: i32,
-        y: i32,
-        frame: PaintedFrame,
-    },
-    Closed,
-}
-
 /// What CEF painted since the view last took it: the newest of each. Never merged here, because that
 /// would take a copy of the page for every frame.
 #[derive(Default)]
 pub(crate) struct Painted {
     pub page: Option<PaintedFrame>,
-    pub popup: Option<PopupChange>,
+    /// A `<select>` or another widget that CEF draws outside the page.
+    pub popup: Option<PaintedFrame>,
+    /// Where that widget is now, in logical pixels of the view; `None` if none is open.
+    pub popup_origin: Option<(i32, i32)>,
 }
 
 #[derive(Default)]
 struct Layers {
     painted: Painted,
-    /// Where the popup widget is, in logical pixels of the view.
-    popup_origin: Option<(i32, i32)>,
     /// [`Page::release_frame`] freed the image: what CEF still paints is dropped until the page
     /// is shown.
     released: bool,
@@ -614,7 +604,12 @@ impl Page {
 
     pub(crate) fn take_painted(&self) -> Painted {
         self.0.frame_pending.store(false, Ordering::SeqCst);
-        std::mem::take(&mut lock(&self.0.layers).painted)
+        let painted = &mut lock(&self.0.layers).painted;
+        Painted {
+            page: painted.page.take(),
+            popup: painted.popup.take(),
+            popup_origin: painted.popup_origin,
+        }
     }
 
     /// Tells CEF the view's size in logical pixels and the device scale factor.
@@ -894,13 +889,10 @@ impl Shared {
         if layers.released {
             return;
         }
-        if type_ == PaintElementType::POPUP {
-            let Some((x, y)) = layers.popup_origin else {
-                return;
-            };
-            layers.painted.popup = Some(PopupChange::Painted { x, y, frame });
-        } else {
+        if type_ == PaintElementType::VIEW {
             layers.painted.page = Some(frame);
+        } else if layers.painted.popup_origin.is_some() {
+            layers.painted.popup = Some(frame);
         }
         drop(layers);
         self.announce();
@@ -909,12 +901,12 @@ impl Shared {
     /// The popup widget is at `origin` from now on; `None` closes it.
     fn place_popup(&self, origin: Option<(i32, i32)>) {
         let mut layers = lock(&self.layers);
-        layers.popup_origin = origin;
+        layers.painted.popup_origin = origin;
         if origin.is_none() {
-            layers.painted.popup = Some(PopupChange::Closed);
-            drop(layers);
-            self.announce();
+            layers.painted.popup = None;
         }
+        drop(layers);
+        self.announce();
     }
 
     /// Tells the view that there is something to take.
@@ -2281,20 +2273,20 @@ mod tests {
         paint(&page, PaintElementType::POPUP, 1);
         let painted = page.take_painted();
         assert!(painted.page.is_none(), "the page did not change");
-        assert!(matches!(
-            painted.popup,
-            Some(PopupChange::Painted { x: 3, y: 4, ref frame }) if frame.bgra == [1; 4]
-        ));
-        // Closed before the view took its last image.
+        assert_eq!(painted.popup.unwrap().bgra, [1; 4]);
+        assert_eq!(painted.popup_origin, Some((3, 4)));
+        // Moved without a new image.
+        page.0.place_popup(Some((5, 6)));
+        assert!(page.0.frame_pending.load(Ordering::SeqCst));
+        let painted = page.take_painted();
+        assert!(painted.popup.is_none());
+        assert_eq!(painted.popup_origin, Some((5, 6)));
+        // Closed before the view took its last image, and one that CEF painted too late.
         paint(&page, PaintElementType::POPUP, 2);
         page.0.place_popup(None);
-        assert!(matches!(
-            page.take_painted().popup,
-            Some(PopupChange::Closed)
-        ));
-        // One that CEF painted too late does not come back.
         paint(&page, PaintElementType::POPUP, 3);
-        assert!(page.take_painted().popup.is_none());
+        let painted = page.take_painted();
+        assert!(painted.popup.is_none() && painted.popup_origin.is_none());
     }
 
     #[test]

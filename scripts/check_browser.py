@@ -517,6 +517,13 @@ def dropdown(browser: Browser, site: Site) -> None:
     browser.key("Escape")
     browser.wait("the closed list is still on the screen", lambda: not shown(0x3070A0), 10)
     opened()
+    browser.key("ctrl+Tab")
+    browser.wait("the other tab is not on the screen", lambda: not shown(0x3070A0), 10)
+    browser.key("ctrl+Tab")
+    browser.wait("the page is not back", lambda: shown(0x205060), 10)
+    time.sleep(1)
+    check("the list is gone when its tab comes back", not shown(0x3070A0))
+    opened()
     xdotool("key", "Down", "Return")
     browser.wait("nothing was chosen", lambda: site.count("/chosen?two"), 10)
     browser.wait("the list stays after a choice", lambda: not shown(0x3070A0), 10)
@@ -1084,7 +1091,7 @@ CHECKS = {
     recovered: ["/plain?kept"],
     link: ["/plain"],
     version: ["/plain"],
-    dropdown: ["/select"],
+    dropdown: ["/select", "/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
     keys: ["/keys?first", "/keys?use"],
     download: ["/link"],

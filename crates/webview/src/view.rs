@@ -25,7 +25,7 @@ use gpui::{
 use crate::ask::{Answer, Question, Target};
 use crate::hints::{Hinting, Hints, Typed};
 use crate::keys;
-use crate::page::{Event, Msg, Page, PaintedFrame, PopupChange};
+use crate::page::{Event, Msg, Page, PaintedFrame};
 use crate::policy::{self, DropRefused};
 use crate::vim::{Step, Vim, VimAction, VimMode, types_text, without_hints};
 
@@ -46,23 +46,6 @@ struct FileDrag {
     entered: bool,
 }
 
-#[derive(Clone)]
-struct PopupWidget {
-    /// In logical pixels of the view.
-    origin: Point<Pixels>,
-    image: Arc<RenderImage>,
-}
-
-fn popup_widget(change: PopupChange) -> Option<PopupWidget> {
-    let PopupChange::Painted { x, y, frame } = change else {
-        return None;
-    };
-    Some(PopupWidget {
-        origin: point(px(x as f32), px(y as f32)),
-        image: render_image(frame)?,
-    })
-}
-
 /// CEF paints BGRA and GPUI's `RenderImage` is BGRA: no conversion.
 fn render_image(frame: PaintedFrame) -> Option<Arc<RenderImage>> {
     let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)?;
@@ -75,8 +58,8 @@ fn render_image(frame: PaintedFrame) -> Option<Arc<RenderImage>> {
 fn replaced(old: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut Context<WebView>) {
     if let Some(old) = old {
         cx.drop_image(old, Some(window));
+        cx.notify();
     }
-    cx.notify();
 }
 
 /// Paints `image` at `origin`, only inside `bounds`: also mid-resize.
@@ -103,7 +86,9 @@ pub struct WebView {
     focus: FocusHandle,
     image: Option<Arc<RenderImage>>,
     /// The open `<select>` or other widget that CEF draws outside the page.
-    popup: Option<PopupWidget>,
+    popup: Option<Arc<RenderImage>>,
+    /// Where it is, in logical pixels of the view.
+    popup_origin: Point<Pixels>,
     cursor: CursorStyle,
     /// UTF-16 length of the IME composition in progress.
     composing: Option<usize>,
@@ -189,6 +174,7 @@ impl WebView {
             focus,
             image: None,
             popup: None,
+            popup_origin: Point::default(),
             cursor: CursorStyle::Arrow,
             composing: None,
             pressed: Vec::new(),
@@ -222,12 +208,16 @@ impl WebView {
             Msg::Frame => {
                 let painted = self.page.take_painted();
                 if let Some(image) = painted.page.and_then(render_image) {
-                    let old = self.image.replace(image);
-                    replaced(old, window, cx);
+                    replaced(self.image.replace(image), window, cx);
+                    cx.notify();
                 }
-                if let Some(change) = painted.popup {
-                    let old = std::mem::replace(&mut self.popup, popup_widget(change));
-                    replaced(old.map(|popup| popup.image), window, cx);
+                if painted.popup_origin.is_none() || painted.popup.is_some() {
+                    let new = painted.popup.and_then(render_image);
+                    replaced(std::mem::replace(&mut self.popup, new), window, cx);
+                }
+                if let Some((x, y)) = painted.popup_origin {
+                    self.popup_origin = point(px(x as f32), px(y as f32));
+                    cx.notify();
                 }
             }
             Msg::Cursor(style) => {
@@ -496,7 +486,7 @@ impl WebView {
     pub fn release_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page.release_frame();
         replaced(self.image.take(), window, cx);
-        replaced(self.popup.take().map(|popup| popup.image), window, cx);
+        replaced(self.popup.take(), window, cx);
     }
 
     /// Where a place in the page (logical pixels of the view) is in the window.
@@ -873,6 +863,7 @@ impl Element for PageElement {
         }
         let view = self.view.read(cx);
         let (image, popup) = (view.image.clone(), view.popup.clone());
+        let popup_origin = view.popup_origin;
         let (cursor, focus) = (view.cursor, view.focus.clone());
         let corners = Corners {
             bottom_left: view.bottom_radius,
@@ -883,8 +874,8 @@ impl Element for PageElement {
             paint_frame(image, bounds.origin, bounds, corners, window);
         }
         if let Some(popup) = popup {
-            let origin = bounds.origin + popup.origin;
-            paint_frame(popup.image, origin, bounds, Corners::default(), window);
+            let origin = bounds.origin + popup_origin;
+            paint_frame(popup, origin, bounds, Corners::default(), window);
         }
         window.set_cursor_style(cursor, hitbox);
         if focus.is_focused(window) {
