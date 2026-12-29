@@ -32,6 +32,12 @@ use crate::{components, profile, storage};
 /// ours (docs/privacy.md, "Security trade-offs"). Changes with every CEF update.
 pub const CHROMIUM_RELEASED: u64 = 1_796_083_200;
 
+/// The version of CEF this build belongs to, such as `158.0.7+g8900448+chromium-158.0.8127.108`.
+pub fn cef_version() -> &'static str {
+    let version = std::str::from_utf8(sys::CEF_VERSION).unwrap_or_default();
+    version.trim_end_matches('\0')
+}
+
 /// Set by [`shutdown`]: every browser may close now, whoever opened it.
 pub(crate) static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 

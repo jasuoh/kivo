@@ -58,6 +58,8 @@ pub enum Effect {
     ChooseExtension,
     /// Download the filter lists (the app owns them); no state changes.
     UpdateFilterLists,
+    /// Open the note about the last crash (the app owns it); no state changes.
+    OpenCrashNote,
     /// Read the other browser's profile (the app does it) and add what it holds to the space.
     Import {
         source_id: String,
@@ -478,6 +480,7 @@ impl State {
                 Ok(Effect::SendState)
             }
             Command::UpdateFilterLists => Ok(Effect::UpdateFilterLists),
+            Command::OpenCrashNote => Ok(Effect::OpenCrashNote),
             Command::Import {
                 source_id,
                 space_id,

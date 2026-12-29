@@ -47,7 +47,8 @@ pub fn show_in_folder(download: &Download) {
     }
 }
 
-fn launch(path: &Path) {
+/// Opens `path` with the desktop's default application.
+pub fn launch(path: &Path) {
     let spawned = Command::new("xdg-open")
         .arg(path)
         .stdin(Stdio::null())

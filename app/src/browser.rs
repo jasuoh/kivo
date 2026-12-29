@@ -746,6 +746,12 @@ impl Browser {
                 self.update_filter_lists(cx);
                 return;
             }
+            Effect::OpenCrashNote => {
+                if !crate::crash_note::open() {
+                    self.notify_user("There is no crash note: Suvo has not crashed.", cx);
+                }
+                return;
+            }
             Effect::Import {
                 source_id,
                 space_id,

@@ -28,5 +28,5 @@ body:
     id: logs
     attributes:
       label: Logs / screenshots
-      description: Remove secrets, tokens and personal data before pasting.
+      description: After a crash, the text of "Open crash note" (command bar) helps. Remove secrets, tokens and personal data before pasting.
       render: text

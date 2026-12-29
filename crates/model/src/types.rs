@@ -328,6 +328,8 @@ pub enum Command {
     },
     /// Download the shield's filter lists now (#82). The only thing that ever downloads them.
     UpdateFilterLists,
+    /// Show the note about the last crash of the browser; the app owns the file.
+    OpenCrashNote,
     /// Copy the bookmarks and the history of another browser's profile on this machine
     /// ([`crate::ImportSource`]) into a space (#101).
     Import {

@@ -8,6 +8,7 @@
 //! forward (#107).
 
 mod browser;
+mod crash_note;
 mod downloads;
 mod extensions;
 mod filter_update;
@@ -66,6 +67,16 @@ fn main() -> ExitCode {
     }
     // Only now is it sure that no other instance has the profile.
     session.repair();
+    let (crash, crash_watch) = suvo_webview::watch_crashes(&root);
+    let crash_watch = crash_watch
+        .inspect_err(|error| eprintln!("app: a crash will leave no note: {error}"))
+        .ok();
+    if let Some(crash) = crash {
+        match crash_note::write(&root, &crash) {
+            Ok(()) => session.add_notice(crash_note::NOTICE.into()),
+            Err(error) => eprintln!("app: cannot write the crash note: {error}"),
+        }
+    }
     let filter_lists = FilterLists::new(
         std::env::current_exe().ok(),
         std::env::var_os("DATA_DIR"),
@@ -119,6 +130,9 @@ fn main() -> ExitCode {
     });
     suvo_webview::shutdown();
     copies.delete_copies();
+    if let Some(watch) = crash_watch {
+        watch.quit();
+    }
     ExitCode::SUCCESS
 }
 

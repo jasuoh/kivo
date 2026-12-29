@@ -9,7 +9,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The tag a release was built from (`scripts/release.sh`), else the version of the crate.
-const VERSION: &str = match option_env!("SUVO_VERSION") {
+pub const VERSION: &str = match option_env!("SUVO_VERSION") {
     Some(tag) if !tag.is_empty() => tag,
     _ => env!("CARGO_PKG_VERSION"),
 };

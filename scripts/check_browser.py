@@ -13,6 +13,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     recovered    a session with a value this version does not know keeps its tabs and bookmarks,
                  and the notice says that something was left out
     keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
+    note         after a crash the next start says so, and the note about it opens from the command
+                 bar; after an ordinary end there is none
     link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
     version      GitHub (here the check's server) is asked for new versions only while the switch in
                  the settings is on
@@ -869,6 +871,41 @@ def recovered(browser: Browser, site: Site) -> None:
     check("the old file is kept", "rocket" in (profile / "session.json.bak").read_text())
 
 
+def note(browser: Browser, site: Site) -> None:
+    profile = browser.session_file.parent
+    path, opened = profile / "crash-note.txt", profile.parent / "opened"
+    tools = profile.parent / "tools"
+    tools.mkdir()
+    (tools / "xdg-open").write_text(f'#!/bin/sh\nprintf %s "$1" > {shlex.quote(str(opened))}\n')
+    (tools / "xdg-open").chmod(0o755)
+    browser.env["PATH"] = f"{tools}:{browser.env['PATH']}"
+
+    def end(signal_: int) -> None:
+        browser.process.send_signal(signal_)
+        browser.process.wait(30)
+        site.hits.clear()
+        browser.start(browser.args)
+
+    browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
+    end(signal.SIGTERM)
+    browser.wait("the page did not come back", lambda: site.count("/beat/plain"), 60)
+    check("there is no note after an ordinary end", not path.exists())
+    end(signal.SIGSEGV)
+    browser.wait("no notice after the crash", notice_shown, 60)
+    text = path.read_text()
+    check("the note says how and where", "signal 11 (SIGSEGV)" in text and "+0x" in text)
+    check("and nothing about pages or folders", "127.0.0.1" not in text
+          and str(profile.parent) not in text and str(Path(browser.args.binary).resolve().parent) not in text)
+    browser.wait("the page did not come back", lambda: site.count("/beat/plain"), 60)
+    browser.key("ctrl+l")
+    xdotool("type", "crash note")
+    time.sleep(0.5)
+    # The first row is a search for it.
+    xdotool("key", "Down", "Return")
+    browser.wait("the note did not open", opened.exists, 10)
+    check("the note opens from the command bar", opened.read_text() == str(path))
+
+
 def crash(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/plain"), 60)
     check("no notice before the crash", not notice_shown())
@@ -1089,6 +1126,7 @@ CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
     recovered: ["/plain?kept"],
+    note: ["/plain"],
     link: ["/plain"],
     version: ["/plain"],
     dropdown: ["/select", "/plain"],

@@ -5693,6 +5693,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "libc",
  "serde",
  "serde_json",
  "smallvec",

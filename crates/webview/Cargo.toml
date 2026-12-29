@@ -17,6 +17,8 @@ futures = "0.3.34"
 gpui = "=0.3.0"
 # `RenderImage` frames are `image::Frame`s; same versions gpui uses.
 image = { version = "0.25.10", default-features = false }
+# The signal handler of `crash.rs`; already in the tree through CEF and GPUI.
+libc = "0.2.191"
 serde = { version = "1.0.230", features = ["derive"] }
 # Messages of the DevTools protocol (`ask.rs`); same version as in the model.
 serde_json = "1.0.157"
