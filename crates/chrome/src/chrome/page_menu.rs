@@ -129,6 +129,7 @@ impl Chrome {
             && self.bar.is_none()
             && self.vim_help.is_none()
             && self.tab_menu.is_none()
+            && self.space_panel.is_none()
     }
 
     /// Every frame: a dialog, another overlay or another tab closes the menu.

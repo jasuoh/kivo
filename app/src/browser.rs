@@ -1764,9 +1764,10 @@ impl Browser {
                 None => window.focus(&self.chrome.focus_handle(cx), cx),
             }
         }
-        // A page took the tabs away under an open menu: no page gets the keys meant for it.
+        // A page took the tabs away under an open menu or panel: no page gets the keys meant for it.
         let menu_closed = self.chrome.update(cx, |chrome, cx| {
-            chrome.close_stale_tab_menu(&self.state, cx)
+            let menu = chrome.close_stale_tab_menu(&self.state, cx);
+            chrome.close_stale_space_panel(&self.state, cx) || menu
         });
         let mut pages = self.pages.values();
         if menu_closed && !pages.any(|page| page.view.focus_handle(cx).is_focused(window)) {

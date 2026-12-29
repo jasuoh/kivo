@@ -708,6 +708,8 @@ def leave(browser: Browser, site: Site) -> None:
 def origin(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/origin?visible"), 60)
     browser.click_until("the popup never opened", lambda: site.count("/beat/blank?visible"))
+    # The popup's page runs before its tab is there: Ctrl+Tab would find the opener alone.
+    browser.wait("the popup's tab is not on screen", lambda: site.count("/beat/origin?hidden"))
     # A slow start can take two clicks, and so open two popups.
     browser.show("/origin")
     time.sleep(1)  # the popup's last requests
