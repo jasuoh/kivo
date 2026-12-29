@@ -2818,6 +2818,124 @@ async fn the_menu_key_opens_the_menu_below_the_focused_tab(cx: &mut TestAppConte
     );
 }
 
+#[gpui::test]
+async fn a_space_gets_a_name_a_colour_and_an_icon(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let before = h.cx.update(|window, cx| window.focused(cx));
+    let space = |h: &Harness<'_>| h.state.borrow().spaces[0].clone();
+    let (old, palette) = (space(&h), Theme::default().color.space_palette);
+    click(&mut h, "space-title".into());
+    assert!(shown(&mut h, "space-panel"));
+    // An empty field keeps the name; each letter is saved at once.
+    h.cx.simulate_keystrokes("ctrl-a delete");
+    assert_eq!(space(&h).name, old.name);
+    h.cx.simulate_input("Uni");
+    assert_eq!(space(&h).name, "Uni");
+    // The groups: one Tab each, the arrow keys choose, around the ends.
+    assert!(
+        !palette.contains(&old.color),
+        "the first choice comes first"
+    );
+    h.cx.simulate_keystrokes("tab right");
+    assert_eq!(space(&h).color, palette[0]);
+    h.cx.simulate_keystrokes("left");
+    assert_eq!(space(&h).color, *palette.last().unwrap());
+    click(&mut h, "space-color-2".into());
+    assert_eq!(space(&h).color, palette[2]);
+    let next = space(&h).icon;
+    h.cx.simulate_keystrokes("tab right");
+    assert_ne!(space(&h).icon, next);
+    click(&mut h, "space-icon-5".into());
+    assert_eq!(space(&h).icon, suvo_model::Icon::Book);
+    h.cx.simulate_keystrokes("escape");
+    assert!(!shown(&mut h, "space-panel"));
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), before);
+    assert_eq!(space(&h).name, "Uni");
+}
+
+#[gpui::test]
+async fn the_space_panel_works_beside_the_settings(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let before = h.cx.update(|window, cx| window.focused(cx));
+    h.cx.simulate_keystrokes("ctrl-,");
+    click(&mut h, "space-title".into());
+    h.cx.simulate_keystrokes("ctrl-a");
+    h.cx.simulate_input("Uni");
+    assert!(shown(&mut h, "space-panel"));
+    assert_eq!(h.state.borrow().spaces[0].name, "Uni");
+    h.cx.simulate_keystrokes("escape escape");
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), before);
+}
+
+#[gpui::test]
+async fn the_space_panel_closes_when_the_active_tab_changes(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    click(&mut h, "space-title".into());
+    let mut state = h.state.borrow().clone();
+    let chrome = h.chrome.clone();
+    let mut stale = |state: &State| {
+        h.cx.update(|_, cx| chrome.update(cx, |c, cx| c.close_stale_space_panel(state, cx)))
+    };
+    assert!(!stale(&state));
+    let tab_id = state.spaces[0].tabs[1].id.clone();
+    state.apply(Command::CloseTab { tab_id }).unwrap();
+    assert!(stale(&state));
+    assert!(!shown(&mut h, "space-panel"));
+}
+
+#[gpui::test]
+async fn a_closed_space_panel_starts_the_prompts_input_delay_again(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let answers = Rc::new(RefCell::new(0));
+    let (log, chrome) = (answers.clone(), h.chrome.clone());
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, _: &ProtectedContentReply, _| {
+            *log.borrow_mut() += 1
+        })
+        .detach()
+    });
+    let prompts = [(tab_ids(&h)[0].clone(), "https://a.example".to_owned())].into();
+    h.chrome
+        .update(h.cx, |c, cx| c.set_protected_content_prompts(prompts, cx));
+    click(&mut h, "space-title".into());
+    std::thread::sleep(PROMPT_INPUT_DELAY + Duration::from_millis(50));
+    h.cx.simulate_keystrokes("escape");
+    h.cx.run_until_parked();
+    click(&mut h, "protected-content-allow".into());
+    assert_eq!(*answers.borrow(), 0);
+}
+
+#[gpui::test]
+async fn a_right_click_in_the_switcher_edits_that_space(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let first = state.active_space_id.clone();
+    let new = suvo_model::Command::NewSpace {
+        name: "Work".into(),
+        color: "#123456".into(),
+        icon: suvo_model::Icon::Work,
+        isolated: true,
+    };
+    state.apply(new).unwrap();
+    let work = state.active_space_id.clone();
+    let mut h = open(state, cx).await;
+    right_click(&mut h, "space-0");
+    h.cx.simulate_keystrokes("tab right");
+    let state = h.state.borrow().clone();
+    assert_eq!(state.active_space_id, work, "it does not switch");
+    let color = &Theme::default().color.space_palette[0];
+    assert_eq!(
+        (&state.spaces[0].id, &state.spaces[0].color),
+        (&first, color)
+    );
+    // A shortcut closes the panel and works; a click outside only closes it.
+    h.cx.simulate_keystrokes("ctrl-t");
+    assert!(!shown(&mut h, "space-panel") && h.bar_open());
+    h.cx.simulate_keystrokes("escape");
+    right_click(&mut h, "space-1");
+    click(&mut h, "new-tab".into());
+    assert!(!shown(&mut h, "space-panel") && !h.bar_open());
+}
+
 fn menu_item(action: PageMenuAction) -> PageMenuItem {
     PageMenuItem {
         action,

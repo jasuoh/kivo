@@ -10,6 +10,7 @@ mod find_bar;
 mod page_menu;
 mod prompt;
 mod settings;
+mod space_panel;
 mod tab_menu;
 mod vim;
 
@@ -40,6 +41,7 @@ pub use page_menu::{PageMenuAction, PageMenuItem, PageMenuReply};
 use prompt::Prompts;
 pub use prompt::{DeviceReply, NotificationReply, PROMPT_INPUT_DELAY, ProtectedContentReply};
 use settings::{Settings, shows_a_page};
+use space_panel::SpacePanel;
 use tab_menu::TabMenu;
 use vim::VimHelp;
 pub use vim::{Hint, VimLabel};
@@ -109,6 +111,7 @@ pub struct Chrome {
     /// The open context menu of a page.
     page_menu: Option<PageMenu>,
     tab_menu: Option<TabMenu>,
+    space_panel: Option<SpacePanel>,
     window: AnyWindowHandle,
     /// Decoded favicons by their `data:` URL (`None`: refused, the letter tile shows).
     favicons: HashMap<String, Option<Arc<RenderImage>>>,
@@ -415,6 +418,7 @@ impl Chrome {
             vim_help: None,
             page_menu: None,
             tab_menu: None,
+            space_panel: None,
             window: own_window,
             favicons,
             openers: HashMap::new(),
@@ -565,6 +569,7 @@ impl Chrome {
         }
         let was_active = active_tab(&self.state).map(|t| t.id.clone());
         self.state = state;
+        self.recolor_space_panel(cx);
         if let Some(tab) = active_tab(&self.state)
             && was_active.as_deref() != Some(tab.id.as_str())
         {
@@ -854,15 +859,19 @@ impl Chrome {
         let over_overlay = x <= size.sidebar_width + margin && y >= margin && y <= height - margin;
         if x <= size.compact_edge {
             self.set_peek(true, cx);
-        } else if !over_overlay && !cx.has_active_drag() && self.tab_menu.is_none() {
+        } else if !over_overlay && !self.holds_sidebar(cx) {
             self.set_peek(false, cx);
         }
     }
 
-    /// The pointer left the window: the overlay slides out (not while a tab is dragged or its menu
-    /// is open).
+    /// The compact sidebar stays while something of it is in use.
+    fn holds_sidebar(&self, cx: &App) -> bool {
+        cx.has_active_drag() || self.tab_menu.is_some() || self.space_panel.is_some()
+    }
+
+    /// The pointer left the window: the overlay slides out.
     fn on_pointer_exit(&mut self, cx: &mut Context<Self>) {
-        if !cx.has_active_drag() && self.tab_menu.is_none() {
+        if !self.holds_sidebar(cx) {
             self.set_peek(false, cx);
         }
     }
@@ -1177,6 +1186,7 @@ impl Chrome {
             self.close_command_bar(window, cx);
             self.finish_page_menu(None, cx);
             self.finish_tab_menu(None, window, cx);
+            self.close_space_panel(window, cx);
             cx.emit(ExitFullscreen);
             return true;
         }
@@ -1184,7 +1194,10 @@ impl Chrome {
             self.on_confirm_key(key, window, cx);
             return true;
         }
-        if self.on_page_menu_key(k, cx) || self.on_tab_menu_key(k, window, cx) {
+        if self.on_page_menu_key(k, cx)
+            || self.on_tab_menu_key(k, window, cx)
+            || self.on_space_panel_key(k, window, cx)
+        {
             return true;
         }
         if self.bar.is_none() && self.on_vim_help_key(k, window, cx) {
@@ -1938,12 +1951,30 @@ impl Chrome {
                 )
                 .child("New tab");
 
+        let (edit_id, at) = (space.id.clone(), Rc::new(Cell::new(gpui::Point::default())));
+        let bottom_left = at.clone();
+        let title_handle = self.handle("space-title", cx);
         let space_title = div()
+            .id("space-title")
+            .debug_selector(|| "space-title".into())
+            .track_focus(&title_handle)
+            .role(Role::Button)
+            .aria_label(format!("Edit space {}", plain(&space.name, 60)))
+            .h(px(t.size.icon_button))
+            .rounded(px(t.radius.small))
+            .hover(move |s| s.bg(look.hover).text_color(look.ink_2))
+            .border(px(look.ring_width))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(look.ring))
+            // The click does not take the focus: the panel gives it back to the page.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_space_panel(&edit_id, at.get(), window, cx)
+            }))
             .flex()
             .items_center()
             .gap(px(t.size.sidebar_padding))
             .px(px(t.size.sidebar_padding))
-            .pt(px(t.size.sidebar_padding))
             .text_size(px(t.font.caption))
             .font_weight(FontWeight::MEDIUM)
             .text_color(look.ink_3)
@@ -1953,7 +1984,15 @@ impl Chrome {
                     .size(px(t.size.icon - 2.0))
                     .text_color(t.focus(&space.color)),
             )
-            .child(div().truncate().child(plain(&space.name, 60)));
+            .child(div().truncate().child(plain(&space.name, 60)))
+            .child(
+                canvas(
+                    move |bounds, _, _| bottom_left.set(bounds.bottom_left()),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
 
         let mut switcher = div()
             .id("spaces")
@@ -1968,10 +2007,19 @@ impl Chrome {
             let space_id = s.id.clone();
             let label = format!("{} (Ctrl+{})", plain(&s.name, 60), i + 1);
             let (drop_space, end) = (s.id.clone(), s.tabs.len());
+            let edit_id = s.id.clone();
             switcher = switcher.child(
                 div()
                     .id(ElementId::Name(format!("space-{}", s.id).into()))
                     .debug_selector(|| format!("space-{i}"))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.open_space_panel(&edit_id, e.position, window, cx);
+                        }),
+                    )
                     // A tab dropped on a space moves to the end of its tabs.
                     .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(look.active))
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
@@ -3553,10 +3601,12 @@ impl Render for Chrome {
         self.release_hidden_find(window, cx);
         self.close_stale_page_menu(cx);
         self.close_covered_tab_menu(window, cx);
+        self.close_covered_space_panel(window, cx);
         if let Some(confirm) = &mut self.confirm {
             confirm.hold_focus(window, cx);
         } else if self.bar.is_none()
             && self.tab_menu.is_none()
+            && self.space_panel.is_none()
             && let Some(settings) = &mut self.settings
         {
             settings.hold_focus(window, cx);
@@ -3603,6 +3653,7 @@ impl Render for Chrome {
             .children(overlay)
             .children(self.page_menu_view(cx))
             .children(self.tab_menu_view(cx))
+            .children(self.space_panel_view(cx))
             .children(onboarding)
             .children(confirm);
         root.with_animation(("ground", self.fade.generation), fade, move |el, delta| {
