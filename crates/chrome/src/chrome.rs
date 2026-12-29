@@ -266,7 +266,12 @@ impl Render for Tooltip {
             .text_size(px(t.font.caption))
             .text_color(t.color.ink)
             // The end counts too: a shortcut, or what a button does with a file.
-            .child(div().line_clamp(4).child(self.label.clone()))
+            .child(
+                div()
+                    .line_clamp(4)
+                    .text_ellipsis()
+                    .child(self.label.clone()),
+            )
     }
 }
 
