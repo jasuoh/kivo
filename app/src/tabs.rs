@@ -42,6 +42,11 @@ pub fn apply_tab_event(state: &mut State, tab_id: &str, event: &Event) -> bool {
                 if origin(&url) != origin(&tab.url) {
                     tab.favicon = None;
                 }
+                // The last site's title must not stay over an empty page, which an opener can
+                // write and whose title is not kept (`shows_openers_page`).
+                if url == "about:blank" {
+                    tab.title.clear();
+                }
                 tab.url = url;
             }
             None => return false,
@@ -507,7 +512,8 @@ pub fn page_urls<'a>(
 }
 
 /// Whether the tab still shows the empty page its opener can write (see [`page_urls`]): a title of
-/// that page is the opener's, and must not be saved under the address the popup asked for.
+/// that page is the opener's, and must not be saved under the address the popup asked for. Tabs
+/// opened with a middle click or Ctrl+click count too; they get their title with their page.
 pub fn shows_openers_page(
     tab_id: &String,
     shown: &HashMap<String, String>,
@@ -669,6 +675,20 @@ mod tests {
         assert!(shows_openers_page(&popup, &shown, &blank, &opened));
         record_shown(&mut shown, &popup, "https://asked.example/");
         assert!(!shows_openers_page(&popup, &shown, &none, &opened));
+        // Sent back to the empty page: the opener can write it again.
+        record_shown(&mut shown, &popup, "about:blank");
+        assert!(shows_openers_page(&popup, &shown, &blank, &opened));
+    }
+
+    #[test]
+    fn a_site_title_does_not_stay_over_an_empty_page() {
+        let (mut state, ids) = with_tabs(&["https://a.example/"]);
+        apply_tab_event(&mut state, &ids[0], &Event::TitleChanged("A".into()));
+        let address = |url: &str| Event::AddressChanged(url.into());
+        apply_tab_event(&mut state, &ids[0], &address("https://a.example/next"));
+        assert_eq!(state.tab_mut(&ids[0]).unwrap().title, "A");
+        apply_tab_event(&mut state, &ids[0], &address("about:blank"));
+        assert_eq!(state.tab_mut(&ids[0]).unwrap().title, "");
     }
     use suvo_model::Split;
 
