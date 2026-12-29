@@ -1,4 +1,4 @@
-# 0006 – History is stored as JSON lines; bookmarks live in the session
+# 0006 – History is stored as JSON lines; bookmarks in a JSON file
 
 - **Date:** 2026-12-18
 - **Status:** proposed (issue #99, part of #12)
@@ -29,3 +29,13 @@ revisited if import from other browsers (#12) needs far bigger histories (then S
 is the next step). A title that arrives after a visit is appended as a second line for the same
 visit (merged on load), so the file grows a little faster than the visit count until the next
 rewrite. Only spaces with history on are recorded; deleting a space deletes its history.
+
+**Changed on 2026-12-28:** bookmarks moved out of `session.json` into `bookmarks.json` next to it. An
+import can bring thousands of them, the session is written after every change of a tab, and one value the
+running version did not know used to reset the whole session, bookmarks included. The file is written only
+when bookmarks changed; the last three versions stay as copies, because bookmarks, unlike tabs, cannot be
+found again. A session of an older version is converted at the first start. An older version started later
+does not see the bookmarks but leaves the file alone. At the next start of this version those added there
+are merged, those of a space deleted there stay only in the backup (`bookmarks.json.bak`), and those
+removed one by one come back. If the older version reset the session, all of them stay only in the backup,
+because its new spaces are not the ones the bookmarks belong to.

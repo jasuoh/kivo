@@ -1,4 +1,4 @@
-//! Persisting the state as the session file (JSON).
+//! Persisting the state: the session file and, next to it, the bookmarks (both JSON).
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -8,44 +8,125 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::apply::{DEFAULT_COLOR, check_color, new_id};
+use crate::bookmarks;
 use crate::input::{is_web_url, loadable_url, origin};
-use crate::types::State;
+use crate::salvage;
+use crate::types::{Bookmark, State};
+
+/// What [`State::load`] read.
+#[derive(Debug)]
+pub struct Loaded {
+    pub state: State,
+    /// Something in the files was left out, mostly because it could not be read.
+    pub damaged: bool,
+    /// To run before the first [`State::save`].
+    pub repair: Repair,
+}
+
+/// What the files need after [`State::load`]: a backup of what could not be read, a copy of the
+/// bookmarks, the format of this version. Apart from the reading, because only the browser that has
+/// the profile may write to it, and a second launch does not know yet that it is one.
+#[derive(Debug)]
+pub struct Repair {
+    /// A session that could not be read, or not completely.
+    damaged: Option<Vec<u8>>,
+    /// Nothing of the session could be read, or there is none.
+    reset: bool,
+    marks: bookmarks::Found,
+}
+
+impl Repair {
+    /// Makes the files hold `state`, the state that came with this. On an error nothing may be
+    /// saved: the files still hold what the user had.
+    pub fn run(self, state: &State, path: &Path) -> io::Result<()> {
+        if let Some(bytes) = &self.damaged {
+            bookmarks::keep_copy(path, ".bak", bytes)?;
+        }
+        self.marks.repair(state, path)?;
+        match (self.reset, &self.damaged) {
+            (true, Some(_)) => fs::remove_file(path),
+            (false, damaged) if damaged.is_some() || self.marks.changed => {
+                state.save(path, Some(state))
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 impl State {
-    /// Writes the state as JSON to `path` atomically: a temp file next to it, then a rename.
-    /// On Unix the file is readable only by the user (0600): it lists every open tab.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    /// Writes the state to `path` (JSON) and its bookmarks to `bookmarks.json` next to it, each
+    /// atomically: a temp file next to it, then a rename. `written` is the state those files hold;
+    /// bookmarks that did not change since are not written again. `None`: that is not known.
+    /// On Unix the files are readable only by the user (0600): they list every open tab.
+    pub fn save(&self, path: &Path, written: Option<&State>) -> io::Result<()> {
+        // The bookmarks first: the session of an older version still holds them until they are safe.
+        if written.is_none_or(|w| !same_bookmarks(self, w)) {
+            bookmarks::save(self, path)?;
+        }
         // The parent directory is not fsynced after the rename, so a crash right after a save
         // may bring back the previous session file. That is acceptable: it is complete, only
         // one change older.
         write_atomic(path, &serde_json::to_vec_pretty(self)?)
     }
 
-    /// Reads the state from `path`. A missing file gives the default state
-    /// with the onboarding open. A corrupt file
-    /// (not valid JSON, no spaces, or an unknown active space) gives the same and
-    /// is moved to `<path>.bak`. Other I/O errors are returned.
+    /// After [`State::save`]: if a space of `written`, the state before, is gone, deletes the copies
+    /// and backups that hold its bookmarks.
+    pub fn forget_deleted_spaces(&self, path: &Path, written: &State) -> io::Result<()> {
+        if written.spaces.iter().all(|s| self.has_space(&s.id)) {
+            return Ok(());
+        }
+        bookmarks::forget_deleted(self, written, path)
+    }
+
+    /// Reads the state from `path` and the bookmarks next to it, and writes nothing. A missing file
+    /// gives the default state with the onboarding open. What does not fit the types (a value of a
+    /// newer version, a damaged entry) is left out and the rest kept; a file that is no JSON or has
+    /// no space gives the default state too. [`Repair`] keeps the old file as `<path>.bak`. Other
+    /// I/O errors are returned: then nothing may be written.
     ///
-    /// The file is not trusted: stale references, duplicate ids, invalid colours and tab URLs
+    /// The files are not trusted: stale references, duplicate ids, invalid colours and tab URLs
     /// that are not `http(s)` or `about:blank` are repaired (see `sanitize`).
-    pub fn load(path: &Path) -> io::Result<State> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(first_run()),
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => String::new(),
+    pub fn load(path: &Path) -> io::Result<Loaded> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        match serde_json::from_str::<State>(&text) {
-            Ok(mut state) if state.spaces.iter().any(|s| s.id == state.active_space_id) => {
-                state.sanitize();
-                Ok(state)
-            }
-            _ => {
-                fs::rename(path, with_suffix(path, ".bak"))?;
-                Ok(first_run())
-            }
-        }
+        let text = String::from_utf8_lossy(bytes.as_deref().unwrap_or_default());
+        let whole = serde_json::from_str::<State>(&text)
+            .ok()
+            .filter(|state| !state.spaces.is_empty());
+        let lost = whole.is_none();
+        let read = whole.or_else(|| salvage::state(&text));
+        let reset = read.is_none();
+        let mut state = read.unwrap_or_else(first_run);
+        let marks = bookmarks::load(&mut state, path, lost)?;
+        state.sanitize();
+        // A lost session leaves its backup but no file until the first save: still unread.
+        let damaged = lost && (bytes.is_some() || with_suffix(path, ".bak").exists());
+        Ok(Loaded {
+            state,
+            damaged: damaged || marks.damaged,
+            repair: Repair {
+                damaged: bytes.filter(|_| lost),
+                reset,
+                marks,
+            },
+        })
     }
+
+    pub(crate) fn has_space(&self, id: &str) -> bool {
+        self.spaces.iter().any(|s| s.id == id)
+    }
+}
+
+/// Whether both states have the same bookmarks in the same spaces.
+fn same_bookmarks(a: &State, b: &State) -> bool {
+    fn marks(state: &State) -> impl Iterator<Item = (&String, &Arc<Vec<Bookmark>>)> {
+        let spaces = state.spaces.iter().filter(|s| !s.bookmarks.is_empty());
+        spaces.map(|s| (&s.id, &s.bookmarks))
+    }
+    marks(a).eq(marks(b))
 }
 
 fn first_run() -> State {
@@ -64,6 +145,7 @@ impl State {
     ///   host, is dropped;
     /// - an invalid space colour becomes the default colour;
     /// - a favicon that is not a `data:image/` URL (ASCII case-insensitive) is dropped;
+    /// - an active space that does not exist is replaced by the first one;
     /// - an active tab that is not in its space is replaced by the first tab of
     ///   `pinned ++ tabs` (or none if the space is empty);
     /// - a split whose tabs are missing or the same, or whose ratio is not a number, is cleared;
@@ -135,6 +217,11 @@ impl State {
                 space.split = None;
             }
         }
+        if !self.has_space(&self.active_space_id)
+            && let Some(first) = self.spaces.first()
+        {
+            self.active_space_id = first.id.clone();
+        }
         self.sanitize_extensions();
         self.drop_unused_site_devices();
         let mut sites = HashSet::new();
@@ -149,6 +236,11 @@ impl State {
 /// Writes `bytes` to `path` atomically: a new temp file next to it (0600 on Unix), fsynced, then
 /// renamed over `path`.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::rename(write_temp(path, bytes)?, path)
+}
+
+/// The first half of [`write_atomic`]: returns the temp file.
+pub(crate) fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let tmp = with_suffix(path, ".tmp");
     // A leftover temp file would keep its mode: start from a new one.
     match fs::remove_file(&tmp) {
@@ -160,12 +252,14 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    Ok(tmp)
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.as_os_str());
     name.push(suffix);
     name.into()

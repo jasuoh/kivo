@@ -50,8 +50,9 @@ def install(home: Path) -> tuple[Path, Path]:
 
 def bookmarks(profile: Path) -> list[str]:
     """The bookmarks as saved, wherever the profile keeps them."""
-    session = json.loads((profile / "session.json").read_text())
-    return [b["url"] for space in session["spaces"] for b in space.get("bookmarks", [])]
+    path = profile / "bookmarks.json"
+    spaces = json.loads(path.read_text()) if path.exists() else {}
+    return [b["url"] for marks in spaces.values() for b in marks]
 
 
 def visits(profile: Path) -> list[str]:

@@ -232,17 +232,29 @@ impl Render for TabPreview {
     }
 }
 
-/// The name of a pinned tab, shown while the pointer rests on its tile.
-struct PinTooltip {
+/// The name of a pinned tab or an icon button, shown while the pointer rests on it.
+struct Tooltip {
     label: SharedString,
     theme: Theme,
 }
 
-impl Render for PinTooltip {
+/// What an element shows while the pointer rests on it.
+fn tooltip<L: Into<SharedString>>(
+    label: L,
+    theme: &Theme,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static + use<L> {
+    let (label, theme) = (label.into(), theme.clone());
+    move |_, cx| {
+        let (label, theme) = (label.clone(), theme.clone());
+        cx.new(|_| Tooltip { label, theme }).into()
+    }
+}
+
+impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         div()
-            .debug_selector(|| "pin-tooltip".into())
+            .debug_selector(|| "tooltip".into())
             .max_w(px(t.size.sidebar_width))
             .px(px(t.size.sidebar_padding))
             .py(px(4.))
@@ -253,7 +265,8 @@ impl Render for PinTooltip {
             .font_family(t.font.family.clone())
             .text_size(px(t.font.caption))
             .text_color(t.color.ink)
-            .child(div().truncate().child(self.label.clone()))
+            // The end counts too: a shortcut, or what a button does with a file.
+            .child(div().line_clamp(4).child(self.label.clone()))
     }
 }
 
@@ -1671,6 +1684,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Button)
             .aria_label(label)
+            .tooltip(tooltip(label, t))
             .size(px(size))
             .flex()
             .flex_none()
@@ -1935,13 +1949,7 @@ impl Chrome {
                             inset: true,
                         }])
                     })
-                    .tooltip({
-                        let (label, theme) = (label.clone(), t.clone());
-                        move |_, cx| {
-                            let (label, theme) = (label.clone(), theme.clone());
-                            cx.new(|_| PinTooltip { label, theme }).into()
-                        }
-                    })
+                    .tooltip(tooltip(label.clone(), &t))
                     .border(px(look.ring_width))
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |s| s.border_color(look.ring))
@@ -2092,7 +2100,11 @@ impl Chrome {
             let active = s.id == self.state.active_space_id;
             let handle = self.handle(format!("space:{}", s.id), cx);
             let space_id = s.id.clone();
-            let label = format!("{} (Ctrl+{})", plain(&s.name, 60), i + 1);
+            let mut label = plain(&s.name, 60);
+            // Ctrl+1 to Ctrl+9: a tenth space has none.
+            if i < 9 {
+                label += &format!(" (Ctrl+{})", i + 1);
+            }
             let (drop_space, end) = (s.id.clone(), s.tabs.len());
             let edit_id = s.id.clone();
             switcher = switcher.child(
@@ -2115,7 +2127,8 @@ impl Chrome {
                     .track_focus(&handle)
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .aria_label(label)
+                    .aria_label(label.clone())
+                    .tooltip(tooltip(label, &t))
                     .size(px(t.size.icon_button))
                     .flex()
                     .flex_none()
@@ -2369,14 +2382,19 @@ impl Chrome {
         let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
         let mut nav = div().flex().flex_none().gap(px(2.));
         for (key, icon, label, command) in [
-            ("back", "icons/back.svg", "Back", Command::GoBack),
+            ("back", "icons/back.svg", "Back (Alt+Left)", Command::GoBack),
             (
                 "forward",
                 "icons/forward.svg",
-                "Forward",
+                "Forward (Alt+Right)",
                 Command::GoForward,
             ),
-            ("reload", "icons/reload.svg", "Reload", Command::Reload),
+            (
+                "reload",
+                "icons/reload.svg",
+                "Reload (Ctrl+R)",
+                Command::Reload,
+            ),
         ] {
             if tiny || narrow && key != "reload" {
                 continue;
@@ -2567,16 +2585,17 @@ impl Chrome {
         action: DownloadAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let handle = self.handle(key.clone(), cx);
         let t = &self.theme;
         let look = self.ground_look();
         let (size, icon_size, radius) = (t.size.icon_button, t.size.icon, t.radius.small);
-        let handle = self.handle(key.clone(), cx);
         div()
             .id(ElementId::Name(key.clone().into()))
             .debug_selector(move || key.clone())
             .track_focus(&handle)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
+            .tooltip(tooltip(label, t))
             .size(px(size))
             .flex()
             .flex_none()

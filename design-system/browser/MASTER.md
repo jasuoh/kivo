@@ -99,6 +99,9 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Pinned tabs: a `pinned_columns` (4) column grid of `pinned_tile_height` 44 px tiles,
   `pinned_gap` 6 px, a `pinned_icon` (20 px) favicon centred. The tab's title shows as a tooltip
   while the pointer rests on a tile.
+- Tooltips: every icon-only button of the window shows its name, and its shortcut in brackets if it has
+  one, while the pointer rests on it, except the close button of a tab and the
+  colours of a space: `overlay`, 1 px `line`, `caption`, at most as wide as the sidebar, up to 4 lines.
 - Command bar: `command_bar_width` 560 px, centred over the card, its top at
   `command_bar_top` (18 %) of the card height, at most `command_bar_rows` (8) suggestions.
   Order: what was typed (after up to 3 open tabs whose title or host starts with it, if it would be a

@@ -91,8 +91,8 @@ fn a_damaged_storage_id_is_replaced_and_never_becomes_shared() {
     state.shared_storage = Some(String::new());
     let kept = state.spaces[2].storage.clone();
     let path = std::env::temp_dir().join(format!("suvo-storage-{}.json", std::process::id()));
-    state.save(&path).unwrap();
-    let loaded = State::load(&path).unwrap();
+    state.save(&path, None).unwrap();
+    let loaded = load(&path);
     std::fs::remove_file(&path).unwrap();
 
     assert_eq!(loaded.spaces[2].storage, kept);
@@ -105,7 +105,14 @@ fn a_damaged_storage_id_is_replaced_and_never_becomes_shared() {
     assert!(ids.iter().all(|id| uuid::Uuid::parse_str(id).is_ok()));
     assert_eq!(loaded.storages().len(), 4, "all different: {ids:?}");
     // A saved, valid state comes back unchanged.
-    loaded.save(&path).unwrap();
-    assert_eq!(State::load(&path).unwrap(), loaded);
+    loaded.save(&path, None).unwrap();
+    assert_eq!(load(&path), loaded);
     std::fs::remove_file(&path).unwrap();
+}
+
+/// Reads the state as a start does.
+fn load(path: &std::path::Path) -> State {
+    let loaded = State::load(path).unwrap();
+    loaded.repair.run(&loaded.state, path).unwrap();
+    loaded.state
 }

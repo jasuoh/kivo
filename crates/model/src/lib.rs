@@ -2,6 +2,7 @@
 //! response to bridge commands (`docs/contracts/bridge.md`) and persists as the session.
 
 mod apply;
+mod bookmarks;
 mod build_age;
 mod devices;
 pub mod downloads;
@@ -11,6 +12,7 @@ mod import;
 mod input;
 mod protected;
 mod releases;
+mod salvage;
 mod session;
 mod types;
 
@@ -25,6 +27,7 @@ pub use import::{
 pub use input::{SearchEngine, is_web_url, loadable_url, origin, resolve_input};
 pub use protected::ProtectedContentPrompts;
 pub use releases::{newer_version, release_page};
+pub use session::{Loaded, Repair};
 pub use types::{
     Bookmark, ClosedTab, Command, HistoryRange, Icon, ShieldState, Space, Split, State, Tab, Zoom,
 };

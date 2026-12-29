@@ -10,6 +10,8 @@ Each check starts the browser with a fresh, temporary profile and drives it with
 
     environment  no child process has GOOGLE_API_KEY in its environment
     session      the session is saved while a page changes its title ten times a second
+    recovered    a session with a value this version does not know keeps its tabs and bookmarks,
+                 and the notice says that something was left out
     keys         F5, Ctrl+R, Ctrl with + - 0 and Alt+Left/Right reach the page first, then the browser
     link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
     version      GitHub (here the check's server) is asked for new versions only while the switch in
@@ -317,6 +319,10 @@ class Browser:
                                activeTabId=pages[1]))
         elif storage:
             space["storage"] = storage
+        if pages == CHECKS[recovered]:
+            # Of a newer version; the bookmark is where older versions kept it.
+            space |= {"icon": "rocket", "bookmarks": [
+                {"id": "mark", "url": "https://mark.example/", "title": "Mark"}]}
         self.session_file.write_text(json.dumps(
             {"activeSpaceId": "space", "compact": False, "spaces": spaces,
              "shield": {"enabled": True, "blockedOnActiveTab": 0}} | state))
@@ -347,6 +353,18 @@ class Browser:
 
     def title(self) -> str:
         return next((tab["title"] for tab in self.space()["tabs"]), "")
+
+    def show(self, page: str) -> None:
+        """Goes from tab to tab until `page` is on screen."""
+        time.sleep(1)  # the session, which has the tabs, is saved
+        for _ in self.space()["tabs"]:
+            self.key("ctrl+Tab")
+            time.sleep(0.5)  # the last requests of the tab before
+            self.site.hits.clear()
+            time.sleep(1.5)
+            if self.site.count(f"/beat{page}?visible"):
+                return
+        raise CheckError(f"{page} is not on screen")
 
     def click_until(self, what: str, done) -> None:
         """Clicks the page until it had an effect: the first clicks can come before it paints."""
@@ -711,9 +729,8 @@ def origin(browser: Browser, site: Site) -> None:
     browser.click_until("the popup never opened", lambda: site.count("/beat/blank?visible"))
     # The popup's page runs before its tab is there: Ctrl+Tab would find the opener alone.
     browser.wait("the popup's tab is not on screen", lambda: site.count("/beat/origin?hidden"))
-    browser.key("ctrl+Tab")
-    site.hits.clear()
-    browser.wait("the opener is not on screen", lambda: site.count("/beat/origin?visible"))
+    # A slow start can take two clicks, and so open two popups.
+    browser.show("/origin")
     time.sleep(1)  # the popup's last requests
     site.hits.clear()
     # Only the popup can match: the tab's own address is 127.0.0.1. The first row is the address.
@@ -798,6 +815,17 @@ def certificate(browser: Browser, site: Site) -> None:
     check("the warning page does not offer enhanced protection",
           screen_has(BACK_COLOR, *area) and not screen_has(ENHANCED_COLOR, *area))
     check("the page behind it did not load", not site.hits)
+
+
+def recovered(browser: Browser, site: Site) -> None:
+    browser.wait("no notice about the session", notice_shown, 60)
+    check("a notice says that something was left out", True)
+    browser.wait("the tab did not come back", lambda: site.count("/beat/plain"), 60)
+    check("the tab is back, and its page opens", browser.only_tab("/plain?kept"))
+    profile = browser.session_file.parent
+    marks = json.loads((profile / "bookmarks.json").read_text())
+    check("the bookmark is in its own file", [m["id"] for m in marks["space"]] == ["mark"])
+    check("the old file is kept", "rocket" in (profile / "session.json.bak").read_text())
 
 
 def crash(browser: Browser, site: Site) -> None:
@@ -1019,6 +1047,7 @@ def portal_missing() -> str | None:
 CHECKS = {
     environment: ["/plain"],
     session: ["/ticker"],
+    recovered: ["/plain?kept"],
     link: ["/plain"],
     version: ["/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
