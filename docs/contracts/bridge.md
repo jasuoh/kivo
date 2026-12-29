@@ -343,9 +343,10 @@ the browser.** Therefore:
   discarded, whatever it did with them.
 - **Spoofing.** Titles, tooltips and status text are stripped of control and bidi characters
   and length-capped; the target of a link is shown inside its own page, without user info; custom cursors are size-limited; hosts are shown in punycode when mixed
-  scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
-  origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
-  the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`
+  scripts could mislead. A popup shows `about:blank`, which its opener can write, until the
+  address it asked for commits. Meanwhile it shows the opener's
+  origin (of the frame that opened it) as its address, label and tile, ignoring the title and favicon
+  the opener wrote. An `about:blank` or `about:srcdoc`
   frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
   popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info;
   opened on such a popup it is empty, because Enter on that origin would leave the popup.

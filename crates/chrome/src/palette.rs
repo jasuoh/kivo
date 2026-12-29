@@ -498,20 +498,20 @@ pub fn without_userinfo(url: &str) -> String {
     }
 }
 
-/// The address a tab shows: the opener's origin for a popup on `about:blank` (`openers`: tab
-/// id to origin), otherwise the tab's URL without user info.
+/// The address a tab shows: the opener's origin for a popup that still shows the empty page its
+/// opener can write (`openers`: tab id to origin), whatever it asked for; otherwise the tab's
+/// URL without user info.
 pub(crate) fn shown_url(tab: &Tab, openers: &HashMap<String, String>) -> String {
     match openers.get(&tab.id) {
-        Some(origin) if tab.url == "about:blank" => origin.clone(),
-        _ => without_userinfo(&tab.url),
+        Some(origin) => origin.clone(),
+        None => without_userinfo(&tab.url),
     }
 }
 
-/// A tab's label: its title, or its shown address while it has no title of its own. A
-/// popup on `about:blank` always shows its opener's origin: the opener writes its title too.
+/// A tab's label: its title, or its shown address while it has no title of its own. Such a
+/// popup always shows its opener's origin: the opener writes its title too.
 pub(crate) fn tab_label(tab: &Tab, openers: &HashMap<String, String>) -> String {
-    let popup = tab.url == "about:blank" && openers.contains_key(&tab.id);
-    if popup || tab.title.is_empty() || tab.title == tab.url {
+    if openers.contains_key(&tab.id) || tab.title.is_empty() || tab.title == tab.url {
         shown_url(tab, openers)
     } else {
         tab.title.clone()
@@ -1202,7 +1202,8 @@ mod tests {
     fn an_about_blank_popup_is_listed_by_its_openers_origin() {
         let mut state = state_with_tabs();
         let popup = &mut state.spaces[0].tabs[0];
-        popup.url = "about:blank".into();
+        // It asked for another page, but still shows what its opener wrote.
+        popup.url = "https://bank.example/login".into();
         popup.title = "Sign in to your bank".into();
         let openers = HashMap::from([(popup.id.clone(), "https://opener.example".to_owned())]);
         let rows = |query: &str| {

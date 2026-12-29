@@ -1042,10 +1042,11 @@ impl Browser {
                                 // origin (Spoofing). CEF reports the commit too, but a download
                                 // comes through another channel and can overtake it.
                                 self.committed.insert(new_id.clone(), url.clone());
-                                self.chrome.update(cx, |chrome, cx| {
-                                    chrome.set_opener(&new_id, tab_id, opener_url, cx)
-                                });
                             }
+                            // Whatever it asked for: until that commits, its opener can write it.
+                            self.chrome.update(cx, |chrome, cx| {
+                                chrome.set_opener(&new_id, tab_id, opener_url, cx)
+                            });
                             let view = cx.new(|cx| WebView::from_page(page, window, cx));
                             self.adopt(&new_id, view, window, cx);
                             self.opened_by_page
