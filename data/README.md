@@ -40,6 +40,10 @@ Notes:
 
 ### Sample
 
+`data/sample/import/` (40 KB) holds small Chromium and Firefox profiles for the import tests (#101).
+`scripts/make_import_samples.py` writes them: all people and sites are fictional, no real profile was
+used.
+
 `data/sample/filters/sample.txt` (1 KB) is written by this project for the tests, in EasyList
 syntax. It contains no rules copied from the lists above, so it carries no third-party license.
 All hostnames in it are fictional.

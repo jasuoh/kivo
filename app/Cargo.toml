@@ -13,6 +13,7 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "f
 # Favicons become `data:` URLs; already in the tree (same version as gpui's dependencies).
 base64 = "0.22.1"
 suvo-chrome = { version = "0.1.0", path = "../crates/chrome" }
+suvo-import = { version = "0.1.0", path = "../crates/import" }
 suvo-model = { version = "0.1.0", path = "../crates/model" }
 suvo-shield = { version = "0.1.0", path = "../crates/shield" }
 suvo-webview = { version = "0.1.0", path = "../crates/webview" }

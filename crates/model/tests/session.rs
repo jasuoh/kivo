@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use suvo_model::{Command, Icon, SearchEngine, Space, Split, State, Tab, resolve_input};
 
@@ -153,7 +154,7 @@ fn space(id: &str, pinned: Vec<Tab>, tabs: Vec<Tab>) -> Space {
         tabs,
         active_tab_id: None,
         split: None,
-        bookmarks: Vec::new(),
+        bookmarks: Default::default(),
         history: true,
         storage: None,
     }
@@ -485,13 +486,13 @@ fn bookmarks_and_the_history_switch_round_trip_and_are_sanitized() {
 
     let mut bad = state.clone();
     let mut mark = bad.spaces[0].bookmarks[0].clone();
-    bad.spaces[0].bookmarks.push(mark.clone()); // duplicate id
+    Arc::make_mut(&mut bad.spaces[0].bookmarks).push(mark.clone()); // duplicate id
     mark.id = "other".into();
     mark.url = "javascript:alert(1)".into();
-    bad.spaces[0].bookmarks.push(mark.clone());
+    Arc::make_mut(&mut bad.spaces[0].bookmarks).push(mark.clone());
     mark.id = "blank".into();
     mark.url = "about:blank".into();
-    bad.spaces[0].bookmarks.push(mark);
+    Arc::make_mut(&mut bad.spaces[0].bookmarks).push(mark);
     let read = round_trip(&bad);
     assert_eq!(read.spaces[0].bookmarks, state.spaces[0].bookmarks);
 }

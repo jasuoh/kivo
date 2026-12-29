@@ -15,8 +15,8 @@ use gpui::{
 };
 use suvo_chrome::{
     BarMode, Chrome, DeviceReply, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    FindAction, FindKind, Hint, NotificationReply, PageMenuAction, PageMenuReply,
-    ProtectedContentReply, Theme, VimLabel, without_userinfo,
+    FindAction, FindKind, Hint, ListImportSources, NotificationReply, PageMenuAction,
+    PageMenuReply, ProtectedContentReply, Theme, VimLabel, without_userinfo,
 };
 use suvo_model::downloads::Downloads;
 use suvo_model::{
@@ -30,6 +30,7 @@ use suvo_webview::{
 };
 
 use crate::filters::FilterLists;
+use crate::import::{Importer, Running};
 use crate::menu::menu_items;
 use crate::session::Session;
 use crate::tabs::{
@@ -157,9 +158,14 @@ pub struct Browser {
     filters_date: Option<String>,
     /// "Update filter lists" is running: a second one is refused (#82).
     updating_filters: bool,
+    importer: Importer,
+    /// The profiles of other browsers the settings show (#101).
+    import_sources: Vec<suvo_import::Source>,
+    /// The import that runs: a second one is refused.
+    importing: Option<Running>,
     /// Asks for new versions while the user wants that; dropping it stops a running request.
     version_check: Option<Task<()>>,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
 }
 
 /// Whether the file dialog is Plasma's ([`upload_label`]).
@@ -174,8 +180,8 @@ impl Browser {
         state: State,
         session: Session,
         history: History,
-        filter_lists: FilterLists,
-        filters_date: Option<String>,
+        (filter_lists, filters_date): (FilterLists, Option<String>),
+        importer: Importer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -296,6 +302,9 @@ impl Browser {
                 }
             },
         );
+        let import_sources = cx.subscribe(&chrome, |this, _, _: &ListImportSources, cx| {
+            this.list_import_sources(cx);
+        });
         // The last changes are written on quit, without waiting for [`SAVE_DELAY`]. Closing the
         // window releases this view before the app quits: `Drop` writes them then.
         let quit = cx.on_app_quit(|this, _| {
@@ -337,6 +346,9 @@ impl Browser {
             filter_lists,
             filters_date,
             updating_filters: false,
+            importer,
+            import_sources: Vec::new(),
+            importing: None,
             version_check: None,
             _subscriptions: [
                 commands,
@@ -348,11 +360,15 @@ impl Browser {
                 download_actions,
                 find,
                 menu,
+                import_sources,
                 quit,
             ],
         };
         this.sync(window, cx);
         this.show_filter_lists(cx);
+        if this.state.onboarding {
+            this.list_import_sources(cx);
+        }
         this.start_discard_timer(window, cx);
         this.start_build_age_check(cx);
         this.listen_for_relaunches(window, cx);
@@ -686,6 +702,9 @@ impl Browser {
             eprintln!("app: cannot delete from the history file: {error}");
             self.notify_user("The history could not be deleted from the disk.", cx);
         }
+        if let Some(running) = &mut self.importing {
+            running.on_effect(&user_command, &effect);
+        }
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
@@ -716,6 +735,8 @@ impl Browser {
                 if !loaded {
                     // New tab, or CEF has not created the browser yet: a fresh webview.
                     self.pages.remove(&tab_id);
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.set_link_target(&tab_id, "", cx));
                     self.open_page(&tab_id, &url, window, cx);
                 }
                 self.focus_tab(&tab_id, window, cx);
@@ -723,6 +744,13 @@ impl Browser {
             Effect::ClearHistory { .. } => {}
             Effect::UpdateFilterLists => {
                 self.update_filter_lists(cx);
+                return;
+            }
+            Effect::Import {
+                source_id,
+                space_id,
+            } => {
+                self.import(&source_id, space_id, window, cx);
                 return;
             }
             Effect::ChooseExtension => {
@@ -824,6 +852,86 @@ impl Browser {
             .ok();
         })
         .detach();
+    }
+
+    /// Looks for the profiles of other browsers and shows them in the settings (#101).
+    fn list_import_sources(&self, cx: &mut Context<Self>) {
+        let importer = self.importer.clone();
+        let sources = cx
+            .background_executor()
+            .spawn(async move { importer.sources() });
+        cx.spawn(async move |this, cx| {
+            let sources = sources.await;
+            this.update(cx, |this, cx| {
+                let shown = sources.iter().map(|s| s.info.clone()).collect();
+                this.import_sources = sources;
+                this.chrome
+                    .update(cx, |chrome, cx| chrome.set_import_sources(shown, cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the other browser's profile, then adds what it holds to the space (#101).
+    fn import(
+        &mut self,
+        source_id: &str,
+        space_id: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.importing.is_some() {
+            self.notify_user("An import is already running.", cx);
+            return;
+        }
+        let Some(source) = self
+            .import_sources
+            .iter()
+            .find(|s| s.info.id == source_id)
+            .cloned()
+        else {
+            return;
+        };
+        let status = format!("Importing from {}\u{2026}", source.info.browser);
+        self.show_import_status(status, true, cx);
+        let spaces = &self.state.spaces;
+        let history = spaces.iter().any(|s| s.id == space_id && s.history);
+        self.importing = Some(Running {
+            browser: source.info.browser.clone(),
+            space_id,
+            history,
+            cleared: false,
+        });
+        let importer = self.importer.clone();
+        let read = cx
+            .background_executor()
+            .spawn(async move { importer.read(&source, history, crate::history::now()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let profile = read.await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(running) = this.importing.take() else {
+                    return;
+                };
+                let summary = crate::import::merge(
+                    &mut this.state,
+                    &mut this.history.borrow_mut(),
+                    &running,
+                    profile,
+                    crate::history::now(),
+                );
+                this.show_import_status(summary, false, cx);
+                this.sync(window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_import_status(&self, status: String, running: bool, cx: &mut Context<Self>) {
+        self.chrome.update(cx, |chrome, cx| {
+            chrome.set_import_status(status, running, cx)
+        });
     }
 
     /// Tells the command bar when the filter lists were last updated.
@@ -1064,8 +1172,10 @@ impl Browser {
             Event::Crashed => {
                 self.reset_devices(tab_id);
                 self.devices_in_use.remove(tab_id);
-                self.chrome
-                    .update(cx, |chrome, cx| chrome.close_page_menu(tab_id, cx));
+                self.chrome.update(cx, |chrome, cx| {
+                    chrome.close_page_menu(tab_id, cx);
+                    chrome.set_link_target(tab_id, "", cx);
+                });
                 self.dismiss_sign_in(tab_id, window, cx);
                 // Never reloaded automatically: it could crash again at once.
                 let Some(tab) = self.state.tab_mut(tab_id) else {
@@ -1209,7 +1319,12 @@ impl Browser {
                 self.on_vim_action(tab_id, *action, window, cx);
                 return;
             }
-            Event::Tooltip(_) | Event::StatusMessage(_) => return,
+            Event::StatusMessage(url) => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_link_target(tab_id, url, cx));
+                return;
+            }
+            Event::Tooltip(_) => return,
             Event::Shown(url) => record_shown(&mut self.shown_urls, tab_id, url),
             event => {
                 if let Event::AddressChanged(url) = event {
@@ -1615,6 +1730,7 @@ impl Browser {
         self.chrome.update(cx, |chrome, cx| {
             chrome.clear_find_result(tab_id, cx);
             chrome.close_page_menu(tab_id, cx);
+            chrome.set_link_target(tab_id, "", cx);
         });
         // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {

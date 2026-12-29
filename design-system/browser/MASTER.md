@@ -114,6 +114,10 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Vim mode label: "Normal" or "Insert" at the bottom left of the active tab's slot, 8 px from its
   edges, on `overlay` with a `line` edge and `radius.small` (`small`, `ink_2`). It takes no clicks.
   Only while Vim mode is on, also in compact mode. No animation.
+- Link target: where the link under the pointer leads, at the same place as the Vim mode label and over it, on
+  the same surface, at most half of the slot wide. The address looks like the one in the page bar.
+  It takes no clicks, and goes to the bottom right if it would cover the link. No animation.
+- Tab rows scroll, and "New tab" stays in view below them. A tab that becomes the active one is scrolled into view.
 - Link hints (`f`, `F` in Vim mode): one label at the top left corner of every link, button and field
   in view, on `overlay` with a `line` edge and `radius.small` (`small`, medium, `ink`, capitals; the
   letters already typed in `ink_3`). They stay inside the card and take no clicks. No animation.
@@ -140,7 +144,10 @@ Page-supplied text is plain text: control and bidi characters removed, at most
 - Settings and first-run screen: one column, `command_bar_width` wide, centred while it fits. The
   page lies on `card` in the content card, the first-run screen on the ground over the window. A
   choice is a neutral `fill_active` without an edge, the others have a `line` edge; the switch is in
-  the focus colour while on. No animation. The settings button is at the right end of the space
+  the focus colour while on. No animation. "Import bookmarks and history" lists a row for each profile
+  found (browser in `row`, `ink`; profile in `caption`, `ink_3`; an Import button), above them the spaces
+  as a choice if there are several, below them how the import went (`caption`, `ink_2`). The first-run
+  screen shows it only if a profile was found. The settings button is at the right end of the space
   switcher.
 - Bookmark indicator: the star in the page bar, outlined when the page is not bookmarked, filled when
   it is (no colour). Ctrl+D or a click toggles it.
@@ -194,7 +201,7 @@ GPUI has no CSS transitions; hover and active fills change instantly. What moves
   closes. An empty name keeps the last one.
 - Settings: Tab moves between the choices and stays on the page, the arrow keys choose (each choice
   is saved at once), Space or Enter flips the switch or presses a button, Esc or Ctrl+W closes. On the
-  first-run screen Enter always starts browsing.
+  first-run screen Enter starts browsing, except on an Import button.
 - Hit areas ≥ 28 px.
 - Reserved shortcuts (caught before a page sees them): Ctrl+L (address), Ctrl+T (new tab),
   Ctrl+W (close tab), Ctrl+Shift+T (reopen closed tab), Ctrl+S (compact), Ctrl+D (bookmark), Ctrl+, (settings), Ctrl+1..9 (space), Ctrl+Tab /
