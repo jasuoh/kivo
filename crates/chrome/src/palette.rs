@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use suvo_model::{Command, HistoryMatch, HistoryRange, Icon, Split, State, Tab, resolve_input};
+use suvo_model::{
+    Command, HistoryMatch, HistoryRange, Icon, Space, Split, State, Tab, resolve_input,
+};
 
 /// Why the command bar was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +98,8 @@ fn names_tab(needle: &str, title: &str, address: &str) -> bool {
 /// Order: what was typed (open it as a URL or search for it; up to [`NAMED_TAB_ROWS`] other tabs
 /// whose title or host starts with it come before a search), matching open tabs of every space, the active space's matching bookmarks, then `history` (the active space's matches,
 /// best first), each URL once, then matching actions, then "Split with …" for the active
-/// space's other tabs when the query starts with "split". An empty query lists the active
+/// space's other tabs when the query starts with "split" (first if it starts with "split with").
+/// An empty query lists the active
 /// space's tabs and all actions. Bookmark and history rows only ever open their URL: page
 /// titles are labels, never commands (Trust).
 ///
@@ -438,8 +441,10 @@ pub fn suggestions(
         }
     }
 
-    if let Some(space) = active.filter(|_| !split)
+    if let Some(space) = active
         && let Some(current) = space.active_tab_id.as_deref()
+        // A split view of two other tabs is not on screen: a new one takes its place.
+        && !in_split(space, current)
         && let Some(rest) = split_query(&needle)
     {
         for tab in space.pinned.iter().chain(&space.tabs) {
@@ -465,9 +470,23 @@ pub fn suggestions(
         }
     }
 
+    // Asked for in full ([`SPLIT_WITH`]), the tabs to split with come before a search for it.
+    // The search stays within reach.
+    if needle == "split with" || needle.starts_with("split with ") {
+        let (mut tabs, rest): (Vec<_>, Vec<_>) = out
+            .into_iter()
+            .partition(|s| matches!(s.command, Command::Split { split: Some(_) }));
+        tabs.truncate(limit.saturating_sub(1));
+        tabs.extend(rest);
+        out = tabs;
+    }
+
     out.truncate(limit);
     out
 }
+
+/// What the split view button types into the command bar.
+pub(crate) const SPLIT_WITH: &str = "Split with ";
 
 /// For a lowercase query that asks for split view (at least "spl": "split", "split with ex",
 /// "split ex"),
@@ -482,7 +501,13 @@ fn split_query(needle: &str) -> Option<&str> {
     }
     let rest = needle.strip_prefix("split")?;
     let rest = rest.trim_start();
-    Some(rest.strip_prefix("with").unwrap_or(rest).trim())
+    Some(rest.strip_prefix("with ").unwrap_or(rest).trim())
+}
+
+/// Whether the tab is one of the two in its space's split view, on screen or not.
+pub(crate) fn in_split(space: &Space, tab_id: &str) -> bool {
+    let split = space.split.as_ref();
+    split.is_some_and(|s| s.left == tab_id || s.right == tab_id)
 }
 
 /// `url` without its user info (`https://bank@evil.example/` shows as
@@ -964,6 +989,42 @@ mod tests {
             s.iter()
                 .all(|s| !matches!(s.command, Command::Split { .. }))
         );
+    }
+
+    #[test]
+    fn split_with_comes_first_and_leaves_the_search_in_reach() {
+        let mut state = state_with_tabs();
+        for n in 0..12 {
+            let input = Some(format!("n{n}.example"));
+            state.apply(Command::NewTab { input }).unwrap();
+        }
+        let rows = |q| suggestions(q, BarMode::Navigate, &state, &[], &palette(), 200, 8);
+        let is_split = |s: &Suggestion| matches!(s.command, Command::Split { .. });
+        let s = rows(SPLIT_WITH);
+        assert_eq!(s.len(), 8);
+        assert!(s[..7].iter().all(is_split) && s[7].kind == SuggestionKind::Search);
+        assert!(is_split(&rows("split with n3")[0]));
+        // A split view of two other tabs is not on screen: it does not matter.
+        let mut hidden = state.clone();
+        hidden.spaces[0].split = Some(Split {
+            left: state.spaces[0].tabs[0].id.clone(),
+            right: state.spaces[0].tabs[1].id.clone(),
+            ratio: 0.5,
+        });
+        let s = suggestions(
+            SPLIT_WITH,
+            BarMode::Navigate,
+            &hidden,
+            &[],
+            &palette(),
+            200,
+            8,
+        );
+        assert!(is_split(&s[0]) && s[0].label != "Leave split view");
+        // Other words are a search.
+        for query in ["split without n3", "split n3", "split"] {
+            assert_eq!(rows(query)[0].kind, SuggestionKind::Search, "{query}");
+        }
     }
 
     #[test]

@@ -181,7 +181,9 @@ const SPLIT_GAP: f32 = 8.0;
 const CARD_EDGE: f32 = 1.0;
 
 /// The controls in the bar on top of a tab's page.
-const PAGE_BAR_KEYS: [&str; 6] = ["back", "forward", "reload", "address", "bookmark", "shield"];
+const PAGE_BAR_KEYS: [&str; 7] = [
+    "back", "forward", "reload", "address", "bookmark", "split", "shield",
+];
 
 /// Ratio change per arrow key on the split view divider.
 const SPLIT_STEP: f64 = 0.05;
@@ -238,7 +240,8 @@ struct Tooltip {
     theme: Theme,
 }
 
-/// What an element shows while the pointer rests on it.
+/// What an element shows while the pointer rests on it. Not while the command bar, a menu or a
+/// panel is open: a click that opened it leaves the pointer on the button.
 fn tooltip<L: Into<SharedString>>(
     label: L,
     theme: &Theme,
@@ -1489,6 +1492,12 @@ fn show_active_row(state: &State, rows: &gpui::ScrollHandle) {
     }
 }
 
+/// The accessible name of a tab in the sidebar.
+fn tab_name(title: &str, in_split: bool) -> String {
+    let split = if in_split { ", in split view" } else { "" };
+    format!("{title}{split}")
+}
+
 fn active_tab(state: &State) -> Option<&Tab> {
     let space = active_space(state);
     let id = space.active_tab_id.as_deref()?;
@@ -1693,7 +1702,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Button)
             .aria_label(label)
-            .tooltip(tooltip(label, t))
+            .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, t)))
             .size(px(size))
             .flex()
             .flex_none()
@@ -1783,6 +1792,8 @@ impl Chrome {
         } else {
             title
         };
+        let in_split = palette::in_split(active_space(&self.state), &tab.id);
+        let on_screen = visible_tab_ids(&self.state).contains(&tab.id);
         let group: SharedString = format!("tab-row-{}", tab.id).into();
         let (row_height, radius, gap) = (t.size.row_height, t.radius.row, t.size.sidebar_padding);
         let close_size = t.size.icon_button - 6.0;
@@ -1811,7 +1822,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Tab)
             .aria_selected(active)
-            .aria_label(title.clone())
+            .aria_label(tab_name(&title, in_split))
             .h(px(row_height))
             .flex_none()
             .w_full()
@@ -1830,6 +1841,8 @@ impl Chrome {
             .when(active, |d| {
                 d.bg(look.active).font_weight(FontWeight::MEDIUM)
             })
+            // The other half of the split view on screen.
+            .when(!active && on_screen, |d| d.bg(look.hover))
             .when(!active, |d| d.hover(move |s| s.bg(look.hover)))
             .border(px(look.ring_width))
             .border_color(gpui::transparent_black())
@@ -1858,6 +1871,19 @@ impl Chrome {
             }))
             .child(favicon)
             .child(div().flex_1().min_w_0().truncate().child(title))
+            .when(in_split, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| format!("tab-split-{index}"))
+                        .flex_none()
+                        .child(
+                            svg()
+                                .path("icons/split.svg")
+                                .size(px(icon))
+                                .text_color(look.ink_3),
+                        ),
+                )
+            })
             .child(
                 div()
                     .id(ElementId::Name(format!("close-{}", tab.id).into()))
@@ -1922,6 +1948,7 @@ impl Chrome {
                 ElementId::Name(format!("spin-{}", tab.id).into()),
                 cx,
             );
+            let in_split = palette::in_split(space, &tab.id);
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             let tile = self.draggable(tile, tab, cx);
             grid = grid.child(
@@ -1936,7 +1963,7 @@ impl Chrome {
                     .track_focus(&handle)
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .aria_label(label.clone())
+                    .aria_label(tab_name(&label, in_split))
                     .w(px(tile_w))
                     .h(px(t.size.pinned_tile_height))
                     .flex()
@@ -1958,7 +1985,9 @@ impl Chrome {
                             inset: true,
                         }])
                     })
-                    .tooltip(tooltip(label.clone(), &t))
+                    .when(!self.overlay_has_keys(), |d| {
+                        d.tooltip(tooltip(label.clone(), &t))
+                    })
                     .border(px(look.ring_width))
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |s| s.border_color(look.ring))
@@ -1970,7 +1999,23 @@ impl Chrome {
                             cx,
                         );
                     }))
-                    .child(favicon),
+                    .relative()
+                    .child(favicon)
+                    .when(in_split, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| format!("pinned-split-{index}"))
+                                .absolute()
+                                .top(px(4.))
+                                .right(px(4.))
+                                .child(
+                                    svg()
+                                        .path("icons/split.svg")
+                                        .size(px(t.size.icon - 4.0))
+                                        .text_color(look.ink_3),
+                                ),
+                        )
+                    }),
             );
         }
         grid
@@ -2137,7 +2182,7 @@ impl Chrome {
                     .role(Role::Tab)
                     .aria_selected(active)
                     .aria_label(label.clone())
-                    .tooltip(tooltip(label, &t))
+                    .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, &t)))
                     .size(px(t.size.icon_button))
                     .flex()
                     .flex_none()
@@ -2375,8 +2420,9 @@ impl Chrome {
     }
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
-    /// pages only) and blocking. A bar narrower than `page_bar_narrow` leaves out back, forward
-    /// and the star, one narrower than half of that all but the address: it needs their room.
+    /// pages only), split view (with another tab in the space) and blocking. A bar narrower than
+    /// `page_bar_narrow` leaves out back, forward, the star and split view, one narrower than half
+    /// of that all but the address: it needs their room.
     fn page_bar(&mut self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let mut tab = tab.clone();
@@ -2426,6 +2472,33 @@ impl Chrome {
             self.page_button(tab, "bookmark", icon, label, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.send_to_page(&id, Command::ToggleBookmark, cx)
+                }))
+        });
+        // Two pages on screen: back to this one. Otherwise the command bar asks for the other tab.
+        let space = active_space(&self.state);
+        let is_split = visible_tab_ids(&self.state).len() > 1;
+        let can_split = space.pinned.len() + space.tabs.len() > 1;
+        let split = (can_split && !narrow).then(|| {
+            let label = if is_split {
+                "Leave split view"
+            } else {
+                "Split view with another tab"
+            };
+            let id = tab.id.clone();
+            self.page_button(tab, "split", "icons/split.svg", label, cx)
+                // The focus stays where it is: closing the command bar gives it back to the page.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if is_split {
+                        this.send_to_page(&id, Command::Split { split: None }, cx);
+                    } else {
+                        this.open_command_bar(BarMode::Navigate, window, cx);
+                        this.input.update(cx, |input, cx| {
+                            input.set_text(palette::SPLIT_WITH, cx);
+                            input.go_to_end(cx);
+                        });
+                        this.suggest(cx);
+                    }
                 }))
         });
         let enabled = self.state.shield.enabled;
@@ -2500,6 +2573,7 @@ impl Chrome {
             .child(nav)
             .child(address)
             .children(bookmark)
+            .children(split)
             .children((!tiny).then_some(shield))
     }
 
@@ -2604,7 +2678,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Button)
             .aria_label(label.clone())
-            .tooltip(tooltip(label, t))
+            .when(!self.overlay_has_keys(), |d| d.tooltip(tooltip(label, t)))
             .size(px(size))
             .flex()
             .flex_none()
