@@ -111,6 +111,11 @@ pub struct Chrome {
     vim_help: Option<VimHelp>,
     /// The open context menu of a page.
     page_menu: Option<PageMenu>,
+    /// The targets of links by the tab that shows them ([`Chrome::set_link_target`]), and whether
+    /// the label is at the right, because it lay over the pointer.
+    link_targets: HashMap<String, (String, bool)>,
+    /// The tab rows, scrolled to the active one when it changes.
+    tab_scroll: gpui::ScrollHandle,
     tab_menu: Option<TabMenu>,
     space_panel: Option<SpacePanel>,
     window: AnyWindowHandle,
@@ -372,6 +377,8 @@ impl Chrome {
             }
         });
         let ground = theme.ground(&active_space(&state).color);
+        let tab_scroll = gpui::ScrollHandle::new();
+        show_active_row(&state, &tab_scroll);
         let mut favicons = HashMap::new();
         decode_favicons(&state, &mut favicons);
         let settings = state
@@ -422,6 +429,8 @@ impl Chrome {
             hints: HashMap::new(),
             vim_help: None,
             page_menu: None,
+            link_targets: HashMap::new(),
+            tab_scroll,
             tab_menu: None,
             space_panel: None,
             window: own_window,
@@ -574,8 +583,20 @@ impl Chrome {
             self.peek.from = 0.0;
         }
         let was_active = active_tab(&self.state).map(|t| t.id.clone());
+        let was_a_row = active_row(&self.state).is_some();
+        if state.active_space_id != self.state.active_space_id {
+            // Another list starts at its top.
+            self.tab_scroll.set_offset(gpui::Point::default());
+        }
         self.state = state;
         self.recolor_space_panel(cx);
+        let visible = visible_tab_ids(&self.state);
+        self.link_targets.retain(|id, _| visible.contains(id));
+        if was_active != active_tab(&self.state).map(|t| t.id.clone())
+            || !was_a_row && active_row(&self.state).is_some()
+        {
+            show_active_row(&self.state, &self.tab_scroll);
+        }
         if let Some(tab) = active_tab(&self.state)
             && was_active.as_deref() != Some(tab.id.as_str())
         {
@@ -1389,6 +1410,20 @@ fn active_space(state: &State) -> &Space {
         .unwrap_or(&state.spaces[0])
 }
 
+/// The active tab's place among the rows; a pinned tab has none.
+fn active_row(state: &State) -> Option<usize> {
+    let space = active_space(state);
+    let active = space.active_tab_id.as_ref();
+    space.tabs.iter().position(|t| Some(&t.id) == active)
+}
+
+/// Scrolls the tab rows until the active tab's is in view.
+fn show_active_row(state: &State, rows: &gpui::ScrollHandle) {
+    if let Some(index) = active_row(state) {
+        rows.scroll_to_item(index);
+    }
+}
+
 fn active_tab(state: &State) -> Option<&Tab> {
     let space = active_space(state);
     let id = space.active_tab_id.as_deref()?;
@@ -1712,6 +1747,7 @@ impl Chrome {
             .aria_selected(active)
             .aria_label(title.clone())
             .h(px(row_height))
+            .flex_none()
             .w_full()
             .px(px(gap))
             .flex()
@@ -1916,6 +1952,10 @@ impl Chrome {
             });
         let mut tabs = div()
             .id("tabs")
+            // "New tab" stays in view below them.
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.tab_scroll)
             .flex()
             .flex_col()
             .gap(px(t.size.row_gap))
@@ -1933,6 +1973,7 @@ impl Chrome {
                 .track_focus(&new_tab_handle)
                 .role(Role::Button)
                 .h(px(t.size.row_height))
+                .flex_none()
                 .px(px(t.size.sidebar_padding))
                 .flex()
                 .items_center()
@@ -2113,7 +2154,6 @@ impl Chrome {
                     }))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(px(t.size.row_gap))
@@ -2170,6 +2210,94 @@ impl Chrome {
         let active = active_tab(&self.state).is_some_and(|a| a.id == tab.id);
         self.icon_button_on(self.look(), handle, key, icon, label)
             .debug_selector(move || format!("{key}{}", if active { "" } else { "-other" }))
+    }
+
+    /// An address in a row, the host set off. The path gives way first, then the start of the host:
+    /// its end tells sites apart.
+    fn address_text(
+        &self,
+        address: &str,
+        host_selector: impl FnOnce() -> String,
+    ) -> [gpui::AnyElement; 3] {
+        let look = self.look();
+        let max = self.theme.size.title_max_chars;
+        let (scheme, host, rest) = address_parts(address);
+        [
+            div()
+                .flex_none()
+                .text_color(look.ink_3)
+                // A link can have any scheme: a long one must not push the host out.
+                .child(plain(scheme, 24))
+                .into_any_element(),
+            div()
+                .debug_selector(host_selector)
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(look.ink)
+                .child(plain(host, usize::MAX))
+                .into_any_element(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(look.ink_3)
+                .child(plain(rest, max))
+                .into_any_element(),
+        ]
+    }
+
+    /// Where the link under the pointer in `tab_id`'s page leads; empty: no link.
+    pub fn set_link_target(&mut self, tab_id: &str, url: &str, cx: &mut Context<Self>) {
+        if url.is_empty() {
+            if self.link_targets.remove(tab_id).is_some() {
+                cx.notify();
+            }
+        } else if visible_tab_ids(&self.state).iter().any(|id| id == tab_id) {
+            let target = (without_userinfo(url), false);
+            if self.link_targets.get(tab_id).map(|(url, _)| url) != Some(&target.0) {
+                self.link_targets.insert(tab_id.to_owned(), target);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The target of a link, at the bottom left of the page, or at the right if it would cover the
+    /// link. The pointer passes through it.
+    fn link_target_view(&self, tab_id: &str, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let (url, right) = self.link_targets.get(tab_id)?;
+        let id = tab_id.to_owned();
+        let t = &self.theme;
+        let label = div()
+            .id("link-target")
+            .debug_selector(|| "link-target".into())
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if let Some((_, right)) = this.link_targets.get_mut(&id).filter(|_| *over) {
+                    *right = !*right;
+                    cx.notify();
+                }
+            }))
+            .absolute()
+            .bottom(px(8.))
+            .map(|d| match right {
+                true => d.right(px(8.)),
+                false => d.left(px(8.)),
+            })
+            // The two places never overlap.
+            .max_w(gpui::relative(0.48))
+            .overflow_hidden()
+            .px(px(8.))
+            .py(px(2.))
+            .flex()
+            .rounded(px(t.radius.small))
+            .bg(t.color.overlay)
+            .border_1()
+            .border_color(self.look().line)
+            .text_size(px(t.font.small))
+            .children(self.address_text(url, || "link-target-host".into()));
+        Some(label.into_any_element())
     }
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
@@ -2248,8 +2376,6 @@ impl Chrome {
                 this.send(Command::SetShield { enabled: !enabled }, cx)
             }));
         let address = self.shown_url(tab);
-        let (scheme, host, rest) = address_parts(&address);
-        let rest = plain(rest, t.size.title_max_chars);
         let handle = self.handle(format!("address:{}", tab.id), cx);
         let id = tab.id.clone();
         let address = div()
@@ -2279,34 +2405,9 @@ impl Chrome {
                     this.open_command_bar(BarMode::Navigate, window, cx)
                 });
             }))
-            // The path gives way first, then the start of the host: its end tells sites apart.
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(look.ink_3)
-                    .child(plain(scheme, t.size.title_max_chars)),
-            )
-            .child(
-                div()
-                    .debug_selector(move || {
-                        format!("address-host{}", if active { "" } else { "-other" })
-                    })
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_start()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(look.ink)
-                    .child(plain(host, usize::MAX)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(look.ink_3)
-                    .child(rest),
-            );
+            .children(self.address_text(&address, move || {
+                format!("address-host{}", if active { "" } else { "-other" })
+            }));
         div()
             .flex_none()
             .w_full()
@@ -2644,6 +2745,7 @@ impl Chrome {
                 })
                 .children(self.hints_view(tab_id))
                 .children(self.vim_label_view(tab_id))
+                .children(self.link_target_view(tab_id, cx))
                 .children(self.find_overlay(tab_id, cx))
                 .children(self.dialog_overlay(tab_id, cx))
                 .children(prompt.take_if(|_| is_active));
@@ -2816,13 +2918,14 @@ impl Chrome {
         let hints = tab
             .filter(|_| split.is_none())
             .and_then(|tab| self.hints_view(&tab.id));
-        let (vim, find, dialog) = match (&split, tab) {
+        let (vim, link, find, dialog) = match (&split, tab) {
             (None, Some(tab)) => (
                 self.vim_label_view(&tab.id),
+                self.link_target_view(&tab.id, cx),
                 self.find_overlay(&tab.id, cx),
                 self.dialog_overlay(&tab.id, cx),
             ),
-            _ => (None, None, None),
+            _ => (None, None, None, None),
         };
         // The pages' area below the bars (`set_views`); its bounds go out as `ContentBounds`.
         let bounds = canvas(
@@ -2861,6 +2964,7 @@ impl Chrome {
                     })
                     .children(hints)
                     .children(vim)
+                    .children(link)
                     .children(find)
                     .children(dialog)
                     .children(prompt);

@@ -17,9 +17,9 @@ use gpui::{
     App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, ExternalPaths, FocusHandle,
     Focusable, GlobalElementId, Hitbox, HitboxBehavior, IntoElement, KeyDownEvent, KeyUpEvent,
-    Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, Style, Subscription, Task,
-    UTF16Selection, Window, div, point, prelude::*, px, relative, size,
+    Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, Style,
+    Subscription, Task, UTF16Selection, Window, div, point, prelude::*, px, relative, size,
 };
 
 use crate::ask::{Answer, Question, Target};
@@ -885,6 +885,22 @@ impl Element for PageElement {
                 let leave = !over && !captured;
                 this.page.mouse_move(x, y, flags, leave);
                 this.hovered = over;
+            });
+        });
+
+        // The pointer left the window without a move outside the page.
+        let entity = self.view.clone();
+        window.on_mouse_event(move |e: &MouseExitEvent, phase, _, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            entity.update(cx, |this, _| {
+                if this.hovered && this.pressed.is_empty() {
+                    let (x, y) = this.local(e.position);
+                    let flags = WebView::mouse_flags(&e.modifiers, None);
+                    this.page.mouse_move(x, y, flags, true);
+                    this.hovered = false;
+                }
             });
         });
 

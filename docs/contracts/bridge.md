@@ -340,7 +340,7 @@ the browser.** Therefore:
   about 40 files), nothing is dropped and a notice says why. A page that files were dropped on is not
   discarded, whatever it did with them.
 - **Spoofing.** Titles, tooltips and status text are stripped of control and bidi characters
-  and length-capped; custom cursors are size-limited; hosts are shown in punycode when mixed
+  and length-capped; the target of a link is shown inside its own page, without user info; custom cursors are size-limited; hosts are shown in punycode when mixed
   scripts could mislead. A popup on `about:blank` written by its opener shows the opener's
   origin (of the frame that opened it) as its label and tile, ignoring the title and favicon
   the opener wrote, until the popup commits another URL. An `about:blank` or `about:srcdoc`

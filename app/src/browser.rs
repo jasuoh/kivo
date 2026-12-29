@@ -730,6 +730,8 @@ impl Browser {
                 if !loaded {
                     // New tab, or CEF has not created the browser yet: a fresh webview.
                     self.pages.remove(&tab_id);
+                    self.chrome
+                        .update(cx, |chrome, cx| chrome.set_link_target(&tab_id, "", cx));
                     self.open_page(&tab_id, &url, window, cx);
                 }
                 self.focus_tab(&tab_id, window, cx);
@@ -1159,8 +1161,10 @@ impl Browser {
             Event::Crashed => {
                 self.reset_devices(tab_id);
                 self.devices_in_use.remove(tab_id);
-                self.chrome
-                    .update(cx, |chrome, cx| chrome.close_page_menu(tab_id, cx));
+                self.chrome.update(cx, |chrome, cx| {
+                    chrome.close_page_menu(tab_id, cx);
+                    chrome.set_link_target(tab_id, "", cx);
+                });
                 self.dismiss_sign_in(tab_id, window, cx);
                 // Never reloaded automatically: it could crash again at once.
                 let Some(tab) = self.state.tab_mut(tab_id) else {
@@ -1304,7 +1308,12 @@ impl Browser {
                 self.on_vim_action(tab_id, *action, window, cx);
                 return;
             }
-            Event::Tooltip(_) | Event::StatusMessage(_) => return,
+            Event::StatusMessage(url) => {
+                self.chrome
+                    .update(cx, |chrome, cx| chrome.set_link_target(tab_id, url, cx));
+                return;
+            }
+            Event::Tooltip(_) => return,
             Event::Shown(url) => record_shown(&mut self.shown_urls, tab_id, url),
             event => {
                 if let Event::AddressChanged(url) = event {
@@ -1709,6 +1718,7 @@ impl Browser {
         self.chrome.update(cx, |chrome, cx| {
             chrome.clear_find_result(tab_id, cx);
             chrome.close_page_menu(tab_id, cx);
+            chrome.set_link_target(tab_id, "", cx);
         });
         // The system's dialog stays open (only the user can close it), but its answer goes nowhere.
         if let Some((_, chooser)) = self.choosing.as_mut().filter(|(tab, _)| tab == tab_id) {

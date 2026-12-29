@@ -2683,6 +2683,177 @@ async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
     assert!(!stale(&mut h, &state));
 }
 
+#[gpui::test]
+async fn the_active_tab_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let urls: Vec<_> = (0..60).map(|n| format!("t{n}.example")).collect();
+    let urls: Vec<_> = urls.iter().map(String::as_str).collect();
+    // The last one is active: visible from the first frame, "New tab" below it too.
+    let mut h = open(state_with_tabs(&urls), cx).await;
+    let height = h.cx.update(|window, _| window.viewport_size().height);
+    let row = |h: &mut Harness<'_>, n: usize| {
+        h.cx.run_until_parked();
+        let selector: &'static str = format!("tab-row-{n}").leak();
+        h.cx.debug_bounds(selector).unwrap()
+    };
+    let new_tab = h.cx.debug_bounds("new-tab").unwrap();
+    assert_eq!(new_tab.size.height, px(32.));
+    assert!(new_tab.bottom() < height);
+    let last = row(&mut h, 59);
+    assert_eq!(last.size.height, px(32.));
+    assert!(last.bottom() <= new_tab.top(), "{last:?} {new_tab:?}");
+    // Ctrl+Tab goes around to the first.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    let first = row(&mut h, 0);
+    assert!(
+        first.top() >= title.bottom() && first.bottom() < height,
+        "{first:?}"
+    );
+    assert!(row(&mut h, 59).top() > height);
+    // The list of another space starts at its top, also while a pinned tab is the active one.
+    h.cx.simulate_keystrokes("ctrl-shift-tab");
+    let mut state = h.state.borrow().clone();
+    let new = Command::NewSpace {
+        name: "Work".into(),
+        color: "#123456".into(),
+        icon: suvo_model::Icon::Work,
+        isolated: true,
+    };
+    state.apply(new).unwrap();
+    for n in 0..60 {
+        let input = Some(format!("w{n}.example"));
+        state.apply(Command::NewTab { input }).unwrap();
+    }
+    let pin = Command::MoveTab {
+        tab_id: state.spaces[1].tabs[59].id.clone(),
+        to_space_id: state.active_space_id.clone(),
+        index: 0,
+        pinned: true,
+    };
+    state.apply(pin).unwrap();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    let first = row(&mut h, 0);
+    assert!(
+        first.top() >= title.bottom() && first.bottom() < height,
+        "{first:?}"
+    );
+    // Unpinned to the end of the list, the active tab is shown there.
+    let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    let above = state.spaces[1].tabs[3].id.clone();
+    let unpin = Command::MoveTab {
+        tab_id: state.spaces[1].pinned[0].id.clone(),
+        to_space_id: state.active_space_id.clone(),
+        index: 59,
+        pinned: false,
+    };
+    state.apply(unpin).unwrap();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let last = row(&mut h, 59);
+    assert!(
+        last.top() >= title.bottom() && last.bottom() < height,
+        "{last:?}"
+    );
+    // Who scrolled away and closes another tab stays there.
+    h.cx.simulate_event(gpui::ScrollEvent {
+        position: last.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(9000.))),
+        ..Default::default()
+    });
+    assert!(row(&mut h, 0).bottom() < height);
+    let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    state.apply(Command::CloseTab { tab_id: above }).unwrap();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let first = row(&mut h, 0);
+    // The pinned tile above the title is gone.
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    assert!(first.top() >= title.bottom(), "{first:?}");
+}
+
+#[gpui::test]
+async fn a_link_under_the_pointer_shows_where_it_leads(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let target = |h: &mut Harness<'_>, id: &str, url: &str| {
+        h.chrome
+            .update(h.cx, |c, cx| c.set_link_target(id, url, cx))
+    };
+    let link = "https://me:secret@shop.example/a/long/path?with=many&more=words".repeat(4);
+    target(&mut h, &ids[1], &link);
+    assert!(shown(&mut h, "link-target"));
+    let (x, y, width, height) = card(&h);
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(label.left()) < x + 20. && f32::from(label.top()) > y + height - 50.);
+    assert!(f32::from(label.size.width) <= width / 2.);
+    // The host is there in full, without the user info.
+    let host = h.cx.debug_bounds("link-target-host").unwrap();
+    assert!(host.size.width > px(40.) && host.right() < label.right());
+    // Under the pointer it would cover the link: it goes to the other side.
+    h.cx.simulate_mouse_move(label.center(), None, Modifiers::none());
+    h.cx.run_until_parked();
+    let moved = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(moved.right()) > x + width - 20., "{moved:?}");
+    // And back.
+    h.cx.simulate_mouse_move(moved.center(), None, Modifiers::none());
+    h.cx.run_until_parked();
+    let back = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(back.left()) < x + 20., "{back:?}");
+    // A made-up scheme does not push the host out.
+    let long = format!("{}://shop.example/", "a".repeat(200));
+    target(&mut h, &ids[1], &long);
+    h.cx.run_until_parked();
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    let host = h.cx.debug_bounds("link-target-host").unwrap();
+    assert!(host.size.width > px(40.) && host.right() < label.right());
+    // Only the page that shows the link takes it away.
+    target(&mut h, &ids[0], "https://behind.example/");
+    target(&mut h, &ids[0], "");
+    assert!(shown(&mut h, "link-target"));
+    target(&mut h, &ids[1], "");
+    assert!(!shown(&mut h, "link-target"));
+    // A page behind shows nothing, and the label goes with its tab.
+    target(&mut h, &ids[0], "https://x.example/");
+    assert!(!shown(&mut h, "link-target"));
+    target(&mut h, &ids[1], "https://x.example/");
+    h.cx.simulate_keystrokes("ctrl-tab ctrl-tab");
+    assert!(!shown(&mut h, "link-target"));
+}
+
+#[gpui::test]
+async fn each_half_of_a_split_shows_its_own_link(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    let split = Some(Split {
+        left: ids[0].clone(),
+        right: ids[1].clone(),
+        ratio: 0.5,
+    });
+    state.apply(Command::Split { split }).unwrap();
+    let mut h = open(state, cx).await;
+    // The left half is not the active one: a click on its link keeps the label.
+    let chrome = h.chrome.clone();
+    chrome.update(h.cx, |c, cx| {
+        c.set_link_target(&ids[0], "https://x.example/", cx)
+    });
+    chrome.update(h.cx, |_, cx| cx.emit(activate(&ids[0])));
+    assert!(shown(&mut h, "link-target"));
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    let left = h.cx.debug_bounds("split-left").unwrap();
+    assert!(left.contains(&label.center()));
+    // Out of the split, the hidden half's label does not wait for it to come back.
+    chrome.update(h.cx, |c, cx| {
+        c.set_link_target(&ids[0], "", cx);
+        c.set_link_target(&ids[1], "https://y.example/", cx);
+    });
+    assert!(shown(&mut h, "link-target"));
+    let split = h.state.borrow().spaces[0].split.clone();
+    chrome.update(h.cx, |_, cx| cx.emit(Command::Split { split: None }));
+    h.cx.run_until_parked();
+    chrome.update(h.cx, |_, cx| cx.emit(Command::Split { split }));
+    assert!(!shown(&mut h, "link-target"));
+}
+
 fn right_click(h: &mut Harness<'_>, selector: &'static str) {
     let at = h.cx.debug_bounds(selector).expect(selector).center();
     h.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
