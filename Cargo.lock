@@ -5590,6 +5590,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui",
  "gpui_platform",
+ "serde_json",
  "suvo-chrome",
  "suvo-model",
  "suvo-shield",

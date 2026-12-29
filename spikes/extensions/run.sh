@@ -28,7 +28,7 @@ python3 -I -m http.server "$port" --bind 127.0.0.1 --directory "$root/spikes/ext
 http=$!
 sleep 1
 XDG_DATA_HOME="$out/data" "$bin" "http://127.0.0.1:$port/$page" \
-  --load-extension="$ext" ${NO_SANDBOX:+--no-sandbox} > "$out/browser.log" 2>&1 &
+  --extension="$ext" ${NO_SANDBOX:+--no-sandbox} > "$out/browser.log" 2>&1 &
 pid=$!
 sleep "$secs"
 import -window root "$out/screen.png"

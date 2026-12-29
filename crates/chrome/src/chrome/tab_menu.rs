@@ -144,9 +144,11 @@ impl Chrome {
         }
     }
 
-    /// Closes the menu before the app carries out what the user asked for elsewhere.
-    pub fn close_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes the menu of a tab and the panel of a space, before the app carries out what the user
+    /// asked for elsewhere.
+    pub fn close_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_tab_menu(None, window, cx);
+        self.close_space_panel(window, cx);
     }
 
     pub(super) fn finish_tab_menu(

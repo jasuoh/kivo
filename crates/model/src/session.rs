@@ -70,7 +70,8 @@ impl State {
     /// - a storage id that is not a UUID (it names a folder) or that was seen before is replaced
     ///   by a new one: a separate space never shares another's logins (#10);
     /// - remembered answers about camera and microphone without a storage in use, for something that
-    ///   is no web origin, or for a site seen before are dropped.
+    ///   is no web origin, or for a site seen before are dropped;
+    /// - an extension whose folder is no full path, has a comma or was seen before is dropped.
     fn sanitize(&mut self) {
         let mut space_ids = HashSet::new();
         self.spaces.retain(|s| space_ids.insert(s.id.clone()));
@@ -133,6 +134,7 @@ impl State {
                 space.split = None;
             }
         }
+        self.sanitize_extensions();
         self.drop_unused_site_devices();
         let mut sites = HashSet::new();
         self.site_devices.retain(|s| {

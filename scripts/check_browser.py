@@ -292,7 +292,9 @@ class Site(http.server.ThreadingHTTPServer):
 class Browser:
     """The browser on a fresh profile whose tabs show `pages`, the first one active."""
 
-    def __init__(self, args, tmp: Path, site: Site, pages: list[str], storage: str | None):
+    def __init__(self, args, tmp: Path, site: Site, pages: list[str], storage: str | None,
+                 state: dict = {}):
+        """`state` adds to the session."""
         self.site = site
         self.args = args
         self.home = tmp / "home"
@@ -317,13 +319,14 @@ class Browser:
             space["storage"] = storage
         self.session_file.write_text(json.dumps(
             {"activeSpaceId": "space", "compact": False, "spaces": spaces,
-             "shield": {"enabled": True, "blockedOnActiveTab": 0}}))
+             "shield": {"enabled": True, "blockedOnActiveTab": 0}} | state))
         env = self.env = dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(tmp / "data"),
                    XDG_CONFIG_HOME=str(self.home / ".config"), DATA_DIR=str(tmp / "lists"),
                    GOOGLE_API_KEY="check-browser", SUVO_RELEASES_URL=f"{base}/releases")
         self.start(args)
 
     def start(self, args) -> None:
+        """Starts the browser; again on the same profile after `stop`."""
         with self.log.open("ab") as log:
             self.process = subprocess.Popen([args.binary, *args.extra], env=self.env, stdout=log,
                                             stderr=log, start_new_session=True)
@@ -706,8 +709,8 @@ def leave(browser: Browser, site: Site) -> None:
 def origin(browser: Browser, site: Site) -> None:
     browser.wait("the page never opened", lambda: site.count("/beat/origin?visible"), 60)
     browser.click_until("the popup never opened", lambda: site.count("/beat/blank?visible"))
-    # Its page runs before its tab is there: Ctrl+Tab would have no other tab to go to.
-    browser.wait("the popup got no tab", lambda: len(browser.space()["tabs"]) == 2)
+    # The popup's page runs before its tab is there: Ctrl+Tab would find the opener alone.
+    browser.wait("the popup's tab is not on screen", lambda: site.count("/beat/origin?hidden"))
     browser.key("ctrl+Tab")
     site.hits.clear()
     browser.wait("the opener is not on screen", lambda: site.count("/beat/origin?visible"))
