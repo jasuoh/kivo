@@ -577,7 +577,7 @@ impl Chrome {
             self.peek.from = 0.0;
         }
         let was_active = active_tab(&self.state).map(|t| t.id.clone());
-        let was_at = active_row(&self.state);
+        let was_a_row = active_row(&self.state).is_some();
         if state.active_space_id != self.state.active_space_id {
             // Another list starts at its top.
             self.tab_scroll.set_offset(gpui::Point::default());
@@ -587,7 +587,7 @@ impl Chrome {
         let visible = visible_tab_ids(&self.state);
         self.link_targets.retain(|id, _| visible.contains(id));
         if was_active != active_tab(&self.state).map(|t| t.id.clone())
-            || was_at != active_row(&self.state)
+            || !was_a_row && active_row(&self.state).is_some()
         {
             show_active_row(&self.state, &self.tab_scroll);
         }

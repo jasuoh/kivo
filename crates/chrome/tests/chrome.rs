@@ -2671,6 +2671,7 @@ async fn the_active_tab_is_scrolled_into_view(cx: &mut TestAppContext) {
     );
     // Unpinned to the end of the list, the active tab is shown there.
     let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    let above = state.spaces[1].tabs[3].id.clone();
     let unpin = Command::MoveTab {
         tab_id: state.spaces[1].pinned[0].id.clone(),
         to_space_id: state.active_space_id.clone(),
@@ -2684,6 +2685,20 @@ async fn the_active_tab_is_scrolled_into_view(cx: &mut TestAppContext) {
         last.top() >= title.bottom() && last.bottom() < height,
         "{last:?}"
     );
+    // Who scrolled away and closes another tab stays there.
+    h.cx.simulate_event(gpui::ScrollEvent {
+        position: last.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(9000.))),
+        ..Default::default()
+    });
+    assert!(row(&mut h, 0).bottom() < height);
+    let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    state.apply(Command::CloseTab { tab_id: above }).unwrap();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let first = row(&mut h, 0);
+    // The pinned tile above the title is gone.
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    assert!(first.top() >= title.bottom(), "{first:?}");
 }
 
 #[gpui::test]
