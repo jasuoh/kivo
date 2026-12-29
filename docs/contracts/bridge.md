@@ -358,7 +358,8 @@ the browser.** Therefore:
 - **Service workers.** The shield also checks the requests a service worker makes. They belong to
   no page, so no tab counts them.
 - **Blocking off for a site.** The page's address in the tab decides, not the frame that asks: an
-  embedded frame of such a site is blocked as before on other pages. A service worker has no page:
+  embedded frame of such a site is blocked as before on other pages. A document without
+  an address of its own (an empty popup the site wrote into) counts as its opener's. A service worker has no page:
   its own origin counts. `ClearBrowsingData` empties the list, and its question says so.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a

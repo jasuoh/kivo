@@ -550,6 +550,31 @@ pub fn navigation_pending(
     }
 }
 
+/// What shows the tab's site with its new blocking. A reload brings back the page that committed, so
+/// not while the tab names another one: that one is on its way and follows the new setting, or it
+/// never came (a download, "Stay") and is asked for again.
+pub fn reload_for_shield(
+    state: &State,
+    committed: &HashMap<String, String>,
+    has_page: bool,
+    tab_id: String,
+) -> Effect {
+    let mut tabs = state
+        .spaces
+        .iter()
+        .flat_map(|s| s.pinned.iter().chain(&s.tabs));
+    match tabs.find(|t| t.id == tab_id) {
+        Some(tab) if navigation_pending(state, committed, has_page, &tab_id) => match tab.loading {
+            true => Effect::SendState,
+            false => Effect::Load {
+                url: tab.url.clone(),
+                tab_id,
+            },
+        },
+        _ => Effect::Reload { tab_id },
+    }
+}
+
 /// Keeps `hidden_since` to the pages that are hidden now: a page that is hidden and has no entry
 /// starts its clock at `now`, a visible page or a page that is gone (closed, discarded) loses its
 /// entry, so a page shown and hidden again starts over.
@@ -1621,6 +1646,28 @@ mod tests {
             })
             .unwrap();
         assert_eq!(committed[tab], "https://b.example/");
+    }
+
+    #[test]
+    fn blocking_changed_for_a_site_shows_that_site() {
+        let (mut state, ids) = with_tabs(&["https://a.example/"]);
+        let tab_id = ids[0].clone();
+        let mut committed = HashMap::from([(tab_id.clone(), "https://a.example/".to_owned())]);
+        let effect = |state: &State, committed: &HashMap<_, _>| {
+            reload_for_shield(state, committed, true, ids[0].clone())
+        };
+        let reload = Effect::Reload {
+            tab_id: tab_id.clone(),
+        };
+        assert_eq!(effect(&state, &committed), reload);
+        // Typed, and still loading.
+        committed.insert(tab_id.clone(), "https://before.example/".into());
+        state.tab_mut(&tab_id).unwrap().loading = true;
+        assert_eq!(effect(&state, &committed), Effect::SendState);
+        // It never came.
+        state.tab_mut(&tab_id).unwrap().loading = false;
+        let url = "https://a.example/".to_owned();
+        assert_eq!(effect(&state, &committed), Effect::Load { tab_id, url });
     }
 
     #[test]

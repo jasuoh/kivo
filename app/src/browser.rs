@@ -38,9 +38,10 @@ use crate::tabs::{
     devices_in_use, dialog_request, discard_threshold, discarded_tabs, ends_download_page,
     fullscreen_on_screen, images_to_release, navigation_pending, notification_click,
     opened_only_to_download, opener_is_open, page_may_close, page_urls, record_page_event,
-    record_shown, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
-    show_committed_url, shows_openers_page, sign_in_outdated, sign_in_request, space_keeps_storage,
-    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    record_shown, reload_for_shield, reopen_url, retain_open_tabs, revived_tab, session_state,
+    should_discard, show_committed_url, shows_openers_page, sign_in_outdated, sign_in_request,
+    space_keeps_storage, tabs_to_open, tabs_with_new_storage, track_hidden, upload_label,
+    visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -713,6 +714,13 @@ impl Browser {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
         }
+        let effect = match (&user_command, effect) {
+            (Command::SetSiteShield { .. }, Effect::Reload { tab_id }) => {
+                let has_page = self.pages.contains_key(&tab_id);
+                reload_for_shield(&self.state, &self.committed, has_page, tab_id)
+            }
+            (_, effect) => effect,
+        };
         // A user navigation in a tab whose page waits on a dialog cancels the dialog first:
         // the page cannot hold its tab (the navigation would wait on the dialog otherwise).
         if let Effect::Load { tab_id, .. }
@@ -729,22 +737,6 @@ impl Browser {
         }
         // Before a page is loaded again because of it.
         self.sync_shield();
-        let effect = match effect {
-            // The new page is on its way, and follows the new setting. Loading the tab again would
-            // bring the last page back.
-            Effect::Reload { tab_id }
-                if matches!(user_command, Command::SetSiteShield { .. })
-                    && navigation_pending(
-                        &self.state,
-                        &self.committed,
-                        self.pages.contains_key(&tab_id),
-                        &tab_id,
-                    ) =>
-            {
-                Effect::SendState
-            }
-            effect => effect,
-        };
         match effect {
             Effect::SendState => {}
             // The webviews sit in the chrome's content slots; GPUI lays them out there.
