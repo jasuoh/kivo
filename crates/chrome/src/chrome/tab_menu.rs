@@ -52,12 +52,13 @@ fn entries(state: &State, tab: &Tab) -> Vec<Entry> {
     };
     let pin = if pinned { "Unpin tab" } else { "Pin tab" };
     let mut out = vec![entry(0, pin, move_to(space, !pinned))];
-    match (&space.split, &space.active_tab_id) {
-        (Some(split), _) if split.left == tab.id || split.right == tab.id => {
+    match &space.active_tab_id {
+        _ if palette::in_split(space, &tab.id) => {
             let leave = Choice::Run(Command::Split { split: None });
             out.push(entry(0, "Leave split view", leave));
         }
-        (None, Some(active)) if *active != tab.id => {
+        // A split view of two other tabs is not on screen: this one takes its place.
+        Some(active) if *active != tab.id && !palette::in_split(space, active) => {
             let split = Some(Split {
                 left: active.clone(),
                 right: tab.id.clone(),

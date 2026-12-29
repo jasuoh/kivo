@@ -1524,14 +1524,34 @@ async fn typing_after_the_split_button_finds_the_other_tab(cx: &mut TestAppConte
 
 #[gpui::test]
 async fn a_new_split_view_replaces_one_that_is_not_on_screen(cx: &mut TestAppContext) {
-    let mut state = state_with_tabs(&["a.example", "b.example", "c.example"]);
+    let mut state = state_with_tabs(&["a.example", "b.example", "c.example", "d.example"]);
     let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
     state.apply(split(&ids[0], &ids[1], 0.5)).unwrap();
     state.apply(activate(&ids[2])).unwrap();
+    // A pinned tab carries the sign too.
+    let pin = Command::MoveTab {
+        tab_id: ids[0].clone(),
+        to_space_id: state.active_space_id.clone(),
+        index: 0,
+        pinned: true,
+    };
+    state.apply(pin).unwrap();
     let mut h = open(state, cx).await;
+    assert!(shown(&mut h, "pinned-split-0"));
+    // The menu of another tab offers it, as the button does.
+    right_click(&mut h, "tab-row-2");
+    click(&mut h, "tab-menu-1".into());
+    assert_eq!(h.user_commands(), [split(&ids[2], &ids[3], 0.5)]);
+}
+
+#[gpui::test]
+async fn the_split_button_leaves_the_focus_where_it_was(cx: &mut TestAppContext) {
+    let state = state_with_tabs(&["a.example", "b.example"]);
+    let mut h = open(state, cx).await;
+    let focused = h.cx.update(|window, cx| window.focused(cx));
     click(&mut h, "split".into());
-    h.cx.simulate_keystrokes("enter");
-    assert_eq!(h.user_commands(), [split(&ids[2], &ids[0], 0.5)]);
+    h.cx.simulate_keystrokes("escape");
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), focused);
 }
 
 #[gpui::test]
@@ -1589,6 +1609,7 @@ async fn a_narrow_half_keeps_room_for_its_address(cx: &mut TestAppContext) {
     assert!(h.bounds("address-host").size.width > px(40.));
     assert!(h.cx.debug_bounds("reload").is_some() && h.cx.debug_bounds("shield").is_some());
     assert!(h.cx.debug_bounds("back").is_none() && h.cx.debug_bounds("bookmark").is_none());
+    assert!(h.cx.debug_bounds("split").is_none());
     // In a very small window the address stays alone.
     h.cx.simulate_resize(gpui::size(px(800.), px(600.)));
     h.cx.run_until_parked();
@@ -1652,6 +1673,23 @@ async fn in_split_view_the_page_keys_go_to_the_half_whose_bar_has_the_focus(
         assert_eq!(h.user_commands(), [activate(owner), command], "{key}");
         h.sent.borrow_mut().clear();
     }
+    // The split view button is in the bar too, and a new state leaves the focus on it.
+    click(&mut h, "bookmark".into());
+    h.cx.simulate_keystrokes("tab");
+    let focused = h.cx.update(|window, cx| window.focused(cx));
+    let mut state = h.state.borrow().clone();
+    let owner = state.spaces[0].active_tab_id.clone().unwrap();
+    state.tab_mut(&owner).unwrap().title = "Another title".into();
+    *h.state.borrow_mut() = state.clone();
+    h.cx.update(|_, cx| {
+        h.chrome
+            .update(cx, |chrome, cx| chrome.set_state(state, cx))
+    });
+    h.cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(h.cx.update(|window, cx| window.focused(cx)), focused);
+    h.sent.borrow_mut().clear();
+    h.cx.simulate_keystrokes("f5");
+    assert_eq!(h.user_commands(), [activate(&owner), Command::Reload]);
 }
 
 #[gpui::test]

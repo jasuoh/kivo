@@ -181,7 +181,9 @@ const SPLIT_GAP: f32 = 8.0;
 const CARD_EDGE: f32 = 1.0;
 
 /// The controls in the bar on top of a tab's page.
-const PAGE_BAR_KEYS: [&str; 6] = ["back", "forward", "reload", "address", "bookmark", "shield"];
+const PAGE_BAR_KEYS: [&str; 7] = [
+    "back", "forward", "reload", "address", "bookmark", "split", "shield",
+];
 
 /// Ratio change per arrow key on the split view divider.
 const SPLIT_STEP: f64 = 0.05;
@@ -1490,6 +1492,12 @@ fn show_active_row(state: &State, rows: &gpui::ScrollHandle) {
     }
 }
 
+/// The accessible name of a tab in the sidebar.
+fn tab_name(title: &str, in_split: bool) -> String {
+    let split = if in_split { ", in split view" } else { "" };
+    format!("{title}{split}")
+}
+
 fn active_tab(state: &State) -> Option<&Tab> {
     let space = active_space(state);
     let id = space.active_tab_id.as_deref()?;
@@ -1784,10 +1792,7 @@ impl Chrome {
         } else {
             title
         };
-        let in_split = active_space(&self.state)
-            .split
-            .as_ref()
-            .is_some_and(|s| s.left == tab.id || s.right == tab.id);
+        let in_split = palette::in_split(active_space(&self.state), &tab.id);
         let on_screen = visible_tab_ids(&self.state).contains(&tab.id);
         let group: SharedString = format!("tab-row-{}", tab.id).into();
         let (row_height, radius, gap) = (t.size.row_height, t.radius.row, t.size.sidebar_padding);
@@ -1817,11 +1822,7 @@ impl Chrome {
             .track_focus(&handle)
             .role(Role::Tab)
             .aria_selected(active)
-            .aria_label(if in_split {
-                format!("{title}, in split view")
-            } else {
-                title.clone()
-            })
+            .aria_label(tab_name(&title, in_split))
             .h(px(row_height))
             .flex_none()
             .w_full()
@@ -1947,6 +1948,7 @@ impl Chrome {
                 ElementId::Name(format!("spin-{}", tab.id).into()),
                 cx,
             );
+            let in_split = palette::in_split(space, &tab.id);
             let tile = div().id(ElementId::Name(format!("pinned-{}", tab.id).into()));
             let tile = self.draggable(tile, tab, cx);
             grid = grid.child(
@@ -1961,7 +1963,7 @@ impl Chrome {
                     .track_focus(&handle)
                     .role(Role::Tab)
                     .aria_selected(active)
-                    .aria_label(label.clone())
+                    .aria_label(tab_name(&label, in_split))
                     .w(px(tile_w))
                     .h(px(t.size.pinned_tile_height))
                     .flex()
@@ -1997,7 +1999,23 @@ impl Chrome {
                             cx,
                         );
                     }))
-                    .child(favicon),
+                    .relative()
+                    .child(favicon)
+                    .when(in_split, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| format!("pinned-split-{index}"))
+                                .absolute()
+                                .top(px(4.))
+                                .right(px(4.))
+                                .child(
+                                    svg()
+                                        .path("icons/split.svg")
+                                        .size(px(t.size.icon - 4.0))
+                                        .text_color(look.ink_3),
+                                ),
+                        )
+                    }),
             );
         }
         grid
@@ -2402,8 +2420,8 @@ impl Chrome {
     }
 
     /// The bar on top of a page: back, forward and reload, the address, the bookmark star (web
-    /// pages only) and blocking. A bar narrower than `page_bar_narrow` leaves out back, forward
-    /// and the star, one narrower than half of that all but the address: it needs their room.
+    /// pages only), split view (with another tab in the space) and blocking. A bar narrower than
+    /// `page_bar_narrow` leaves out back, forward, the star and split view, one narrower than half of that all but the address: it needs their room.
     fn page_bar(&mut self, tab: &Tab, width: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let mut tab = tab.clone();
