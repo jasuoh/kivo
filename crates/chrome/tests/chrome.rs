@@ -4321,3 +4321,90 @@ async fn blocking_goes_off_for_a_site_and_comes_back_in_the_settings(cx: &mut Te
     click(&mut h, "shield".into());
     assert_eq!(h.user_commands().last(), Some(&everywhere(true)));
 }
+
+#[gpui::test]
+async fn downloads_fold_away_and_a_new_one_brings_them_back(cx: &mut TestAppContext) {
+    let mut h = open(State::default(), cx).await;
+    assert!(!shown(&mut h, "toggle-downloads"), "nothing to show");
+    let file = |id, received| {
+        let mut file = Download::new(id, "a.pdf", "http://a.example", "/d/a.pdf".into());
+        let total = Some(10);
+        file.state = DownloadState::InProgress { received, total };
+        file
+    };
+    set_downloads(&mut h, vec![file(1, 1)]);
+    assert!(shown(&mut h, "downloads") && !shown(&mut h, "downloads-progress"));
+    click(&mut h, "toggle-downloads".into());
+    assert!(!shown(&mut h, "downloads") && shown(&mut h, "downloads-progress"));
+    // How far one of unknown size is, nobody knows; it does not hide how far the other is.
+    let mut unknown = file(1, 1);
+    unknown.state = DownloadState::InProgress {
+        received: 5,
+        total: None,
+    };
+    set_downloads(&mut h, vec![unknown]);
+    assert!(!shown(&mut h, "downloads") && !shown(&mut h, "downloads-progress"));
+    // It goes on: still folded.
+    let mut done = file(1, 10);
+    set_downloads(&mut h, vec![file(1, 5)]);
+    assert!(!shown(&mut h, "downloads"));
+    done.state = DownloadState::Complete;
+    set_downloads(&mut h, vec![done.clone()]);
+    assert!(!shown(&mut h, "downloads") && !shown(&mut h, "downloads-progress"));
+    set_downloads(&mut h, vec![file(2, 0), done.clone()]);
+    assert!(shown(&mut h, "downloads"));
+    click(&mut h, "toggle-downloads".into());
+    let mut failed = file(2, 5);
+    failed.state = DownloadState::Failed;
+    set_downloads(&mut h, vec![failed, done]);
+    assert!(shown(&mut h, "downloads"), "a failure is not hidden");
+    // Unless it is too old for the list.
+    let mut many: Vec<_> = (1..=6).rev().map(|id| file(id, 1)).collect();
+    set_downloads(&mut h, many.clone());
+    click(&mut h, "toggle-downloads".into());
+    many[5].state = DownloadState::Failed;
+    set_downloads(&mut h, many);
+    assert!(!shown(&mut h, "downloads"));
+}
+
+#[gpui::test]
+async fn the_downloads_button_leaves_the_keys_with_the_page(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let mut file = Download::new(1, "a.pdf", "http://a.example", "/d/a.pdf".into());
+    file.state = DownloadState::InProgress {
+        received: 1000,
+        total: Some(u64::MAX),
+    };
+    let mut second = file.clone();
+    second.id = 2;
+    set_downloads(&mut h, vec![second, file]);
+    let page = h.cx.update(|_, cx| cx.focus_handle());
+    h.cx.update(|window, cx| window.focus(&page, cx));
+    click(&mut h, "toggle-downloads".into());
+    assert!(h.cx.update(|window, _| page.is_focused(window)));
+    assert!(shown(&mut h, "downloads-progress"));
+    assert!(a11y(&mut h).contains("Downloads, 2 running"));
+}
+
+#[gpui::test]
+async fn many_spaces_wrap_and_push_no_button_out_of_the_sidebar(cx: &mut TestAppContext) {
+    let mut state = State::default();
+    for i in 1..9 {
+        let mut space = state.spaces[0].clone();
+        space.id = format!("s{i}");
+        state.spaces.push(space);
+    }
+    let mut h = open(state, cx).await;
+    let file = Download::new(1, "a.pdf", "http://a.example", "/d/a.pdf".into());
+    set_downloads(&mut h, vec![file]);
+    let (first, last) = (h.bounds("space-0"), h.bounds("space-8"));
+    assert!(last.top() >= first.bottom());
+    for button in ["space-8", "toggle-downloads", "open-settings"] {
+        let right = f32::from(h.bounds(button).right());
+        assert!(
+            right <= Theme::default().size.sidebar_width,
+            "{button}: {right}"
+        );
+    }
+}

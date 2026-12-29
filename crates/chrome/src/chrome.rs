@@ -133,6 +133,8 @@ pub struct Chrome {
     import: ImportList,
     /// This run's downloads, newest first ([`Chrome::set_downloads`]).
     downloads: Vec<Download>,
+    /// The panel with them is folded away behind its button.
+    downloads_folded: bool,
     /// The prompts of pages ([`prompt`]).
     prompts: Prompts,
     /// Tabs whose page uses the camera or the microphone ([`Chrome::set_devices_in_use`]).
@@ -459,6 +461,7 @@ impl Chrome {
             filter_lists: String::new(),
             import: ImportList::default(),
             downloads: Vec::new(),
+            downloads_folded: false,
             prompts,
             devices_in_use: Vec::new(),
             _subscriptions: [subscription, interceptor, activation]
@@ -789,9 +792,20 @@ impl Chrome {
     }
 
     /// The downloads panel's entries, newest first (#100); the panel shows the newest few and
-    /// hides while the list is empty. Actions come back as [`DownloadAction`]s.
+    /// hides while the list is empty. A new download unfolds it, and one that
+    /// failed. Actions come back as [`DownloadAction`]s.
     pub fn set_downloads(&mut self, downloads: Vec<Download>, cx: &mut Context<Self>) {
         if self.downloads != downloads {
+            let newest = downloads.first().map(|d| d.id);
+            // Only those the panel shows.
+            let failed = |all: &[Download]| {
+                let shown = all.iter().take(DOWNLOADS_SHOWN);
+                shown.filter(|d| d.state == DownloadState::Failed).count()
+            };
+            let started = newest.is_some() && newest != self.downloads.first().map(|d| d.id);
+            if started || failed(&downloads) > failed(&self.downloads) {
+                self.downloads_folded = false;
+            }
             self.downloads = downloads;
             cx.notify();
         }
@@ -1679,7 +1693,7 @@ impl Chrome {
         &mut self,
         key: &'static str,
         icon: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let handle = self.handle(key, cx);
@@ -2146,7 +2160,10 @@ impl Chrome {
 
         let mut switcher = div()
             .id("spaces")
+            .flex_1()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(2.))
             .role(Role::TabList)
@@ -2230,9 +2247,13 @@ impl Chrome {
             )
             .debug_selector(|| "open-settings".into())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)));
-        switcher = switcher
-            .child(new_space)
-            .child(div().flex_1())
+        let downloads = (!self.downloads.is_empty()).then(|| self.downloads_toggle(cx));
+        let foot = div()
+            .flex()
+            .items_end()
+            .gap(px(2.))
+            .child(switcher.child(new_space))
+            .children(downloads)
             .child(settings);
 
         div()
@@ -2271,7 +2292,7 @@ impl Chrome {
                     .child(tabs)
                     .child(new_tab),
             )
-            .when(!self.downloads.is_empty(), |d| {
+            .when(!self.downloads.is_empty() && !self.downloads_folded, |d| {
                 d.child(div().h(px(1.)).bg(look.line))
                     .child(self.downloads_panel(cx))
             })
@@ -2290,7 +2311,7 @@ impl Chrome {
                 },
             )
             .child(div().h(px(1.)).bg(look.line))
-            .child(switcher)
+            .child(foot)
             .children(pin_zone)
     }
 
@@ -2721,6 +2742,65 @@ impl Chrome {
             .focus_visible(move |s| s.border_color(look.ring))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(action)))
             .child(svg().path(icon).size(px(icon_size)).text_color(look.ink_2))
+    }
+
+    /// Folds the downloads panel away and back. While folded, a line shows how far they are.
+    fn downloads_toggle(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let folded = self.downloads_folded;
+        let mut running = 0;
+        // Of those whose size is known. The sizes are what servers claim: no integer sum.
+        let (mut done, mut all) = (0., 0.);
+        for d in &self.downloads {
+            if let DownloadState::InProgress { received, total } = d.state {
+                running += 1;
+                if let Some(total) = total.filter(|t| *t > 0) {
+                    done += received.min(total) as f64;
+                    all += total as f64;
+                }
+            }
+        }
+        let fraction = (folded && all > 0.).then(|| (done / all) as f32);
+        let label = if folded {
+            "Show downloads"
+        } else {
+            "Hide downloads"
+        };
+        let name = match running {
+            0 => "Downloads".to_owned(),
+            n => format!("Downloads, {n} running"),
+        };
+        let look = self.ground_look();
+        let icon_size = self.theme.size.icon;
+        self.icon_button("toggle-downloads", "icons/download.svg", label, cx)
+            .debug_selector(|| "toggle-downloads".into())
+            .aria_label(name)
+            .aria_expanded(!folded)
+            // A click leaves the keys with the page.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .relative()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.downloads_folded = !this.downloads_folded;
+                cx.notify();
+            }))
+            .when_some(fraction, |d, fraction| {
+                d.child(
+                    div()
+                        .debug_selector(|| "downloads-progress".into())
+                        .absolute()
+                        .bottom_0()
+                        .w(px(icon_size))
+                        .h(px(2.))
+                        .rounded(px(1.))
+                        .bg(look.line)
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction))
+                                .rounded(px(1.))
+                                .bg(look.ink_2),
+                        ),
+                )
+            })
     }
 
     /// The sidebar's downloads panel: file name, status and origin, a progress line while
