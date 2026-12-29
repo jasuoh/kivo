@@ -21,8 +21,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Free disk space
-        # Preinstalled SDKs we never use (~20 GB).
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        # Preinstalled SDKs we never use (~20 GB). It takes up to three minutes: not worth waiting for.
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,45 +52,16 @@ jobs:
         run: cargo test --workspace
       - name: Build the browser
         run: cargo build -p suvo
-      - name: Network check (no host the user did not ask for)
-        # GPUI needs a Vulkan driver: Mesa's software one. Ubuntu 24.04 blocks the user namespaces
-        # of Chromium's sandbox by default; allow them, so the check runs with the sandbox on.
-        run: |
-          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers xdotool xvfb
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_network.py target/debug/suvo
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_network.py --idle 60 --extension scripts/extension target/debug/suvo
-      - name: Extensions in Developer mode (against a local server)
-        run: |
-          xvfb-run -a -s "-screen 0 1280x800x24 -noreset" python3 scripts/check_extensions.py target/debug/suvo
       - name: Blur hint (needs an X server)
-        run: xvfb-run -a cargo test --workspace --lib blur -- --ignored
-      - name: Filter list update (against a local server)
         run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_filter_update.py target/debug/suvo
-      - name: Sign-in prompt (against a local server)
+          sudo apt-get install -y --no-install-recommends xvfb
+          xvfb-run -a cargo test --workspace --lib blur -- --ignored
+      - name: Checks in the real browser (against local servers)
+        # GPUI needs a Vulkan driver: Mesa's software one. The file dialog and the notifications come
+        # from the portal. Ubuntu 24.04 blocks the user namespaces of Chromium's sandbox by default;
+        # allow them, so the checks run with the sandbox on.
         run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_sign_in.py target/debug/suvo
-      - name: Context menu (against a local server)
-        run: |
-          sudo apt-get install -y --no-install-recommends xclip
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_context_menu.py target/debug/suvo
-      - name: Import from other browsers (sample profiles)
-        run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_import.py target/debug/suvo
-      - name: Camera and microphone (fake devices, against a local server)
-        run: |
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_devices.py target/debug/suvo
-      - name: Files dropped into a page (against a local server)
-        run: |
-          sudo apt-get install -y --no-install-recommends python3-xlib
-          xvfb-run -a -s "-screen 0 1280x800x24" python3 scripts/check_drop.py target/debug/suvo
-      - name: Tabs, downloads, crashes and uploads in the real browser
-        # The file dialog comes from the portal, which dbus-run-session starts on its own bus.
-        run: |
-          sudo apt-get install -y --no-install-recommends dbus xdg-desktop-portal xdg-desktop-portal-gtk xdg-utils
-          xvfb-run -a -s "-screen 0 1280x800x24 -noreset" dbus-run-session -- python3 scripts/check_browser.py --need-portal target/debug/suvo
-      - name: Notifications (against a local server and the desktop portal)
-        run: |
-          sudo apt-get install -y --no-install-recommends python3-dbus python3-gi
-          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python3 scripts/check_notifications.py target/debug/suvo
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers xdotool \
+            xclip xdg-utils python3-xlib dbus xdg-desktop-portal xdg-desktop-portal-gtk python3-dbus python3-gi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          scripts/check_all.sh target/debug/suvo

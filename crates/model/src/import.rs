@@ -8,7 +8,7 @@ use crate::apply::{ModelError, new_id};
 use crate::input::{is_web_url, loadable_url};
 use crate::types::{Bookmark, State};
 
-/// An import adds bookmarks to a space only up to this many: they are part of the session file.
+/// An import adds bookmarks to a space only up to this many: they are part of the bookmarks file.
 pub const MAX_BOOKMARKS: usize = 10_000;
 
 /// Longer addresses are not imported.
