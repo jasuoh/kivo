@@ -4293,3 +4293,31 @@ async fn the_command_bar_leads_to_the_import(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("down enter");
     assert!(shown(&mut h, "settings"));
 }
+
+#[gpui::test]
+async fn blocking_goes_off_for_a_site_and_comes_back_in_the_settings(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["www.a.example"]), cx).await;
+    h.cx.simulate_accessibility_activation();
+    let set = |enabled| Command::SetSiteShield {
+        site: "a.example".into(),
+        enabled,
+    };
+    assert!(a11y(&mut h).contains("blocked. Click to turn this off on a.example"));
+    click(&mut h, "shield".into());
+    assert_eq!(h.user_commands(), [set(false)]);
+    assert!(a11y(&mut h).contains("not blocked on a.example. Click"));
+    click(&mut h, "shield".into());
+    assert_eq!(h.user_commands().last(), Some(&set(true)));
+    click(&mut h, "shield".into());
+    h.cx.simulate_keystrokes("ctrl-,");
+    click(&mut h, "block-again-0".into());
+    assert_eq!(h.user_commands().last(), Some(&set(true)));
+    assert!(!shown(&mut h, "block-again-0"));
+    click(&mut h, "blocking".into());
+    let everywhere = |enabled| Command::SetShield { enabled };
+    assert_eq!(h.user_commands().last(), Some(&everywhere(false)));
+    h.cx.simulate_keystrokes("escape");
+    assert!(a11y(&mut h).contains("not blocked anywhere. Click"));
+    click(&mut h, "shield".into());
+    assert_eq!(h.user_commands().last(), Some(&everywhere(true)));
+}

@@ -2,6 +2,7 @@
 //! checked on CEF's IO thread for each request, and the cosmetic CSS injected into every frame
 //! on load.
 
+use std::collections::HashSet;
 use std::sync::RwLock;
 use std::time::Duration;
 
@@ -9,6 +10,8 @@ use cef::*;
 use suvo_shield::{Decision, Shield};
 
 static SHIELD: RwLock<Option<Shield>> = RwLock::new(None);
+/// The sites whose pages the user turned blocking off for.
+static OFF_SITES: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 
 /// Installs the shield every page uses from now on. Without one nothing is blocked.
 pub fn set_shield(shield: Shield) {
@@ -20,6 +23,23 @@ pub fn set_shield_enabled(enabled: bool) {
     if let Some(shield) = SHIELD.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
         shield.set_enabled(enabled);
     }
+}
+
+/// Turns blocking off for the pages of these sites ([`suvo_model::shield_site`]), and on again for
+/// every other. A page notices when it is loaded again.
+pub fn set_shield_off_sites(sites: &[String]) {
+    let sites = (!sites.is_empty()).then(|| sites.iter().cloned().collect());
+    *OFF_SITES.write().unwrap_or_else(|e| e.into_inner()) = sites;
+}
+
+/// Whether the user turned blocking off for the site of this page: the one in the address bar, not
+/// a frame in it.
+pub(crate) fn is_off_for(page_url: &str) -> bool {
+    let guard = OFF_SITES.read().unwrap_or_else(|e| e.into_inner());
+    let Some(sites) = guard.as_ref() else {
+        return false;
+    };
+    suvo_model::shield_site(page_url).is_some_and(|site| sites.contains(&site))
 }
 
 /// The decision for one request. `source_url` is the page that makes it; empty for a main-frame
@@ -74,6 +94,9 @@ wrap_resource_request_handler! {
                 return ReturnValue::CONTINUE;
             };
             let url = CefString::from(&request.url()).to_string();
+            if is_off_for(&self.initiator) {
+                return ReturnValue::CONTINUE;
+            }
             match check(&url, &self.initiator, request.resource_type()) {
                 Decision::Allow => ReturnValue::CONTINUE,
                 Decision::Redirect(clean) => {
@@ -270,6 +293,23 @@ mod tests {
         );
         assert_eq!(cosmetic_script("https://example.org/"), None);
         set_shield_enabled(true);
+    }
+
+    #[test]
+    fn blocking_is_off_for_the_pages_of_a_site() {
+        assert!(!is_off_for("https://off.example/"));
+        set_shield_off_sites(&["off.example".into()]);
+        assert!(is_off_for("https://www.off.example/a") && is_off_for("http://off.example:81/"));
+        for url in [
+            "https://on.example/",
+            "https://mail.off.example/",
+            "about:blank",
+            "",
+        ] {
+            assert!(!is_off_for(url), "{url}");
+        }
+        set_shield_off_sites(&[]);
+        assert!(!is_off_for("https://off.example/"));
     }
 
     #[test]

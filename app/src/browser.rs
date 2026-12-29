@@ -136,6 +136,8 @@ pub struct Browser {
     /// The tabs whose page uses the camera or the microphone now.
     devices_in_use: HashMap<String, Devices>,
     shield_enabled: bool,
+    /// [`suvo_model::ShieldState::off_sites`] as the pages use them.
+    shield_off_sites: Vec<String>,
     session: Session,
     /// The local history; the chrome's command bar searches it.
     history: Rc<RefCell<History>>,
@@ -312,7 +314,9 @@ impl Browser {
             async {}
         });
         suvo_webview::set_shield_enabled(state.shield.enabled);
+        suvo_webview::set_shield_off_sites(&state.shield.off_sites);
         let mut this = Self {
+            shield_off_sites: state.shield.off_sites.clone(),
             shield_enabled: state.shield.enabled,
             state,
             chrome,
@@ -723,6 +727,8 @@ impl Browser {
                 self.focus_tab(tab_id, window, cx);
             }
         }
+        // Before a page is loaded again because of it.
+        self.sync_shield();
         match effect {
             Effect::SendState => {}
             // The webviews sit in the chrome's content slots; GPUI lays them out there.
@@ -1888,6 +1894,18 @@ impl Browser {
         self.on_command(command, window, cx);
     }
 
+    fn sync_shield(&mut self) {
+        let shield = &self.state.shield;
+        if shield.enabled != self.shield_enabled {
+            self.shield_enabled = shield.enabled;
+            suvo_webview::set_shield_enabled(self.shield_enabled);
+        }
+        if shield.off_sites != self.shield_off_sites {
+            self.shield_off_sites = shield.off_sites.clone();
+            suvo_webview::set_shield_off_sites(&self.shield_off_sites);
+        }
+    }
+
     /// After every change: webviews for the visible tabs, the shield, the chrome, focus and the
     /// session.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1969,10 +1987,7 @@ impl Browser {
                 .update(cx, |chrome, cx| chrome.set_fullscreen(on, cx));
         }
 
-        if self.state.shield.enabled != self.shield_enabled {
-            self.shield_enabled = self.state.shield.enabled;
-            suvo_webview::set_shield_enabled(self.shield_enabled);
-        }
+        self.sync_shield();
         let active = visible.iter().find(|id| self.state_active(id)).cloned();
         self.state.shield.blocked_on_active_tab = active
             .and_then(|id| self.blocked.get(&id).copied())

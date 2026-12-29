@@ -138,6 +138,7 @@ impl Default for State {
             compact: false,
             spaces: vec![space],
             shield: ShieldState {
+                off_sites: Vec::new(),
                 enabled: true,
                 blocked_on_active_tab: 0,
             },
@@ -368,6 +369,21 @@ impl State {
                 self.shield.enabled = enabled;
                 Ok(Effect::SendState)
             }
+            Command::SetSiteShield { site, enabled } => {
+                self.shield.off_sites.retain(|s| *s != site);
+                if !enabled {
+                    self.shield.off_sites.push(site.clone());
+                }
+                // The user turns it off because the page on screen is broken.
+                let shown = self.active_tab_id().ok().filter(|id| {
+                    self.tab_mut(id)
+                        .is_some_and(|t| crate::shield_site(&t.url) == Some(site))
+                });
+                Ok(match shown {
+                    Some(tab_id) => Effect::Reload { tab_id },
+                    None => Effect::SendState,
+                })
+            }
             Command::ToggleBookmark => {
                 let tab_id = self.active_tab_id()?;
                 let space = self.active_space_mut();
@@ -429,6 +445,8 @@ impl State {
                 }
                 self.shared_storage = Some(new_id());
                 self.drop_unused_site_devices();
+                // They tell where the user was.
+                self.shield.off_sites.clear();
                 Ok(Effect::SendState)
             }
             Command::SetDeveloperMode { enabled } => {

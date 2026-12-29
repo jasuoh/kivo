@@ -30,6 +30,7 @@ fn example() -> State {
         }],
         shield: ShieldState {
             enabled: true,
+            off_sites: Vec::new(),
             blocked_on_active_tab: 12,
         },
         protected_content: false,

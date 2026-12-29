@@ -357,6 +357,9 @@ the browser.** Therefore:
   opened on such a popup it is empty, because Enter on that origin would leave the popup.
 - **Service workers.** The shield also checks the requests a service worker makes. They belong to
   no page, so no tab counts them.
+- **Blocking off for a site.** The page's address in the tab decides, not the frame that asks: an
+  embedded frame of such a site is blocked as before on other pages. A service worker has no page:
+  its own origin counts. `ClearBrowsingData` empties the list.
 - **Collapsing blocked elements.** When the shield blocks an image, frame, object, media or
   plugin request, the app runs a script in the frame that holds the element (the parent of a
   blocked `<iframe>`) that hides the elements loading that URL, as uBlock Origin does, and stops
@@ -368,7 +371,7 @@ the browser.** Therefore:
 ## State (model → chrome)
 
 `suvo_model::State` is the single source of truth: `active_space_id`, `compact`, `spaces`,
-`shield` (`enabled`, `blocked_on_active_tab`), `protected_content`, `new_versions` and `security_updates`
+`shield` (`enabled`, `off_sites`, `blocked_on_active_tab`), `protected_content`, `new_versions` and `security_updates`
 (bools, saved only when true), `glass` (bool, default `true`, saved only when false: the desktop
 shows faintly through the window ground), `shared_storage`, `onboarding` (the first-run screen is
 open; true only for a profile without a readable session), `developer_mode` (bool; off is Everyday mode, which
@@ -422,6 +425,7 @@ toast. On `Ok(effect)` the app executes the `Effect` on the webviews and the chr
 | `Print` | — | the active tab, through the system's print dialog; one dialog at a time |
 | `OpenDevTools` | — | DevTools for the active tab |
 | `SetShield` | `enabled` | for the whole browser |
+| `SetSiteShield` | `site`, `enabled` | for the pages of one site (`shield_site`: the host without `www.`, on any port, in every space) and all their frames; the active tab is loaded again if it shows the site |
 | `ToggleBookmark` | — | bookmark or unbookmark the active tab; `http(s)` only, else `NotBookmarkable` |
 | `SetHistory` | `enabled` | history on or off for the active space |
 | `ClearHistory` | `range` (`lastHour`, `lastDay`, `all`) | for the active space |

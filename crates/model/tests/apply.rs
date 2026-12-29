@@ -1182,3 +1182,47 @@ fn clearing_history_or_site_data_or_deleting_the_space_forgets_its_closed_tabs()
     assert_eq!(deleted, [true, false, true]);
     assert_eq!(left(&|_| Command::ClearBrowsingData), [false; 3]);
 }
+
+#[test]
+fn blocking_goes_off_for_one_site() {
+    let mut state = State::default();
+    let open = |state: &mut State, url: &str| {
+        let input = Some(url.to_owned());
+        state.apply(Command::NewTab { input }).unwrap();
+        state.spaces[0].active_tab_id.clone().unwrap()
+    };
+    let tab = open(&mut state, "https://www.a.example/page");
+    let set = |site: &str, enabled| Command::SetSiteShield {
+        site: site.into(),
+        enabled,
+    };
+    let reload = Ok(Effect::Reload { tab_id: tab });
+    assert_eq!(state.apply(set("a.example", false)), reload);
+    assert_eq!(state.apply(set("a.example", false)), reload);
+    assert_eq!(state.shield.off_sites, ["a.example"]);
+    // Not on screen: nothing to load again.
+    assert_eq!(state.apply(set("b.example", false)), Ok(Effect::SendState));
+    assert_eq!(state.shield.off_sites, ["a.example", "b.example"]);
+    assert_eq!(state.apply(set("a.example", true)), reload);
+    assert_eq!(state.shield.off_sites, ["b.example"]);
+    assert!(state.shield.enabled);
+    state.apply(Command::ClearBrowsingData).unwrap();
+    assert!(state.shield.off_sites.is_empty());
+}
+
+#[test]
+fn a_shield_site_is_the_host_without_www() {
+    let site = |url: &str| suvo_model::shield_site(url);
+    for (url, expected) in [
+        ("https://www.a.example/x?y", "a.example"),
+        ("http://A.example:8080/", "a.example"),
+        ("https://mail.a.example/", "mail.a.example"),
+        ("http://127.0.0.1:3000/", "127.0.0.1"),
+        ("http://[::1]:3000/", "[::1]"),
+    ] {
+        assert_eq!(site(url).as_deref(), Some(expected), "{url}");
+    }
+    for url in ["about:blank", "data:text/html,x", "file:///tmp/x", ""] {
+        assert_eq!(site(url), None, "{url}");
+    }
+}

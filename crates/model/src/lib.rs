@@ -24,7 +24,7 @@ pub use history::{History, HistoryMatch, MAX_HISTORY_AGE_SECS, MAX_HISTORY_VISIT
 pub use import::{
     Added, ImportSource, ImportedBookmark, ImportedVisit, MAX_BOOKMARKS, MAX_IMPORTED_URL_BYTES,
 };
-pub use input::{SearchEngine, is_web_url, loadable_url, origin, resolve_input};
+pub use input::{SearchEngine, is_web_url, loadable_url, origin, resolve_input, shield_site};
 pub use protected::ProtectedContentPrompts;
 pub use releases::{newer_version, release_page};
 pub use session::{Loaded, Repair};

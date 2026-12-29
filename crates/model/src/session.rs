@@ -224,6 +224,10 @@ impl State {
         }
         self.sanitize_extensions();
         self.drop_unused_site_devices();
+        let mut off = HashSet::new();
+        self.shield.off_sites.retain(|s| {
+            crate::shield_site(&format!("http://{s}")).as_ref() == Some(s) && off.insert(s.clone())
+        });
         let mut sites = HashSet::new();
         self.site_devices.retain(|s| {
             is_web_url(&s.origin)
