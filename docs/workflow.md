@@ -240,6 +240,7 @@ workflows run and put the results into the PR:
 | Extensions, windows Chromium opens by itself | `cargo build -p suvo`, then `scripts/check_extensions.py`, and `scripts/check_network.py --extension scripts/extension` |
 | Sign-in prompt (HTTP authentication) | `cargo build -p suvo`, then `scripts/check_sign_in.py` |
 | Context menu of a page | `cargo build -p suvo`, then `scripts/check_context_menu.py` |
+| Import from other browsers | `cargo build -p suvo`, then `scripts/check_import.py` |
 | Camera and microphone, prompts of a page | `cargo build -p suvo`, then `scripts/check_devices.py` |
 | Files dropped into a page | `cargo build -p suvo`, then `scripts/check_drop.py` |
 | Notifications | `cargo build -p suvo`, then `scripts/check_notifications.py` (its header has the command) |

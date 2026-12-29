@@ -7,13 +7,14 @@
 //! such replaced lines behind. A line that does not parse (a crash during
 //! an append) is skipped on load and the file is rewritten without it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::import::{Added, ImportedVisit, imported_title, imported_url};
 use crate::input::{is_web_url, loadable_url};
 use crate::session::write_atomic;
 use crate::types::State;
@@ -210,6 +211,63 @@ impl History {
         }
         self.replaced += 1;
         self.append(&visit)
+    }
+
+    /// Adds visits from another browser (#101) that the space does not have yet: the newest first,
+    /// up to [`MAX_HISTORY_VISITS`], so they never push out a visit that is already here. Visits
+    /// older than [`MAX_HISTORY_AGE_SECS`] or in the future are ignored. On an error nothing is added.
+    pub fn import(
+        &mut self,
+        space_id: &str,
+        mut visits: Vec<ImportedVisit>,
+        now: u64,
+    ) -> io::Result<Added> {
+        let oldest = now.saturating_sub(MAX_HISTORY_AGE_SECS);
+        visits.retain(|v| (oldest..=now).contains(&v.at));
+        visits.sort_by_key(|v| std::cmp::Reverse(v.at));
+        let mut result = Added::default();
+        let mut new = Vec::new();
+        let mut seen = HashSet::new();
+        let before: HashSet<(String, u64)> = self
+            .visits
+            .iter()
+            .filter(|v| v.space == space_id)
+            .map(|v| (v.url.clone(), v.at))
+            .collect();
+        for visit in visits {
+            let Some(url) = imported_url(&visit.url) else {
+                continue;
+            };
+            let key = (url.clone(), visit.at);
+            if seen.contains(&key) {
+                continue;
+            }
+            if before.contains(&key) {
+                result.known += 1;
+            } else if self.visits.len() + new.len() >= MAX_HISTORY_VISITS {
+                result.over_limit += 1;
+            } else {
+                new.push(Visit {
+                    space: space_id.to_owned(),
+                    url,
+                    title: imported_title(&visit.title),
+                    at: visit.at,
+                });
+            }
+            seen.insert(key);
+        }
+        if new.is_empty() {
+            return Ok(result);
+        }
+        result.added = new.len();
+        let old = self.visits.clone();
+        self.visits.extend(new);
+        self.visits.sort_by_key(|v| v.at);
+        if let Err(error) = self.rewrite() {
+            self.visits = old;
+            return Err(error);
+        }
+        Ok(result)
     }
 
     /// Deletes the space's visits at or after `since` (all of them with `None`).

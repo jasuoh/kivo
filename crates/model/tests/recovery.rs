@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use suvo_model::{Bookmark, Command, Icon, Loaded, State};
@@ -82,7 +83,7 @@ fn two_spaces() -> State {
         input: Some(url.into()),
     };
     state.apply(tab("https://one.example/")).unwrap();
-    state.spaces[0].bookmarks = vec![mark("a")];
+    state.spaces[0].bookmarks = vec![mark("a")].into();
     let space = Command::NewSpace {
         name: "Work".into(),
         color: "#112233".into(),
@@ -91,7 +92,7 @@ fn two_spaces() -> State {
     };
     state.apply(space).unwrap();
     state.apply(tab("https://two.example/")).unwrap();
-    state.spaces[1].bookmarks = vec![mark("b")];
+    state.spaces[1].bookmarks = vec![mark("b")].into();
     state
 }
 
@@ -182,7 +183,7 @@ fn bookmarks_have_their_own_file_and_are_written_only_when_they_change() {
     assert_eq!(bytes, b"untouched");
 
     let written = state.clone();
-    state.spaces[0].bookmarks.push(mark("c"));
+    Arc::make_mut(&mut state.spaces[0].bookmarks).push(mark("c"));
     profile.save(&state, Some(&written));
     assert_eq!(profile.load().state, state);
 }
@@ -198,7 +199,7 @@ fn bookmarks_of_an_older_session_move_to_the_new_file() {
     });
     let loaded = profile.load();
     assert!(!loaded.damaged);
-    state.spaces[0].bookmarks.push(mark("new"));
+    Arc::make_mut(&mut state.spaces[0].bookmarks).push(mark("new"));
     assert_eq!(loaded.state, state);
     // Safe on the disk before the browser goes on.
     assert!(
@@ -237,7 +238,7 @@ fn damaged_bookmarks_come_back_from_the_newest_copy() {
     // Five starts, each with one more bookmark.
     for n in 0..5 {
         let written = state.clone();
-        state.spaces[0].bookmarks.push(mark(&format!("n{n}")));
+        Arc::make_mut(&mut state.spaces[0].bookmarks).push(mark(&format!("n{n}")));
         profile.save(&state, (n > 0).then_some(&written));
         profile.load();
         profile.load();
@@ -262,8 +263,8 @@ fn damaged_bookmarks_come_back_from_the_newest_copy() {
     });
     let loaded = profile.load();
     assert!(loaded.damaged);
-    assert_eq!(loaded.state.spaces[0].bookmarks, [mark("latest")]);
-    assert_eq!(loaded.state.spaces[1].bookmarks, [mark("b")]);
+    assert_eq!(loaded.state.spaces[0].bookmarks[..], [mark("latest")]);
+    assert_eq!(loaded.state.spaces[1].bookmarks[..], [mark("b")]);
 }
 
 #[test]
@@ -291,7 +292,7 @@ fn bookmarks_of_a_space_the_session_lacks_go_to_no_other_space_but_to_the_backup
     for first in [vec![mark("a")], vec![]] {
         let profile = Profile::new();
         let mut state = two_spaces();
-        state.spaces[0].bookmarks = first;
+        state.spaces[0].bookmarks = first.into();
         profile.save(&state, None);
         profile.load();
         profile.edit("session.json", |json| {
@@ -330,7 +331,7 @@ fn a_crash_between_the_two_writes_costs_only_the_last_change() {
     profile.save(&state, None);
     let old = fs::read(profile.path("session.json")).unwrap();
     let written = state.clone();
-    state.spaces[0].bookmarks.push(mark("c"));
+    Arc::make_mut(&mut state.spaces[0].bookmarks).push(mark("c"));
     state.compact = true;
     profile.save(&state, Some(&written));
     fs::write(profile.path("session.json"), old).unwrap();
@@ -364,7 +365,7 @@ fn a_copy_that_cannot_be_written_costs_no_older_one() {
     profile.load();
     let copy = fs::read(profile.path("bookmarks.json.copy")).unwrap();
     let written = state.clone();
-    state.spaces[0].bookmarks.push(mark("c"));
+    Arc::make_mut(&mut state.spaces[0].bookmarks).push(mark("c"));
     profile.save(&state, Some(&written));
     fs::create_dir(profile.path("bookmarks.json.copy.tmp")).unwrap();
     for _ in 0..3 {

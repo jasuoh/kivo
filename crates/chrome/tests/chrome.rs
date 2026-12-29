@@ -11,11 +11,11 @@ use gpui::{
 };
 use suvo_chrome::{
     Chrome, DeviceReply, DialogKind, DialogReply, DialogRequest, DownloadAction, ExitFullscreen,
-    FindAction, FindKind, Hint, NotificationReply, PROMPT_INPUT_DELAY, PageMenuAction,
-    PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
+    FindAction, FindKind, Hint, ListImportSources, NotificationReply, PROMPT_INPUT_DELAY,
+    PageMenuAction, PageMenuItem, PageMenuReply, ProtectedContentReply, Theme, VimLabel, in_memory,
 };
 use suvo_model::downloads::{Download, DownloadState};
-use suvo_model::{Command, ExtensionInfo, PageAccess, SearchEngine, State, Zoom};
+use suvo_model::{Command, ExtensionInfo, ImportSource, PageAccess, SearchEngine, State, Zoom};
 use suvo_model::{DeviceUse, Devices, Split};
 
 struct Harness<'a> {
@@ -2683,6 +2683,177 @@ async fn the_vim_help_closes_with_a_change_of_tab(cx: &mut TestAppContext) {
     assert!(!stale(&mut h, &state));
 }
 
+#[gpui::test]
+async fn the_active_tab_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let urls: Vec<_> = (0..60).map(|n| format!("t{n}.example")).collect();
+    let urls: Vec<_> = urls.iter().map(String::as_str).collect();
+    // The last one is active: visible from the first frame, "New tab" below it too.
+    let mut h = open(state_with_tabs(&urls), cx).await;
+    let height = h.cx.update(|window, _| window.viewport_size().height);
+    let row = |h: &mut Harness<'_>, n: usize| {
+        h.cx.run_until_parked();
+        let selector: &'static str = format!("tab-row-{n}").leak();
+        h.cx.debug_bounds(selector).unwrap()
+    };
+    let new_tab = h.cx.debug_bounds("new-tab").unwrap();
+    assert_eq!(new_tab.size.height, px(32.));
+    assert!(new_tab.bottom() < height);
+    let last = row(&mut h, 59);
+    assert_eq!(last.size.height, px(32.));
+    assert!(last.bottom() <= new_tab.top(), "{last:?} {new_tab:?}");
+    // Ctrl+Tab goes around to the first.
+    h.cx.simulate_keystrokes("ctrl-tab");
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    let first = row(&mut h, 0);
+    assert!(
+        first.top() >= title.bottom() && first.bottom() < height,
+        "{first:?}"
+    );
+    assert!(row(&mut h, 59).top() > height);
+    // The list of another space starts at its top, also while a pinned tab is the active one.
+    h.cx.simulate_keystrokes("ctrl-shift-tab");
+    let mut state = h.state.borrow().clone();
+    let new = Command::NewSpace {
+        name: "Work".into(),
+        color: "#123456".into(),
+        icon: suvo_model::Icon::Work,
+        isolated: true,
+    };
+    state.apply(new).unwrap();
+    for n in 0..60 {
+        let input = Some(format!("w{n}.example"));
+        state.apply(Command::NewTab { input }).unwrap();
+    }
+    let pin = Command::MoveTab {
+        tab_id: state.spaces[1].tabs[59].id.clone(),
+        to_space_id: state.active_space_id.clone(),
+        index: 0,
+        pinned: true,
+    };
+    state.apply(pin).unwrap();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    let first = row(&mut h, 0);
+    assert!(
+        first.top() >= title.bottom() && first.bottom() < height,
+        "{first:?}"
+    );
+    // Unpinned to the end of the list, the active tab is shown there.
+    let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    let above = state.spaces[1].tabs[3].id.clone();
+    let unpin = Command::MoveTab {
+        tab_id: state.spaces[1].pinned[0].id.clone(),
+        to_space_id: state.active_space_id.clone(),
+        index: 59,
+        pinned: false,
+    };
+    state.apply(unpin).unwrap();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let last = row(&mut h, 59);
+    assert!(
+        last.top() >= title.bottom() && last.bottom() < height,
+        "{last:?}"
+    );
+    // Who scrolled away and closes another tab stays there.
+    h.cx.simulate_event(gpui::ScrollEvent {
+        position: last.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(9000.))),
+        ..Default::default()
+    });
+    assert!(row(&mut h, 0).bottom() < height);
+    let mut state = chrome.read_with(h.cx, |chrome, _| chrome.state().clone());
+    state.apply(Command::CloseTab { tab_id: above }).unwrap();
+    h.cx.update(|_, cx| chrome.update(cx, |chrome, cx| chrome.set_state(state, cx)));
+    let first = row(&mut h, 0);
+    // The pinned tile above the title is gone.
+    let title = h.cx.debug_bounds("space-title").unwrap();
+    assert!(first.top() >= title.bottom(), "{first:?}");
+}
+
+#[gpui::test]
+async fn a_link_under_the_pointer_shows_where_it_leads(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example", "b.example"]), cx).await;
+    let ids = tab_ids(&h);
+    let target = |h: &mut Harness<'_>, id: &str, url: &str| {
+        h.chrome
+            .update(h.cx, |c, cx| c.set_link_target(id, url, cx))
+    };
+    let link = "https://me:secret@shop.example/a/long/path?with=many&more=words".repeat(4);
+    target(&mut h, &ids[1], &link);
+    assert!(shown(&mut h, "link-target"));
+    let (x, y, width, height) = card(&h);
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(label.left()) < x + 20. && f32::from(label.top()) > y + height - 50.);
+    assert!(f32::from(label.size.width) <= width / 2.);
+    // The host is there in full, without the user info.
+    let host = h.cx.debug_bounds("link-target-host").unwrap();
+    assert!(host.size.width > px(40.) && host.right() < label.right());
+    // Under the pointer it would cover the link: it goes to the other side.
+    h.cx.simulate_mouse_move(label.center(), None, Modifiers::none());
+    h.cx.run_until_parked();
+    let moved = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(moved.right()) > x + width - 20., "{moved:?}");
+    // And back.
+    h.cx.simulate_mouse_move(moved.center(), None, Modifiers::none());
+    h.cx.run_until_parked();
+    let back = h.cx.debug_bounds("link-target").unwrap();
+    assert!(f32::from(back.left()) < x + 20., "{back:?}");
+    // A made-up scheme does not push the host out.
+    let long = format!("{}://shop.example/", "a".repeat(200));
+    target(&mut h, &ids[1], &long);
+    h.cx.run_until_parked();
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    let host = h.cx.debug_bounds("link-target-host").unwrap();
+    assert!(host.size.width > px(40.) && host.right() < label.right());
+    // Only the page that shows the link takes it away.
+    target(&mut h, &ids[0], "https://behind.example/");
+    target(&mut h, &ids[0], "");
+    assert!(shown(&mut h, "link-target"));
+    target(&mut h, &ids[1], "");
+    assert!(!shown(&mut h, "link-target"));
+    // A page behind shows nothing, and the label goes with its tab.
+    target(&mut h, &ids[0], "https://x.example/");
+    assert!(!shown(&mut h, "link-target"));
+    target(&mut h, &ids[1], "https://x.example/");
+    h.cx.simulate_keystrokes("ctrl-tab ctrl-tab");
+    assert!(!shown(&mut h, "link-target"));
+}
+
+#[gpui::test]
+async fn each_half_of_a_split_shows_its_own_link(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example", "b.example"]);
+    let ids: Vec<_> = state.spaces[0].tabs.iter().map(|t| t.id.clone()).collect();
+    let split = Some(Split {
+        left: ids[0].clone(),
+        right: ids[1].clone(),
+        ratio: 0.5,
+    });
+    state.apply(Command::Split { split }).unwrap();
+    let mut h = open(state, cx).await;
+    // The left half is not the active one: a click on its link keeps the label.
+    let chrome = h.chrome.clone();
+    chrome.update(h.cx, |c, cx| {
+        c.set_link_target(&ids[0], "https://x.example/", cx)
+    });
+    chrome.update(h.cx, |_, cx| cx.emit(activate(&ids[0])));
+    assert!(shown(&mut h, "link-target"));
+    let label = h.cx.debug_bounds("link-target").unwrap();
+    let left = h.cx.debug_bounds("split-left").unwrap();
+    assert!(left.contains(&label.center()));
+    // Out of the split, the hidden half's label does not wait for it to come back.
+    chrome.update(h.cx, |c, cx| {
+        c.set_link_target(&ids[0], "", cx);
+        c.set_link_target(&ids[1], "https://y.example/", cx);
+    });
+    assert!(shown(&mut h, "link-target"));
+    let split = h.state.borrow().spaces[0].split.clone();
+    chrome.update(h.cx, |_, cx| cx.emit(Command::Split { split: None }));
+    h.cx.run_until_parked();
+    chrome.update(h.cx, |_, cx| cx.emit(Command::Split { split }));
+    assert!(!shown(&mut h, "link-target"));
+}
+
 fn right_click(h: &mut Harness<'_>, selector: &'static str) {
     let at = h.cx.debug_bounds(selector).expect(selector).center();
     h.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -3667,4 +3838,155 @@ async fn a_screen_reader_removes_a_site_and_the_focus_stays_in_the_settings(
     h.cx.simulate_keystrokes("escape");
     h.cx.run_until_parked();
     assert!(h.cx.update(|window, _| page.is_focused(window)));
+}
+
+fn sources(names: &[&str]) -> Vec<ImportSource> {
+    let source = |name: &&str| ImportSource {
+        id: format!("id-{name}"),
+        browser: (*name).into(),
+        profile: format!("{name} profile"),
+    };
+    names.iter().map(source).collect()
+}
+
+fn set_sources(h: &mut Harness<'_>, names: &[&str]) {
+    let sources = sources(names);
+    h.chrome
+        .update(h.cx, |c, cx| c.set_import_sources(sources, cx));
+}
+
+fn import(name: &str, space_id: &str) -> Command {
+    Command::Import {
+        source_id: format!("id-{name}"),
+        space_id: space_id.into(),
+    }
+}
+
+#[gpui::test]
+async fn the_settings_import_from_a_found_browser(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let asked = Rc::new(RefCell::new(0));
+    let count = asked.clone();
+    let chrome = h.chrome.clone();
+    h.cx.update(|_, cx| {
+        cx.subscribe(&chrome, move |_, _: &ListImportSources, _| {
+            *count.borrow_mut() += 1
+        })
+        .detach()
+    });
+    h.cx.run_until_parked();
+    assert_eq!(*asked.borrow(), 0, "nobody looks before the settings open");
+    h.cx.simulate_keystrokes("ctrl-,");
+    h.cx.run_until_parked();
+    assert_eq!(*asked.borrow(), 1);
+    assert!(shown(&mut h, "import") && !shown(&mut h, "import-0"));
+    set_sources(&mut h, &["Chrome", "Firefox"]);
+    // One space: nothing to choose.
+    assert!(shown(&mut h, "import-1") && !shown(&mut h, "import-space-0"));
+    click(&mut h, "import-1".into());
+    // By keyboard: mode, engine, security updates, new versions, then the first source.
+    h.cx.simulate_keystrokes("shift-tab enter");
+    let space = h.state.borrow().active_space_id.clone();
+    assert_eq!(
+        h.user_commands(),
+        [import("Firefox", &space), import("Chrome", &space)]
+    );
+    assert!(shown(&mut h, "settings"), "they stay open");
+}
+
+#[gpui::test]
+async fn an_import_goes_into_the_chosen_space(cx: &mut TestAppContext) {
+    let mut state = state_with_tabs(&["a.example"]);
+    let first = state.active_space_id.clone();
+    state
+        .apply(Command::NewSpace {
+            name: "Work".into(),
+            color: "#112233".into(),
+            icon: suvo_model::Icon::Work,
+            isolated: false,
+        })
+        .unwrap();
+    let second = state.active_space_id.clone();
+    let mut h = open(state, cx).await;
+    h.cx.simulate_keystrokes("ctrl-,");
+    set_sources(&mut h, &["Chrome"]);
+    h.cx.run_until_parked();
+    // The active space, until another one is chosen.
+    click(&mut h, "import-0".into());
+    click(&mut h, "import-space-0".into());
+    click(&mut h, "import-0".into());
+    // The arrow keys choose too.
+    h.cx.simulate_keystrokes("shift-tab down tab enter");
+    assert_eq!(
+        h.user_commands(),
+        [
+            import("Chrome", &second),
+            import("Chrome", &first),
+            import("Chrome", &second)
+        ]
+    );
+    // The chosen space goes: the active one again.
+    let mut state = h.state.borrow().clone();
+    state
+        .apply(Command::DeleteSpace {
+            space_id: second.clone(),
+        })
+        .unwrap();
+    *h.state.borrow_mut() = state.clone();
+    h.chrome.update(h.cx, |c, cx| c.set_state(state, cx));
+    if !shown(&mut h, "settings") {
+        h.cx.simulate_keystrokes("ctrl-,");
+    }
+    click(&mut h, "import-0".into());
+    assert_eq!(h.user_commands().last(), Some(&import("Chrome", &first)));
+}
+
+#[gpui::test]
+async fn the_first_run_screen_offers_an_import_only_if_there_is_one(cx: &mut TestAppContext) {
+    let mut h = open(first_run(), cx).await;
+    assert!(!shown(&mut h, "import"));
+    set_sources(&mut h, &["Chrome"]);
+    assert!(shown(&mut h, "import"));
+    // Enter starts browsing, except on the button itself.
+    h.cx.simulate_keystrokes("tab tab tab tab enter");
+    let space = h.state.borrow().active_space_id.clone();
+    assert_eq!(h.user_commands(), [import("Chrome", &space)]);
+    assert!(shown(&mut h, "onboarding"));
+    h.cx.simulate_keystrokes("tab enter");
+    assert_eq!(h.user_commands().last(), Some(&Command::FinishOnboarding));
+}
+
+#[gpui::test]
+async fn the_result_of_an_import_shows_in_the_settings_or_as_a_toast(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    let status = |h: &mut Harness<'_>, text: &str, running| {
+        h.chrome
+            .update(h.cx, |c, cx| c.set_import_status(text, running, cx))
+    };
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "import-status"));
+    status(&mut h, "Importing", true);
+    assert!(shown(&mut h, "import-status"));
+    // Closed and opened again while it runs.
+    h.cx.simulate_keystrokes("escape ctrl-,");
+    assert!(shown(&mut h, "import-status"));
+    status(&mut h, "Imported", false);
+    assert!(shown(&mut h, "import-status") && !shown(&mut h, "toast"));
+    h.cx.simulate_keystrokes("escape");
+    status(&mut h, "Importing", true);
+    assert!(!shown(&mut h, "toast"));
+    status(&mut h, "Imported", false);
+    assert!(shown(&mut h, "toast"));
+    // Old news the next time.
+    h.cx.simulate_keystrokes("ctrl-,");
+    assert!(!shown(&mut h, "import-status"));
+}
+
+#[gpui::test]
+async fn the_command_bar_leads_to_the_import(cx: &mut TestAppContext) {
+    let mut h = open(state_with_tabs(&["a.example"]), cx).await;
+    h.cx.simulate_keystrokes("ctrl-l");
+    h.cx.simulate_input("import");
+    h.cx.simulate_keystrokes("down enter");
+    assert!(shown(&mut h, "settings"));
 }

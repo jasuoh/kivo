@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -124,11 +125,10 @@ pub(crate) fn load(state: &mut State, session: &Path, session_lost: bool) -> io:
             continue;
         };
         let mut urls = HashSet::new();
-        space.bookmarks = marks
-            .into_iter()
-            .chain(std::mem::take(&mut space.bookmarks))
-            .filter(|b| urls.insert(b.url.clone()))
-            .collect();
+        let bookmarks = Arc::make_mut(&mut space.bookmarks);
+        let older = std::mem::replace(bookmarks, marks);
+        bookmarks.extend(older);
+        bookmarks.retain(|b| urls.insert(b.url.clone()));
     }
     Ok(found)
 }

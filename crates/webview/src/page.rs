@@ -1344,7 +1344,7 @@ wrap_display_handler! {
         }
 
         fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
-            let status = policy::plain_text(&text(value), TEXT_MAX_CHARS);
+            let status = policy::link_target(&text(value), TEXT_MAX_CHARS);
             self.shared.send(Event::StatusMessage(status));
         }
 

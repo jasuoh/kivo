@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::apply::{DEFAULT_COLOR, check_color, new_id};
 use crate::bookmarks;
@@ -121,9 +122,9 @@ impl State {
 
 /// Whether both states have the same bookmarks in the same spaces.
 fn same_bookmarks(a: &State, b: &State) -> bool {
-    fn marks(state: &State) -> impl Iterator<Item = (&String, &[Bookmark])> {
+    fn marks(state: &State) -> impl Iterator<Item = (&String, &Arc<Vec<Bookmark>>)> {
         let spaces = state.spaces.iter().filter(|s| !s.bookmarks.is_empty());
-        spaces.map(|s| (&s.id, &s.bookmarks[..]))
+        spaces.map(|s| (&s.id, &s.bookmarks))
     }
     marks(a).eq(marks(b))
 }
@@ -184,15 +185,15 @@ impl State {
                 }
             }
             let mut mark_ids = HashSet::new();
-            space
-                .bookmarks
-                .retain_mut(|b| match loadable_url(&b.url).filter(|u| is_web_url(u)) {
+            Arc::make_mut(&mut space.bookmarks).retain_mut(|b| {
+                match loadable_url(&b.url).filter(|u| is_web_url(u)) {
                     Some(url) if mark_ids.insert(b.id.clone()) => {
                         b.url = url;
                         true
                     }
                     _ => false,
-                });
+                }
+            });
             if check_color(&space.color).is_err() {
                 space.color = DEFAULT_COLOR.into();
             }

@@ -1,0 +1,17 @@
+[package]
+name = "suvo-import"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Chromium and Firefox keep their history in SQLite files (decision 0015). `bundled`: no system
+# library to find at run time.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
+serde_json = "1.0.157"
+suvo-model = { version = "0.1.0", path = "../model" }
+
+[lints]
+workspace = true

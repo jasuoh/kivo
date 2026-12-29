@@ -363,11 +363,12 @@ A profile from before the name Suvo (`kivo`, or the older `browser-dev`, next to
 
 | File | What | Written | Limits |
 |---|---|---|---|
-| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, the settings (mode, search engine, security updates, new versions), the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
+| `session.json` (0600) | spaces, open and pinned tabs (URL, title, favicon as a `data:` URL), split view, compact mode, shield switch, the settings (mode, search engine, security updates, new versions), the folders of the extensions you added, the **sites** you had Suvo remember an answer for about camera, microphone and notifications (origin, per site data folder), each space's history switch and the random id of its site data folder (#10) | atomically (temp file, rename), 0.5 s after a change and on quit | — |
 | `bookmarks.json` (0600) | **bookmarks** (URL, title, per space) | with the session, when they changed | — |
 | `bookmarks.json.copy`, `.copy.2`, `.copy.3` (0600) | earlier versions of the bookmarks, for a damaged file | at a start that finds the bookmarks changed | 3 copies; when a space is deleted, those go that name a space Suvo no longer has or cannot be read |
 | `session.json.bak`, `bookmarks.json.bak` (and `.bak.2`, `.bak.3`; 0600) | a file that could not be read, or of which something was left out, as it was | at the start that finds it | 3 of each; when a space is deleted, those go that hold bookmarks of it or cannot be read |
 | `history.jsonl` (0600) | **history**: one line per visit with space id, URL (`http(s)` only), page title and visit time; no favicons | appended per visit; clearing and pruning rewrite it atomically | 20,000 visits, 90 days (decision 0006) |
+| `import-copy/` (0700) | copies of the history database of the browser you import from (for Firefox with its bookmarks) | while an import runs, then deleted, also when Suvo quits meanwhile; after a crash at the next start | 2 GB per file |
 | `updated-filters/` (0700) | the filter lists of the last "Update filter lists", their licence, credits and download date (#82) | by that command only, as a whole (new folder, renames) | 40 MB downloaded |
 | `shield.dat` | the compiled filter lists | at first start or after a list update | — |
 | CEF's own files (`Default/`; `space-<id>/` for a space with its own logins, #10) | cookies, cache, local storage, permissions, the zoom of sites you zoomed (by host name) and other site data of Chromium | by CEF | — |
@@ -390,6 +391,13 @@ command bar ("Turn history off for this space"): nothing more is recorded for it
 history of the last hour", "… of the last day" and "Clear all history of this space" delete
 those visits from memory and the file. "Clear data" in the settings deletes the history of all
 spaces and the site data of all spaces (below); open tabs stay, reload, and are recorded again. Deleting a space deletes its history.
+
+"Import bookmarks and history" in the settings (#101) reads another browser's files on this machine:
+the bookmarks and the history of the last 90 days from Chrome, Chromium, Brave or Firefox. It opens no
+passwords and no cookies, changes nothing there and sends nothing. When the settings or the first-run
+screen open, Suvo looks in the usual folders for such profiles and reads their names, no more. What was
+imported is stored like your own bookmarks and history, and cleared like them: imported visits keep
+their own time, so "Clear history of the last day" deletes only those of the last day.
 
 "Clear cookies and site data of this space" and "Delete this space" delete the space's Chromium
 folder. Chromium has it open while the browser runs, so its cookies are deleted at once, the
