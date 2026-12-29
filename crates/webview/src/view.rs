@@ -58,6 +58,9 @@ pub struct WebView {
     /// The buttons that went down on the page: moves and the release follow it outside the view.
     /// It gets no other release.
     pressed: Vec<MouseButton>,
+    /// The left button went down in the window, on the page or not: files dragged from another
+    /// program had theirs go down there.
+    left_down: bool,
     hovered: bool,
     /// Files dragged over the window from another program.
     file_drag: Option<FileDrag>,
@@ -139,6 +142,7 @@ impl WebView {
             cursor: CursorStyle::Arrow,
             composing: None,
             pressed: Vec::new(),
+            left_down: false,
             hovered: false,
             file_drag: None,
             bounds: Bounds::default(),
@@ -473,9 +477,10 @@ impl WebView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // GPUI's moves for a file drag have the left button down. Without it the drag is over: the
-        // other program sent its list after the drop, and GPUI 0.3 took that for a new drag.
-        if event.event.pressed_button.is_none() {
+        // GPUI's moves for a file drag have the left button down. Without it, or if it went down in
+        // this window, the drag is over: the other program sent its list after the drop, and GPUI
+        // 0.3 took that for a new drag.
+        if event.event.pressed_button.is_none() || self.left_down {
             self.end_file_drag();
             cx.stop_active_drag(window);
             return;
@@ -536,6 +541,7 @@ impl WebView {
     /// look like its release.
     pub fn released_while_hidden(&mut self, button: MouseButton) {
         self.pressed.retain(|b| *b != button);
+        self.left_down &= button != MouseButton::Left;
     }
 
     /// The file drag is over for this page, without a drop: it ended elsewhere, or the page is
@@ -860,6 +866,10 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            // The window manager can take the release, as when it moves the window.
+            if phase == DispatchPhase::Capture && e.pressed_button.is_none() {
+                entity.update(cx, |this, _| this.left_down = false);
+            }
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -914,6 +924,9 @@ impl Element for PageElement {
             {
                 cx.stop_active_drag(window);
             }
+            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                entity.update(cx, |this, _| this.left_down = true);
+            }
             if phase != DispatchPhase::Bubble || !hb.is_hovered(window) {
                 return;
             }
@@ -941,6 +954,9 @@ impl Element for PageElement {
         let entity = self.view.clone();
         let hb = hitbox.clone();
         window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                entity.update(cx, |this, _| this.left_down = false);
+            }
             if phase != DispatchPhase::Bubble {
                 return;
             }

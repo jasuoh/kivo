@@ -12,7 +12,7 @@ the page learns no name before the drop, and then gets exactly those files; a dr
 it nothing, nor one whose tab is hidden; a drop right after the start, or after a key press, works
 (only the very first drag of a browser may need a moment more); files dropped beside the area do not
 leave the page; the page gets no lasting access to them; a folder, or more files than the list holds,
-are refused with a notice; files that arrive after the drop are not handed over by a later click; and
+are refused with a notice; files that arrive after the drop are not handed over by a later click or release; and
 a button that was down while its tab was hidden neither costs a drop nor its own release.
 
 Exits 1 when a check fails. Arguments after `--` go to the browser (containers running as root need
@@ -173,6 +173,18 @@ def run(files: Path, shots: Path | None) -> None:
         check("files that arrive after the drop are not given to a later click", len(said("drop")) == 12)
         # GPUI 0.3 misses the drag after such a one.
         Drag(both[0]).onto(SIDEBAR)
+
+    # The button goes down outside the page before the list arrives, and comes up over the page.
+    drag = Drag(both[0])
+    drag("later", *SIDEBAR)
+    xdotool("mousemove", "100", "505", "mousedown", "1")
+    time.sleep(0.5)
+    drag("list")
+    drag.end()
+    xdotool("mousemove", "390", "400", "mousemove", *map(str, AREA), "mouseup", "1")
+    time.sleep(1)
+    check("nor to a release over the page of a button pressed outside it", len(said("drop")) == 12)
+    Drag(both[0]).onto(SIDEBAR)
 
     pressed, released = len(said("pressed")), len(said("released"))
     xdotool("mousemove", "500", "400", "mousedown", "1", "mousemove", "450", "400")
