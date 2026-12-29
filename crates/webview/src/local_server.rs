@@ -11,7 +11,7 @@ pub(crate) const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// A server on this computer that refused the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocalServer {
-    /// The page that did not load.
+    /// The page that did not load, as Chromium spells it.
     pub(crate) url: String,
     /// Host and port as the address shows them.
     name: String,
@@ -19,10 +19,10 @@ pub(crate) struct LocalServer {
 }
 
 impl LocalServer {
-    /// The server of `url`, if that is this computer. Names resolve like in Chromium: `localhost`
+    /// The server of `page`, if that is this computer. Names resolve like in Chromium: `localhost`
     /// and everything below it is this computer, without a DNS request.
-    pub(crate) fn of(url: &str) -> Option<LocalServer> {
-        let url = url::Url::parse(url).ok()?;
+    pub(crate) fn of(page: &str) -> Option<LocalServer> {
+        let url = url::Url::parse(page).ok()?;
         if !matches!(url.scheme(), "http" | "https") {
             return None;
         }
@@ -37,7 +37,7 @@ impl LocalServer {
         };
         let host = url.host_str()?;
         Some(LocalServer {
-            url: url.as_str().to_owned(),
+            url: page.to_owned(),
             name: match url.port() {
                 Some(port) => format!("{host}:{port}"),
                 None => host.to_owned(),

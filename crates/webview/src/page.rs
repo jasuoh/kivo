@@ -1682,6 +1682,7 @@ wrap_request_handler! {
             // only the user can.
             eprintln!("webview: certificate error for {}", address(text(request_url)));
             self.shared.certificate_error.store(true, Ordering::SeqCst);
+            lock(&self.shared.refused).take();
             self.shared.documents.fetch_add(1, Ordering::SeqCst);
             0
         }
