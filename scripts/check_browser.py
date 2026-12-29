@@ -16,6 +16,7 @@ Each check starts the browser with a fresh, temporary profile and drives it with
     link         with the app menu entry (menu-entry.sh) the system opens a link in the running window
     version      GitHub (here the check's server) is asked for new versions only while the switch in
                  the settings is on
+    dropdown     the list of a <select> shows over a page that keeps changing, and goes away again
     images       tabs hidden long enough to lose their image show their page again
     download     a target="_blank" download closes its empty tab, brings the opener back and
                  completes, 20 times more in a row too
@@ -93,6 +94,13 @@ PAGES = {
         setInterval(() => document.title = 'ticker ' + ++i, 100)</script>""" + BEAT,
     "/color": """<body><script>const act = () => {};
         document.body.style.background = '#' + location.search.slice(1)</script>""" + BEAT,
+    # A list with colors of its own. The page changes color ten times a second.
+    "/select": """<style>select { position: fixed; left: 200px; top: 200px; width: 300px; height: 40px;
+          font-size: 24px }</style>
+        <select onchange="fetch('/chosen?' + value)"><option style="background: #a03070">one
+        <option style="background: #3070a0">two</select>
+        <script>const act = () => {}; let n = 0; setInterval(() =>
+          document.body.style.background = ++n % 2 ? '#205060' : '#206050', 100)</script>""" + BEAT,
     # Reports each load, and its zoom. With `use` in the address it takes every key for itself.
     "/keys": """<title>keys</title><script>const act = () => {};
         fetch('/loaded' + location.search);
@@ -503,6 +511,39 @@ def images(browser: Browser, site: Site) -> None:
     # The page area ends at (241, 791), right of the sidebar and above the card's margin.
     check("the page's bottom corners are round", screen_has(COLORS[0], 700, 790, 1, 1)
           and not screen_has(COLORS[0], 241, 790, 1, 1))
+
+
+def dropdown(browser: Browser, site: Site) -> None:
+    area = (450, 250, 300, 200)  # around the <select> and its list
+
+    def shown(*colors: int) -> bool:
+        return all(screen_has(color, *area) for color in colors)
+
+    def opened() -> None:
+        xdotool("mousemove", "600", "265", "click", "1")
+        browser.wait("the list is not on the screen", lambda: shown(0x3070A0), 10)
+
+    browser.wait("the page is not on the screen", lambda: shown(0x205060), 60)
+    opened()
+    for color in (0x205060, 0x206050, 0x205060):
+        browser.wait("the page stands still under the list", lambda: shown(color), 10)
+        if not shown(0x3070A0):
+            raise CheckError("the page is painted over the list")
+    check("the list stays over a page that changes", True)
+    browser.key("Escape")
+    browser.wait("the closed list is still on the screen", lambda: not shown(0x3070A0), 10)
+    opened()
+    browser.key("ctrl+Tab")
+    browser.wait("the other tab is not on the screen", lambda: not shown(0x3070A0), 10)
+    browser.key("ctrl+Tab")
+    browser.wait("the page is not back", lambda: shown(0x205060), 10)
+    time.sleep(1)
+    check("the list is gone when its tab comes back", not shown(0x3070A0))
+    opened()
+    xdotool("key", "Down", "Return")
+    browser.wait("nothing was chosen", lambda: site.count("/chosen?two"), 10)
+    browser.wait("the list stays after a choice", lambda: not shown(0x3070A0), 10)
+    check("the list goes away with Escape and with a choice", True)
 
 
 def keys(browser: Browser, site: Site) -> None:
@@ -1092,6 +1133,7 @@ CHECKS = {
     recovered: ["/plain?kept"],
     link: ["/plain"],
     version: ["/plain"],
+    dropdown: ["/select", "/plain"],
     images: [f"/color?{color:06x}" for color in COLORS],
     keys: ["/keys?first", "/keys?use"],
     download: ["/link"],

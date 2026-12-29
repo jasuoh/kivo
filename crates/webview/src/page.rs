@@ -161,19 +161,27 @@ pub(crate) enum Msg {
     },
 }
 
-/// The latest composed frame in BGRA, device pixels.
+/// An image CEF painted, in BGRA, device pixels.
 pub(crate) struct PaintedFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
 }
 
+/// What CEF painted since the view last took it: the newest of each. Never merged here, because that
+/// would take a copy of the page for every frame.
+#[derive(Default)]
+pub(crate) struct Painted {
+    pub page: Option<PaintedFrame>,
+    /// A `<select>` or another widget that CEF draws outside the page.
+    pub popup: Option<PaintedFrame>,
+    /// Where that widget is now, in logical pixels of the view; `None` if none is open.
+    pub popup_origin: Option<(i32, i32)>,
+}
+
 #[derive(Default)]
 struct Layers {
-    view: Option<(i32, i32, Vec<u8>)>,
-    /// `<select>` and other widgets CEF draws outside the page: rectangle in view pixels.
-    popup_rect: Option<Rect>,
-    popup: Option<(i32, i32, Vec<u8>)>,
+    painted: Painted,
     /// [`Page::release_frame`] freed the image: what CEF still paints is dropped until the page
     /// is shown.
     released: bool,
@@ -287,7 +295,6 @@ pub(crate) struct Shared {
     /// View size in logical pixels and the device scale factor.
     size: Mutex<(i32, i32, f32)>,
     layers: Mutex<Layers>,
-    frame: Mutex<Option<PaintedFrame>>,
     frame_pending: AtomicBool,
     tx: UnboundedSender<Msg>,
     rx: Mutex<Option<UnboundedReceiver<Msg>>>,
@@ -368,7 +375,6 @@ impl Page {
             browser: Mutex::new(None),
             size: Mutex::new((width.max(1), height.max(1), scale)),
             layers: Mutex::new(Layers::default()),
-            frame: Mutex::new(None),
             frame_pending: AtomicBool::new(false),
             tx,
             rx: Mutex::new(Some(rx)),
@@ -598,7 +604,6 @@ impl Page {
                 released: true,
                 ..Layers::default()
             };
-            *lock(&self.0.frame) = None;
         }
     }
 
@@ -606,9 +611,14 @@ impl Page {
         lock(&self.0.rx).take()
     }
 
-    pub(crate) fn take_frame(&self) -> Option<PaintedFrame> {
+    pub(crate) fn take_painted(&self) -> Painted {
         self.0.frame_pending.store(false, Ordering::SeqCst);
-        lock(&self.0.frame).take()
+        let painted = &mut lock(&self.0.layers).painted;
+        Painted {
+            page: painted.page.take(),
+            popup: painted.popup.take(),
+            popup_origin: painted.popup_origin,
+        }
     }
 
     /// Tells CEF the view's size in logical pixels and the device scale factor.
@@ -882,56 +892,34 @@ impl Shared {
         (width, height)
     }
 
-    /// Takes what CEF painted (BGRA, device pixels) into the next frame.
-    fn paint(&self, type_: PaintElementType, width: i32, height: i32, pixels: Vec<u8>) {
+    /// Hands what CEF painted to the view.
+    fn paint(&self, type_: PaintElementType, frame: PaintedFrame) {
         let mut layers = lock(&self.layers);
         if layers.released {
             return;
         }
-        if type_ == PaintElementType::POPUP {
-            layers.popup = Some((width, height, pixels));
-        } else {
-            layers.view = Some((width, height, pixels));
+        if type_ == PaintElementType::VIEW {
+            layers.painted.page = Some(frame);
+        } else if layers.painted.popup_origin.is_some() {
+            layers.painted.popup = Some(frame);
         }
         drop(layers);
-        self.publish();
+        self.announce();
     }
 
-    /// Composes the view and the popup widget (clamped to the view) into the next frame.
-    fn publish(&self) {
-        let layers = lock(&self.layers);
-        let Some((w, h, view)) = &layers.view else {
-            return;
-        };
-        let mut bgra = view.clone();
-        if let (Some(rect), Some((pw, ph, popup))) = (&layers.popup_rect, &layers.popup) {
-            let scale = lock(&self.size).2;
-            let (x0, y0) = (
-                (rect.x as f32 * scale) as i32,
-                (rect.y as f32 * scale) as i32,
-            );
-            for row in 0..*ph {
-                let y = y0 + row;
-                if !(0..*h).contains(&y) {
-                    continue;
-                }
-                let x_start = x0.max(0);
-                let x_end = (x0 + pw).min(*w);
-                if x_start >= x_end {
-                    break;
-                }
-                let src = ((row * pw + (x_start - x0)) * 4) as usize;
-                let dst = ((y * w + x_start) * 4) as usize;
-                let len = ((x_end - x_start) * 4) as usize;
-                bgra[dst..dst + len].copy_from_slice(&popup[src..src + len]);
-            }
+    /// The popup widget is at `origin` from now on; `None` closes it.
+    fn place_popup(&self, origin: Option<(i32, i32)>) {
+        let mut layers = lock(&self.layers);
+        layers.painted.popup_origin = origin;
+        if origin.is_none() {
+            layers.painted.popup = None;
         }
-        *lock(&self.frame) = Some(PaintedFrame {
-            width: *w as u32,
-            height: *h as u32,
-            bgra,
-        });
         drop(layers);
+        self.announce();
+    }
+
+    /// Tells the view that there is something to take.
+    fn announce(&self) {
         if !self.frame_pending.swap(true, Ordering::SeqCst) {
             let _ = self.tx.unbounded_send(Msg::Frame);
         }
@@ -1097,16 +1085,14 @@ wrap_render_handler! {
 
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: i32) {
             if show == 0 {
-                let mut layers = lock(&self.shared.layers);
-                layers.popup = None;
-                layers.popup_rect = None;
-                drop(layers);
-                self.shared.publish();
+                self.shared.place_popup(None);
             }
         }
 
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
-            lock(&self.shared.layers).popup_rect = rect.cloned();
+            if let Some(rect) = rect {
+                self.shared.place_popup(Some((rect.x, rect.y)));
+            }
         }
 
         fn on_paint(
@@ -1125,8 +1111,9 @@ wrap_render_handler! {
             // SAFETY: cef-rs hands over CEF's raw paint buffer; CEF guarantees it holds
             // `width * height` BGRA pixels for the duration of this call. Copied right away.
             #[allow(unsafe_code)]
-            let pixels = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
-            self.shared.paint(type_, width, height, pixels);
+            let bgra = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
+            let (width, height) = (width as u32, height as u32);
+            self.shared.paint(type_, PaintedFrame { width, height, bgra });
         }
 
         fn start_dragging(
@@ -2346,30 +2333,61 @@ mod tests {
         assert!(page.0.opened_by_page.load(Ordering::SeqCst));
     }
 
+    fn paint(page: &Page, type_: PaintElementType, byte: u8) {
+        let frame = PaintedFrame {
+            width: 1,
+            height: 1,
+            bgra: vec![byte; 4],
+        };
+        page.0.paint(type_, frame);
+    }
+
     #[test]
     fn a_released_frame_comes_back_only_when_the_page_is_shown() {
         let page = Page(Page::new_shared(10, 10, 1.0));
-        let paint = || page.0.paint(PaintElementType::VIEW, 1, 1, vec![7; 4]);
-        paint();
+        paint(&page, PaintElementType::VIEW, 7);
         page.set_hidden(true);
         page.release_frame();
-        assert!(page.take_frame().is_none());
-        assert!(lock(&page.0.layers).view.is_none());
+        assert!(page.take_painted().page.is_none());
         // CEF painted this one before it knew that the page is hidden.
-        paint();
-        assert!(page.take_frame().is_none());
-        assert!(lock(&page.0.layers).view.is_none());
+        paint(&page, PaintElementType::VIEW, 7);
+        assert!(page.take_painted().page.is_none());
         page.set_hidden(false);
-        paint();
-        assert_eq!(page.take_frame().unwrap().bgra, [7; 4]);
+        paint(&page, PaintElementType::VIEW, 7);
+        assert_eq!(page.take_painted().page.unwrap().bgra, [7; 4]);
     }
 
     #[test]
     fn a_visible_page_keeps_its_frame() {
         let page = Page(Page::new_shared(10, 10, 1.0));
-        page.0.paint(PaintElementType::VIEW, 1, 1, vec![7; 4]);
+        paint(&page, PaintElementType::VIEW, 7);
         page.release_frame();
-        assert!(page.take_frame().is_some());
+        assert!(page.take_painted().page.is_some());
+    }
+
+    #[test]
+    fn a_popup_widget_has_its_own_image_until_it_closes() {
+        let page = Page(Page::new_shared(10, 10, 1.0));
+        paint(&page, PaintElementType::POPUP, 1);
+        assert!(page.take_painted().popup.is_none(), "it has no place yet");
+        page.0.place_popup(Some((3, 4)));
+        paint(&page, PaintElementType::POPUP, 1);
+        let painted = page.take_painted();
+        assert!(painted.page.is_none(), "the page did not change");
+        assert_eq!(painted.popup.unwrap().bgra, [1; 4]);
+        assert_eq!(painted.popup_origin, Some((3, 4)));
+        // Moved without a new image.
+        page.0.place_popup(Some((5, 6)));
+        assert!(page.0.frame_pending.load(Ordering::SeqCst));
+        let painted = page.take_painted();
+        assert!(painted.popup.is_none());
+        assert_eq!(painted.popup_origin, Some((5, 6)));
+        // Closed before the view took its last image, and one that CEF painted too late.
+        paint(&page, PaintElementType::POPUP, 2);
+        page.0.place_popup(None);
+        paint(&page, PaintElementType::POPUP, 3);
+        let painted = page.take_painted();
+        assert!(painted.popup.is_none() && painted.popup_origin.is_none());
     }
 
     #[test]
