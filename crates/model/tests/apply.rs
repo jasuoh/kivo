@@ -1186,27 +1186,17 @@ fn clearing_history_or_site_data_or_deleting_the_space_forgets_its_closed_tabs()
 #[test]
 fn blocking_goes_off_for_one_site() {
     let mut state = State::default();
-    let open = |state: &mut State, url: &str| {
-        let input = Some(url.to_owned());
-        state.apply(Command::NewTab { input }).unwrap();
-        state.spaces[0].active_tab_id.clone().unwrap()
+    let mut set = |site: &str, enabled| {
+        let site = site.into();
+        let effect = state.apply(Command::SetSiteShield { site, enabled });
+        assert_eq!(effect, Ok(Effect::SendState));
+        state.shield.off_sites.clone()
     };
-    let tab = open(&mut state, "https://www.a.example/page");
-    let set = |site: &str, enabled| Command::SetSiteShield {
-        site: site.into(),
-        enabled,
-    };
-    let reload = Ok(Effect::Reload { tab_id: tab });
-    assert_eq!(state.apply(set("a.example", false)), reload);
-    assert_eq!(state.apply(set("a.example", false)), reload);
-    assert_eq!(state.shield.off_sites, ["a.example"]);
-    // Not on screen: nothing to load again.
-    assert_eq!(state.apply(set("b.example", false)), Ok(Effect::SendState));
-    assert_eq!(state.shield.off_sites, ["a.example", "b.example"]);
-    assert_eq!(state.apply(set("a.example", true)), reload);
-    assert_eq!(state.shield.off_sites, ["b.example"]);
-    state.apply(Command::SetShield { enabled: false }).unwrap();
-    assert_eq!(state.apply(set("a.example", false)), Ok(Effect::SendState));
+    assert_eq!(set("a.example", false), ["a.example"]);
+    assert_eq!(set("a.example", false), ["a.example"]);
+    assert_eq!(set("b.example", false), ["a.example", "b.example"]);
+    assert_eq!(set("a.example", true), ["b.example"]);
+    assert!(state.shield.enabled);
     state.apply(Command::ClearBrowsingData).unwrap();
     assert!(state.shield.off_sites.is_empty());
 }

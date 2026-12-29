@@ -710,17 +710,16 @@ impl Browser {
         if let Some(running) = &mut self.importing {
             running.on_effect(&user_command, &effect);
         }
+        let effect = match &user_command {
+            Command::SetSiteShield { site, .. } => {
+                reload_for_shield(&self.state, &self.committed, self.active_tab_id(), site)
+            }
+            _ => effect,
+        };
         if let Some(tab_id) = revived_tab(&user_command, &effect) {
             // A user action on a tab whose browser died: `sync` (or `Load`) gives it a new one.
             self.dead.remove(&tab_id);
         }
-        let effect = match (&user_command, effect) {
-            (Command::SetSiteShield { .. }, Effect::Reload { tab_id }) => {
-                let has_page = self.pages.contains_key(&tab_id);
-                reload_for_shield(&self.state, &self.committed, has_page, tab_id)
-            }
-            (_, effect) => effect,
-        };
         // A user navigation in a tab whose page waits on a dialog cancels the dialog first:
         // the page cannot hold its tab (the navigation would wait on the dialog otherwise).
         if let Effect::Load { tab_id, .. }
