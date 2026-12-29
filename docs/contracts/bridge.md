@@ -346,7 +346,7 @@ the browser.** Therefore:
   scripts could mislead. A popup shows `about:blank`, which its opener can write, until the
   address it asked for commits. Meanwhile it shows the opener's
   origin (of the frame that opened it) as its address, label and tile, ignoring the title and favicon
-  the opener wrote. An `about:blank` or `about:srcdoc`
+  the opener wrote; that title is not kept for later either. An `about:blank` or `about:srcdoc`
   frame counts as the nearest frame around it with a URL of its own; a popup opened by such a
   popup shows the same origin. The command bar lists tabs the same way and shows no URL's user info;
   opened on such a popup it is empty, because Enter on that origin would leave the popup.

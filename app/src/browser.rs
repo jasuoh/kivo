@@ -39,8 +39,8 @@ use crate::tabs::{
     fullscreen_on_screen, images_to_release, navigation_pending, notification_click,
     opened_only_to_download, opener_is_open, page_may_close, page_urls, record_page_event,
     record_shown, reopen_url, retain_open_tabs, revived_tab, session_state, should_discard,
-    show_committed_url, sign_in_outdated, sign_in_request, space_keeps_storage, tabs_to_open,
-    tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
+    show_committed_url, shows_openers_page, sign_in_outdated, sign_in_request, space_keeps_storage,
+    tabs_to_open, tabs_with_new_storage, track_hidden, upload_label, visible_tabs,
 };
 
 /// How long after a change the session is written, together with the changes until then.
@@ -1333,6 +1333,17 @@ impl Browser {
             }
             Event::Tooltip(_) => return,
             Event::Shown(url) => record_shown(&mut self.shown_urls, tab_id, url),
+            // Its opener wrote it: it must not be saved under the address the popup asked for.
+            Event::TitleChanged(_)
+                if shows_openers_page(
+                    &tab_id.to_owned(),
+                    &self.shown_urls,
+                    &self.committed,
+                    &self.opened_by_page,
+                ) =>
+            {
+                return;
+            }
             event => {
                 if let Event::AddressChanged(url) = event {
                     record_shown(&mut self.shown_urls, tab_id, url);

@@ -243,6 +243,13 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Puts the cursor behind the text, so that typing goes on there.
+    pub(crate) fn go_to_end(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = self.content.len()..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
     /// Selects the whole text, so that typing replaces it.
     pub(crate) fn select_everything(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
